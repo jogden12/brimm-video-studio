@@ -18,8 +18,9 @@ export const MIN_MACOS = "13.0";
 const USAGE = `${APP_NAME} looks in this folder for new videos and for the videos HyperFrames exports.`;
 
 /** What macOS shows when the app first reads a video she adds from a drive or a network volume (library window L2). USAGE speaks
-    of the drop folder and exports, which is not true of a drive. Held word for word by its test; listed for Jason's word in L2b. */
-export const VOLUME_USAGE = `${APP_NAME} reads the videos you add from here, to copy them into your drop folder.`;
+    of the drop folder and exports, which is not true of a drive. Its second half is the copies Copy to… saves there (L4b). Held word
+    for word by its test; listed for Jason's word. */
+export const VOLUME_USAGE = `${APP_NAME} reads the videos you add from here, to copy them into your drop folder, and saves the copies you send here.`;
 
 /** The fault in a version or a build, as a sentence that names the option and never its value, or "". build.json and Info.plist
     both ask it, so the two refuse in the same words. */

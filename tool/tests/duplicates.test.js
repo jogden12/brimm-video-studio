@@ -409,7 +409,7 @@ describe("the marks file, written by add.js and the import at once", () => {
 
 describe("the approval list's lines for L2", () => {
   it("holds L2's lines in the add section, all approved, and none of them pending again", () => {
-    assert.equal(WORDS.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026");
+    assert.equal(WORDS.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026; L4b-1's lines 23 Dec 2026");
     assert.ok(Array.isArray(WORDS.add) && WORDS.add.length > 0, "the list has an add section");
     assert.deepEqual(Object.keys(WORDS).sort(), ["add", "dropbox", "engine", "files", "pending", "replies", "status", "window"]);
     // A line that awaits his word (L4b's, until he has approved them: plan L4b, Task 1) is a line of some section, word for word.

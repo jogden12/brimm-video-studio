@@ -177,8 +177,8 @@ func studioScript(app: String, dev: Bool, checkout: String?, script: String, arg
 private let revealRoles: Set<String> = ["recording", "original", "copy", "final"]
 
 /// Whether `word` is an id or a key as the window passes one: ASCII letters, digits, dots, dashes and underscores, starting with a
-/// letter or digit, so never a flag.
-private func isWord(_ word: String) -> Bool {
+/// letter or digit, so never a flag. Files.swift asks it of the id it sends.
+func isWord(_ word: String) -> Bool {
     let scalars = Array(word.unicodeScalars)
     guard let first = scalars.first, isAlphanumeric(first) else { return false }
     return scalars.dropFirst().allSatisfy { isAlphanumeric($0) || $0 == "." || $0 == "_" || $0 == "-" }
@@ -290,13 +290,14 @@ struct LibraryStep: Equatable {
     let state: String
 }
 
-/// What a button does: runs an edit.js command that is on the list, or copies a sentence and opens the Claude app. A run carries the
-/// sentence Node built for it (`say`), which the window copies instead when the command's reply asks her something; nil when the line
-/// held none.
+/// What a button does: runs an edit.js command that is on the list, copies a sentence and opens the Claude app, or starts a job that
+/// only the app runs on the video `id` (Files.swift). A run carries the sentence Node built for it (`say`), which the window copies
+/// instead when the command's reply asks her something; nil when the line held none.
 struct LibraryAction: Equatable {
     enum Kind: Equatable {
         case run([String])
         case say(String)
+        case files(FilesJob, id: String)
     }
 
     let kind: Kind
@@ -307,6 +308,12 @@ struct LibraryAction: Equatable {
     var run: [String]? {
         if case .run(let words) = kind { return words }
         return nil
+    }
+
+    /// Whether it starts a files job.
+    var isFiles: Bool {
+        if case .files = kind { return true }
+        return false
     }
 }
 
@@ -473,7 +480,10 @@ private struct RowReader {
     var episodes: String?
 
     /// A button, or nil: one that runs a command not on the list is refused and noted; one of no kind this window knows is left out.
-    mutating func action(_ f: LineFields?) -> LibraryAction? {
+    /// A files job is taken only where `filesOf` (the row's own id) is given, and only when its job is known and `takes` it, its id is
+    /// that row's, and no `run` or `path` stands beside it: the window makes the command and the request itself. Move to Trash… is
+    /// taken among a row's own actions, a gated row's too; every other job on a file's row of a row that is not gated.
+    mutating func action(_ f: LineFields?, filesOf: String? = nil, takes: (FilesJob) -> Bool = { $0 != .trash }) -> LibraryAction? {
         guard let f, let label = f.string("label") else { return nil }
         switch f.string("do") {
         case "run":
@@ -486,12 +496,19 @@ private struct RowReader {
         case "say":
             guard let sentence = f.string("say") else { return nil }
             return LibraryAction(kind: .say(sentence), label: label, say: nil)
+        case "files":
+            guard let id = f.string("id"), id == filesOf, isWord(id), let job = f.string("job").flatMap(FilesJob.init(rawValue:)), takes(job),
+                f.object["run"] == nil, f.object["path"] == nil
+            else { return nil }
+            return LibraryAction(kind: .files(job, id: id), label: label, say: nil)
         default:
             return nil
         }
     }
 
-    mutating func actions(_ items: [LineFields]?) -> [LibraryAction] { (items ?? []).compactMap { action($0) } }
+    mutating func actions(_ items: [LineFields]?, filesOf: String? = nil, takes: (FilesJob) -> Bool = { $0 != .trash }) -> [LibraryAction] {
+        (items ?? []).compactMap { action($0, filesOf: filesOf, takes: takes) }
+    }
 
     /// One row, or nil without a key or a name, or, in the known shape (`strict`), without its line.
     mutating func row(_ f: LineFields, strict: Bool) -> LibraryRow? {
@@ -501,15 +518,18 @@ private struct RowReader {
         let gated = f.bool("gated") ?? true
         // A gated row shows no Show in Finder: Node sends none, and the window takes none.
         let shows = { (action: LibraryAction) -> Bool in !(gated && action.run?.first == "reveal") }
+        let id = f.string("id")
+        // A files job is taken on a file's row of a row that is not gated; Move to Trash… alone among the row's own actions.
+        let filesOf = gated ? nil : id
         // Read in the order `runs` gives, so the refused commands are noted in that order too.
         let button = action(f.fields("button")).flatMap { shows($0) ? $0 : nil }
-        let rowActions = actions(f.list("actions")).filter(shows)
+        let rowActions = actions(f.list("actions"), filesOf: id, takes: { $0 == .trash }).filter(shows)
         var files: [LibraryFile] = []
         for file in f.list("files") ?? [] {
             guard let role = file.string("role"), let words = file.string("words"), let place = file.string("place") else { continue }
             files.append(LibraryFile(
                 role: role, words: words, place: place, whereWords: file.string("where"), cloud: file.bool("cloud") ?? false,
-                bytes: file.int("bytes"), actions: actions(file.list("actions")).filter(shows)))
+                bytes: file.int("bytes"), actions: actions(file.list("actions"), filesOf: filesOf).filter(shows)))
         }
         var projects: [LibraryProject] = []
         for project in f.list("projects") ?? [] {
@@ -527,7 +547,6 @@ private struct RowReader {
         }
         let next = f.fields("next")
         let ops = f.fields("ops")
-        let id = f.string("id")
         // A poster only for a row that is not gated, whose path the rules allow; a gated row's is never kept.
         let poster = f.string("poster").flatMap { path -> String? in
             guard !gated, let id, let episodes, allowedPoster(path, id: id, episodes: episodes) else { return nil }
@@ -639,6 +658,14 @@ struct LibraryState {
     /// The foot's middle, one notice at a time: what was said of her last button, else the window's own notice, else the line's
     /// first note, else nothing.
     var footNotice: String? { saidWords ?? notice ?? list?.notes.first }
+
+    /// The most lines the foot's notice takes: two, and no limit for what was said of her last button. A command's reply is shown
+    /// nowhere else, and a refusal ends with what clears it (design 5.11), so it is never cut.
+    var footNoticeLines: Int? { saidWords == nil ? 2 : nil }
+
+    /// The foot's notice under a files job's words: what was said of a button since the job began, or a look that failed, and never
+    /// the line's notes, which the job's words stand in front of.
+    var footNoticeWhileWorking: String? { saidWords ?? (footFault ? notice : nil) }
 
     /// Whether the foot's notice says the window's last look failed, which it shows with its failure mark.
     var footFault: Bool { saidWords == nil && notice != nil && (screen == .error || screen == .garbled) }
@@ -965,6 +992,8 @@ enum RowOutcome: Equatable {
 /// reply puts its words in the foot. A line that is no reply says nothing.
 func outcomeOf(_ action: LibraryAction, row: LibraryRow, reply: JsonReply?) -> RowOutcome {
     if case .say(let sentence) = action.kind { return .say(sentence) }
+    // A files job has no reply of this kind: the foot follows its own lines (FilesRun).
+    if action.isFiles { return .foot(nil) }
     guard let reply else { return .foot(nil) }
     if reply.ask, let sentence = action.say ?? sentenceOf(row) { return .say(sentence) }
     let words = reply.words.filter { !$0.isEmpty }.joined(separator: " ")

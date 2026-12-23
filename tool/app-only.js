@@ -1,5 +1,5 @@
 // What the scripts only the app runs share (spec 2026-12-16-library-window-design 5.11; plan 2026-12-22-library-window-l4b, Task 2): cloud.js and
-// copyout.js, and from L4b-2 trash.js, which the library window starts as it starts add.js. Here are the entry point they share and how it is kept
+// copyout.js and trash.js, which the library window starts as it starts add.js. Here are the entry point they share and how it is kept
 // from her chat (appMain), the one video a request names (videoOf), when that video may be used (mayUse), whether a check of it is still owed on this
 // Mac (pendingState), and every line they can say (FILES_WORDS).
 //
@@ -15,11 +15,14 @@ import { ADD_WORDS } from "./add.js";
 import { updatingWhy } from "./busy.js";
 import { chainUp, processTable, readProcesses } from "./chain.js";
 import { contextFor, episodeAt, unsureNow } from "./edit.js";
-import { isPart, isPlannedRecord, recordNumbers } from "./episode.js";
+import { isPart, isPlannedRecord, kindOf, recordNumbers, undone } from "./episode.js";
 import { PENDING_KINDS } from "./filing.js";
+import { linksOf } from "./finish.js";
+import { gated as gateHolds } from "./gate.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isLibraryGated, nameOf } from "./library.js";
-import { recordReadable } from "./originals.js";
+import { atWorkWords, recordReadable } from "./originals.js";
+import { arrivingFolders } from "./posters.js";
 import { pendingFolder, rootGone } from "./settings.js";
 import { jsonLine, readerOf } from "./setup/protocol.js";
 import { underClaude } from "./under-claude.js";
@@ -62,7 +65,34 @@ export const FILES_WORDS = Object.freeze({
     failed: (name) => `Couldn't copy ${name}. Nothing was left behind.`,
     stopped: "Stopped. Nothing was left behind."
   }),
-  "at-work": (name) => `Studio is still at work on ${name}. Try again when that is done.`,
+  // Move to Trash…: trash.js look and take. `size` is a size as the library writes one (kinds.js sizeText).
+  trash: Object.freeze({
+    title: (name) => `Move ${name} to the Trash?`,
+    button: "Move to Trash",
+    these: "These go to the Trash:",
+    copy: (size) => `The copy for HyperFrames, ${size}`,
+    recording: (size) => `The recording, ${size}. Its original stays in Dropbox.`,
+    rough: (size) => `The rough cut, ${size}`,
+    words: (size) => `Claude's working files, ${size}`,
+    stays: "The record and the original in Dropbox stay.",
+    "stays-final": "The record, the final video and the original in Dropbox stay.",
+    "stays-handoff": "The record, the hand-off and the original in Dropbox stay.",
+    projects: "Its HyperFrames projects stay too.",
+    "reel-kit": "Its Reel Kit edits stay too.",
+    captions: "Its captions and Claude's notes stay on this Mac.",
+    warning: "To edit it again, you would need these files back from the Trash.",
+    done: (name, size) => `${name}: ${size} moved to the Trash. Empty the Trash to get the room back.`,
+    nothing: (name) => `There is nothing of ${name} to move to the Trash on this Mac.`,
+    "only-copy": (name) => `The only copy of the recording of ${name} may be on this Mac, so nothing was moved.`,
+    open: "Quit HyperFrames first, then try again. Nothing was moved.",
+    "cant-tell": "Studio can't tell whether HyperFrames is open. Quit it if it is, then try again. Nothing was moved.",
+    changed: (name) => `The files of ${name} changed while you were looking. Nothing was moved. Try again.`,
+    refused: (name) => `The Trash wouldn't take the files of ${name}. They are where they were.`,
+    partial: (name) => `Something went wrong with the files of ${name}. Ask Jason.`,
+    /** The folder the files go into, in the Trash: `n` from 2 when the names before it are taken. */
+    folder: (name, n = 1) => `${name}, from BRIMM Video Studio${n === 1 ? "" : ` ${n}`}`
+  }),
+  "at-work": atWorkWords,
   missing: (name) => `That file of ${name} isn't where Studio left it. Ask Jason.`,
   /** With no name, of a video that is not found or whose record cannot be believed: videoOf gives it none. */
   "not-now": (name) => `That can't be done with ${name || "this video"} now. Look again at the list.`
@@ -218,13 +248,15 @@ async function runVerb(verb, { home, env, stdin, stdout, deps, stop }) {
 
 /** The video of the exact id `id`, and never one found by its words, its label or its folder, read afresh each time it is asked:
     { found: { name, folder, held }, read, record, name, gated }, or { code: "gone" }. `found` and `read` are as edit.js episodeAt gives them and
-    `record` the record in force; `name` is the library's name for it and `gated` whether the library gates it, as its row has them (edit.js
+    `record` the record in force; `name` is the library's name for it and `gated` whether the library gates it, as its row has them or stricter (edit.js
     libraryRow; a footage part, which has no row of its own, is gated and named by its label).
     Nothing is written (no session is noted, episodeAt's `note`), and nothing of a video whose record Dropbox has not brought to this Mac is read: it is
     "gone" until it is here. So is an id that two folders hold, as a conflicted copy of a folder does, since which of them she chose cannot be told,
     and any id while BRIMM Video or its Episodes is not there.
-    A record that cannot be believed (originals.js recordReadable), as an older one read while the newest is half written, gives no name, "", and is
-    gated: what it says of the video, its title and that it is not a session among them, may be what a newer record took back. */
+    A record that cannot be believed gives no name, "", and is gated: what it says of the video, its title and that it is not a session among them,
+    may be what a newer record took back. That is one originals.js recordReadable refuses, as an older one read while the newest is half written,
+    and one older than this Mac last wrote, Dropbox having taken the newer one away (episode.js undone). One that may be a version of a session and
+    cannot be told (mayBeUntoldSession) is named and gated as one that is held, which its row may not be. */
 export function videoOf(ctx, id) {
   const gone = { code: "gone" };
   if (typeof id !== "string" || id === "" || rootGone(ctx.root)) return gone;
@@ -240,9 +272,9 @@ export function videoOf(ctx, id) {
   const [e] = all;
   const { name, folder, read, inForce: record, held } = e;
   const found = { name, folder, held };
-  if (!recordReadable(folder, read)) return { found, read, record, name: "", gated: true };
-  // As the library's row: one that may be a version of what Dropbox has not brought down, a session, is named and gated as one that is held.
-  const hold = held || e.unsure;
+  if (!recordReadable(folder, read) || undone(read.record, ctx.home) !== "") return { found, read, record, name: "", gated: true };
+  // As the library's row, of one that may be a version of what Dropbox has not brought down (`unsure`); and of what the row does not ask besides.
+  const hold = held || e.unsure || mayBeUntoldSession(ctx, found, record);
   return {
     found, read, record,
     name: nameOf({ kind: isPlannedRecord(record) ? "plan" : "video", record, held: hold }),
@@ -250,25 +282,48 @@ export function videoOf(ctx, id) {
   };
 }
 
+/** Whether the answered video of `record`, the episode `found`, which nothing read holds as a session, may yet be a version of one that cannot be
+    read. Asked now, of the links as the posters read them (posters.js), and wider than edit.js unsureNow, which asks only of a record Dropbox has
+    not brought whole. So it is when
+    - a folder of Episodes has a record that cannot be believed (posters.js arrivingFolders), its newest half written, empty, garbled or not to be
+      opened, a newer Studio's, a conflicted copy that does not read, or a record/ with no record in it yet: nothing of that folder is read, and it
+      may hold the session, or the version that links to it;
+    - a version this one names is not in Episodes, or its versions name each other (finish.js linksOf gapOf);
+    - another of its versions is older than this Mac last wrote (episode.js undone): what Dropbox took away may have said it is a session;
+    - Episodes cannot be listed.
+    Not one held already, one the gate holds or one not answered: each is private as it is. Nothing is written. */
+function mayBeUntoldSession(ctx, found, record) {
+  if (found.held || gateHolds(record) || kindOf(record) === null) return false;
+  let links;
+  try {
+    links = linksOf(ctx.root, { skip: arrivingFolders(ctx.root, { whole: ctx.isWhole }) });
+  } catch (e) {
+    return true;
+  }
+  return links.skipped || links.gapOf(record, found.folder) !== null || links.besideOf(record, found.folder).some((one) => undone(one.record, ctx.home) !== "");
+}
+
 /** Why the video `video` (videoOf's answer) may not be used now, { code: "not-now" }, or null when it may. Refused, in this order:
     - one that is not there, or whose record cannot be believed: it does not read, it is in two copies, a newer Studio wrote it, or a newer one is there
       or half written (originals.js recordReadable). The folder is listed again now, and must still hold the record that was read, since recordReadable
-      finds nothing newer in a folder that is gone or will not list;
+      finds nothing newer in a folder that is gone or will not list. Nor one Dropbox took a change of this Mac's away from (episode.js undone), until a
+      command that writes has said so;
     - one kept on another Mac (where.js onOtherMac), on no Mac, whose files are all in BRIMM Video, or on one its record does not name;
     - a plan, and a footage part, which is its plan's;
     - a private one, as the library gates it, unless the caller asks for those too (`gated: true`): a session, its mark cleared or not, a version of
       one, a video left alone or not answered;
-    - one that may be a version of a session Dropbox has not brought down (edit.js unsureNow, asked now), for every caller. */
+    - one that may be a version of a session that cannot be read (edit.js unsureNow and mayBeUntoldSession, both asked now), for every caller. */
 export function mayUse(ctx, video, { gated = false } = {}) {
   const no = { code: "not-now" };
   const { found, read, record } = video || {};
   if (!found || !read || !record) return no;
-  if (!recordReadable(found.folder, read) || recordNumbers(found.folder)[0] !== read.record.rev) return no;
+  if (!recordReadable(found.folder, read) || recordNumbers(found.folder)[0] !== read.record.rev || undone(read.record, ctx.home) !== "") return no;
   if (!keptOnAMac(record) || record.local.on !== ctx.machine) return no;
   if (isPlannedRecord(record) || isPart(record)) return no;
   // Only a plain false says that the library does not gate it.
   if (video.gated !== false && !gated) return no;
-  return unsureNow(ctx, found, record) ? no : null;
+  // unsureNow first: it lists record folders alone, and mayBeUntoldSession reads every record.
+  return unsureNow(ctx, found, record) || mayBeUntoldSession(ctx, found, record) ? no : null;
 }
 
 /** Whether this Mac still owes the video `id` a check of the kind `kind`, one of filing.js PENDING_KINDS, each kept in a folder of its own: "there" when

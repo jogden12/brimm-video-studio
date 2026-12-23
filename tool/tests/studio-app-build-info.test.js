@@ -120,7 +120,7 @@ describe("build-info.js", () => {
   });
 
   it("the Info.plist asks for drives and network volumes in VOLUME_USAGE's words", { skip: process.platform !== "darwin" && "plutil is the Mac's" }, () => {
-    assert.equal(VOLUME_USAGE, "BRIMM Video Studio reads the videos you add from here, to copy them into your drop folder.");
+    assert.equal(VOLUME_USAGE, "BRIMM Video Studio reads the videos you add from here, to copy them into your drop folder, and saves the copies you send here.");
     const root = mkdtempSync(join(tmpdir(), "build-info-"));
     try {
       const file = join(root, "Info.plist");
@@ -138,7 +138,7 @@ describe("build-info.js", () => {
   });
 
   it("the volume questions are VOLUME_USAGE word for word, and the folder questions keep their own words", () => {
-    assert.equal(VOLUME_USAGE, "BRIMM Video Studio reads the videos you add from here, to copy them into your drop folder.");
+    assert.equal(VOLUME_USAGE, "BRIMM Video Studio reads the videos you add from here, to copy them into your drop folder, and saves the copies you send here.");
     for (const icon of [false, true]) {
       const text = infoPlist({ version: "1.0.0-beta.1", build: 3, icon, publicKey: KEY });
       for (const key of ["NSRemovableVolumesUsageDescription", "NSNetworkVolumesUsageDescription"]) {

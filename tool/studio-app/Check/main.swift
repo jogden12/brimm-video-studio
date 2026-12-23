@@ -906,12 +906,13 @@ func checkFonts(_ args: [String]) -> Never {
 /// stdin's lines as text, without empty ones.
 func inputText() -> [String] { inputLines().map { String(decoding: $0, as: UTF8.self) } }
 
-/// A button as JSON: { label, run } or { label, say }.
+/// A button as JSON: { label, run }, { label, say } or, for a files job, { label, job, id }.
 func actionValue(_ action: LibraryAction?) -> Any? {
     guard let action else { return nil }
     switch action.kind {
     case .run(let run): return ["label": action.label, "run": run]
     case .say(let sentence): return ["label": action.label, "say": sentence]
+    case .files(let job, let id): return ["label": action.label, "job": job.rawValue, "id": id]
     }
 }
 
@@ -1391,6 +1392,137 @@ func checkAddCommand(_ args: [String]) -> Never {
     emit(commandValue(addCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2], verb: verb)))
 }
 
+// MARK: Files.swift
+
+/// files-may-start <yes|no> <yes|no> <yes|no>: whether a files job may start while one runs, a look runs and a sheet is up.
+func checkFilesMayStart(_ args: [String]) -> Never {
+    let words = exactly(3, args, "files-may-start")
+    emit(filesMayStart(running: yesNo(words[0]), looking: yesNo(words[1]), sheet: yesNo(words[2])))
+}
+
+/// files-limit <job>: the longest that job is waited for, in seconds, or null.
+func checkFilesLimit(_ args: [String]) -> Never {
+    emit(filesLimit(for: filesJobOf(exactly(1, args, "files-limit")[0])) as Any? ?? NSNull())
+}
+
+/// trash-command <app> <dev|laptop> <checkout|none>: the command line of trash.js look, { program, arguments }, or null.
+func checkTrashCommand(_ args: [String]) -> Never {
+    let words = exactly(3, args, "trash-command")
+    emit(commandValue(trashLookCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2])))
+}
+
+/// trash-look: stdin is the line trash.js look printed, or nothing when it printed none. Prints { sheet: { title, list, stays,
+/// warning, button, keys } } or { say } for the foot.
+func checkTrashLook(_ args: [String]) -> Never {
+    _ = exactly(0, args, "trash-look")
+    switch trashOutcome(inputText().first) {
+    case .sheet(let look):
+        emit(["sheet": ["title": look.title, "list": look.list, "stays": look.stays, "warning": look.warning as Any? ?? NSNull(), "button": look.button, "keys": look.keys]])
+    case .say(let words):
+        emit(["say": words])
+    }
+}
+
+/// trash-request <id> <key>…: the request line trash.js take is given, or null.
+func checkTrashRequest(_ args: [String]) -> Never {
+    let words = atLeast(1, args, "trash-request")
+    emit(trashRequest(id: words[0], keys: Array(words.dropFirst())))
+}
+
+/// files-quit <job>: "wait" when the app's quit waits for that job to end, else "end".
+func checkFilesQuit(_ args: [String]) -> Never {
+    emit(quitWaits(for: filesJobOf(exactly(1, args, "files-quit")[0])) ? "wait" : "end")
+}
+
+/// The FilesJob that `word` names.
+func filesJobOf(_ word: String) -> FilesJob {
+    guard let job = FilesJob(rawValue: word) else { fail("\"\(word)\" is not a files job.") }
+    return job
+}
+
+/// files-command <app> <dev|laptop> <checkout|none> <job>: the command line of a files job's script, { program, arguments }, or null.
+func checkFilesCommand(_ args: [String]) -> Never {
+    let words = exactly(4, args, "files-command")
+    guard ["dev", "laptop"].contains(words[1]) else { fail("\"\(words[1])\" is neither dev nor laptop.") }
+    emit(commandValue(filesCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2], job: filesJobOf(words[3]))))
+}
+
+/// files-request <job> <id> <folder|none>: the request line the job's script is given, or null.
+func checkFilesRequest(_ args: [String]) -> Never {
+    let words = exactly(3, args, "files-request")
+    emit(filesRequest(job: filesJobOf(words[0]), id: words[1], to: words[2] == "none" ? nil : words[2]))
+}
+
+/// files-line: stdin is lines a files script printed, empty ones among them. Prints each as { event, words } or { event, ok, code,
+/// words }, or null for a line that is neither.
+func checkFilesLine(_ args: [String]) -> Never {
+    _ = exactly(0, args, "files-line")
+    var lines = String(decoding: readInput(), as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    if lines.last == "" { lines.removeLast() }
+    let read: [Any] = lines.map { line in
+        switch readFilesLine(line) {
+        case .progress(let words): return ["event": "progress", "words": words]
+        case .done(let ok, let code, let words): return ["event": "done", "ok": ok, "code": code, "words": words]
+        case nil: return NSNull()
+        }
+    }
+    emit(read)
+}
+
+/// files-row <key>: stdin is a line of `edit.js library`. Prints what the window took of the row `key`: { button, actions, files:
+/// [[button]], projects: [button], words, runs, refused }.
+func checkFilesRow(_ args: [String]) -> Never {
+    let words = exactly(1, args, "files-row")
+    guard let first = inputText().first else { fail("files-row needs a line of edit.js library.") }
+    var state = LibraryState()
+    state.take(readLibrary(first))
+    guard let row = state.list?.videos.first(where: { $0.key == words[0] }) else { fail("No row has the key \(words[0]).") }
+    emit([
+        "button": actionValue(row.button) as Any? ?? NSNull(),
+        "actions": row.actions.map { actionValue($0) as Any },
+        "files": row.files.map { file in file.actions.map { actionValue($0) as Any } },
+        "projects": row.projects.map { actionValue($0.action) as Any? ?? NSNull() },
+        "words": row.words, "runs": row.runs, "refused": state.list?.refused ?? []
+    ])
+}
+
+/// files-run <job>: stdin is what one files job meets in turn: a line its script printed, or "stop". Prints { words (the foot's, or
+/// null), stop (whether Stop is offered), stops (what each "stop" did), end (the foot's words once it ends), code (the log's) }.
+func checkFilesRun(_ args: [String]) -> Never {
+    var run = FilesRun(job: filesJobOf(exactly(1, args, "files-run")[0]))
+    var stops: [Bool] = []
+    for line in inputText() {
+        if line == "stop" { stops.append(run.stop()) } else { run.took(line) }
+    }
+    emit(["words": run.progress as Any? ?? NSNull(), "stop": run.offersStop, "stops": stops, "end": run.endWords, "code": run.code])
+}
+
+/// files-foot [--said <words>]: stdin is lines of `edit.js library`, `--said` giving the foot a button's words after the first. Prints
+/// the foot's notice { idle, working, lines }: with no files job under way, and with one, and the most lines it takes, null for no limit.
+func checkFilesFoot(_ args: [String]) -> Never {
+    let given = flags(args, ["said"], "files-foot")
+    var state = LibraryState()
+    for (at, line) in inputText().enumerated() {
+        state.take(readLibrary(line))
+        if at == 0 { state.said(given["said"]) }
+    }
+    emit([
+        "idle": state.footNotice as Any? ?? NSNull(), "working": state.footNoticeWhileWorking as Any? ?? NSNull(),
+        "lines": state.footNoticeLines as Any? ?? NSNull()
+    ])
+}
+
+/// wrap <width|none> <spacing> <w>…: the lines buttons of widths `w` go onto, each as their indexes (wrappedRows).
+func checkWrap(_ args: [String]) -> Never {
+    let words = atLeast(2, args, "wrap")
+    let numbers = words.dropFirst().map { word -> Double in
+        guard let number = Double(word) else { fail("\"\(word)\" is not a number.") }
+        return number
+    }
+    let width = words[0] == "none" ? Double.infinity : Double(words[0]) ?? 0
+    emit(wrappedRows(Array(numbers.dropFirst()), spacing: numbers[0], width: width))
+}
+
 /// drop-kind [--path <p>]… [--type <t>]… [--promise <t>]…: what a drop holds, { kind: "files"|"promised"|"nothing", paths }. The
 /// promise types are AppKit's own, NSFilePromiseReceiver.readableDraggedTypes, unless --promise gives others.
 func checkDropKind(_ args: [String]) -> Never {
@@ -1617,5 +1749,18 @@ case "add-look-limit": checkAddLookLimit(rest)
 case "adding-queue": checkAddingQueue(rest)
 case "drops-flushed": checkDropsFlushed(rest)
 case "add-client": checkAddClient(rest)
+case "files-command": checkFilesCommand(rest)
+case "files-request": checkFilesRequest(rest)
+case "files-line": checkFilesLine(rest)
+case "files-row": checkFilesRow(rest)
+case "files-run": checkFilesRun(rest)
+case "files-foot": checkFilesFoot(rest)
+case "files-quit": checkFilesQuit(rest)
+case "files-may-start": checkFilesMayStart(rest)
+case "files-limit": checkFilesLimit(rest)
+case "trash-command": checkTrashCommand(rest)
+case "trash-look": checkTrashLook(rest)
+case "trash-request": checkTrashRequest(rest)
+case "wrap": checkWrap(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }
