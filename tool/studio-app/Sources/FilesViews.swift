@@ -22,7 +22,7 @@ struct FilesSheetView: View {
                 }
                 HStack(spacing: 8) {
                     Spacer()
-                    SheetButton(words: LibraryWords.cancel) { model.cancelSheet() }
+                    SheetButton(words: LibraryWords.cancel) { model.cancelFilesSheet() }
                         .keyboardShortcut(.cancelAction)
                     SheetButton(words: look.button) { model.takeFromSheet() }
                         .buttonStyle(MainButtonStyle())

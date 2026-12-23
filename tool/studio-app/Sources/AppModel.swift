@@ -765,7 +765,7 @@ final class AppModel: ObservableObject {
     var filesLooking: Bool { filesLook != nil }
 
     /// Cancel, Escape, or the sheet closed by the system: nothing is taken.
-    func cancelSheet() {
+    func cancelFilesSheet() {
         filesSheet = nil
     }
 

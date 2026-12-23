@@ -31,7 +31,7 @@ struct LibraryPage: View {
             Rectangle().fill(Brand.line).frame(height: 1)
             LibraryFoot(model: model)
                 // The sheet of Move to Trash… and Delete from Dropbox… (design 5.11), on the foot since the window's own sheet is the Add sheet's.
-                .sheet(isPresented: Binding(get: { model.filesSheet != nil }, set: { if !$0 { model.cancelSheet() } })) {
+                .sheet(isPresented: Binding(get: { model.filesSheet != nil }, set: { if !$0 { model.cancelFilesSheet() } })) {
                     FilesSheetView(model: model)
                 }
         }

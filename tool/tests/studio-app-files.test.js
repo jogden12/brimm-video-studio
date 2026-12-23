@@ -443,11 +443,11 @@ describe("the window's code for the files jobs", () => {
     assert.match(take, /runFiles\(sheet\.job, command: command, request: request\)/);
     // What she chose is never dropped without a word.
     assert.match(take, /guard screen == \.library, filesMayStartNow, !quitting,[\s\S]*else \{\s*libraryState\.said\(LibraryWords\.filesFailed\)\s*return\s*\}/);
-    assert.match(member(model(), "    func cancelSheet()"), /filesSheet = nil/);
+    assert.match(member(model(), "    func cancelFilesSheet()"), /filesSheet = nil/);
     assert.match(model(), /sheetOpen: addSheet != nil \|\| addLook != nil \|\| filesSheet != nil \|\| filesLook != nil/);
-    assert.match(views(), /\.sheet\(isPresented: Binding\(get: \{ model\.filesSheet != nil \}, set: \{ if !\$0 \{ model\.cancelSheet\(\) \} \}\)\) \{\s*FilesSheetView\(model: model\)/);
+    assert.match(views(), /\.sheet\(isPresented: Binding\(get: \{ model\.filesSheet != nil \}, set: \{ if !\$0 \{ model\.cancelFilesSheet\(\) \} \}\)\) \{\s*FilesSheetView\(model: model\)/);
     const sheet = codeOf(source("FilesViews.swift"));
-    assert.match(sheet, /LibraryWords\.cancel\)[\s\S]*model\.cancelSheet\(\)/);
+    assert.match(sheet, /LibraryWords\.cancel\)[\s\S]*model\.cancelFilesSheet\(\)/);
     assert.match(sheet, /\.keyboardShortcut\(\.cancelAction\)/);
     assert.match(sheet, /model\.takeFromSheet\(\)/);
   });
