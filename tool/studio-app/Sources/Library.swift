@@ -123,6 +123,8 @@ let allowedForms: [[String]] = [
     ["app", "<id>", "reel", "<n>", "--json"],
     ["which", "<id>", "--copy-only", "--json"],
     ["reveal", "<id>", "<role>", "--json"],
+    ["archive", "<id>", "--json"],
+    ["unarchive", "<id>", "--json"],
     ["guide", "ops", "--json"],
     ["guide", "drop", "--json"],
     ["library", "fetch", "<key>", "--json"],
@@ -402,6 +404,12 @@ struct LibraryList: Equatable {
     let watch: [String]
     let videos: [LibraryRow]
     let refused: [[String]]
+}
+
+/// The view Show it goes to for the row `key`: All, or, for one that is not in All (an archived video), the view it is in.
+func viewShowing(_ key: String, in list: LibraryList?) -> String {
+    guard let row = list?.videos.first(where: { $0.key == key }), !row.views.contains("all") else { return "all" }
+    return row.views.first ?? "all"
 }
 
 /// What a line of `edit.js library` is: a list in the shape this window knows; Node's error, which keeps the last list; a list in

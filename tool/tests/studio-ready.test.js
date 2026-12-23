@@ -20,6 +20,6 @@ describe("her skill's Not ready yet", () => {
   });
   it("says what is not ready, and no longer a logo, a look or her hand edits, which were Final Cut's (Phase 2)", () => {
     assert.doesNotMatch(skill.split("also for a video it says was edited in Final Cut before").join(""), /A logo or a look on a Reel|Bringing in her hand edits|Final Cut/);
-    assert.ok(notReady.includes('- Archiving, checking the setup, freeing space: "That isn\'t ready yet; ask Jason."'), notReady);
+    assert.ok(notReady.includes('- Checking the setup, freeing space: "That isn\'t ready yet; ask Jason."'), notReady);
   });
 });

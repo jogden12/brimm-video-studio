@@ -801,10 +801,10 @@ describe("the Add sheet's view", () => {
     assert.match(setHow, /control\(line\) == \.choice/);
     const setAnyway = member(text, "    func setAnyway(line: Int, _ on: Bool)");
     assert.match(setAnyway, /control\(line\) == \.anyway/);
-    // Show it adds nothing: it closes the sheet and chooses the video in All.
+    // Show it adds nothing: it closes the sheet and chooses the video in All, or in Archived (viewShowing).
     const showIt = member(text, "    func showIt(_ key: String)");
     assert.match(showIt, /addSheet = nil/);
-    assert.match(showIt, /choose\(view: "all"\)/);
+    assert.match(showIt, /choose\(view: viewShowing\(key, in: libraryState\.list\)\)/);
     assert.match(showIt, /chosenKey = key/);
     // All shows only what Find matches: the search is cleared first, so that the video's row is there to be chosen.
     assert.ok(showIt.indexOf('search = ""') >= 0 && showIt.indexOf('search = ""') < showIt.indexOf("chosenKey = key"), "Show it leaves the search");

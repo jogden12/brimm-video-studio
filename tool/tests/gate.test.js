@@ -2,7 +2,7 @@
 // cleared. It is pure: the command's name, the record and the command's words are all it is given, and it reads nothing.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { UNSCOPED, REELKIT_UNSCOPED, UNANSWERED, SESSION, SESSION_TAUGHT, PLANNED, FOOTAGE, gateFor, heldGateFor, namesNoEpisode, printWhy, gated } from "../gate.js";
+import { UNSCOPED, REELKIT_UNSCOPED, UNANSWERED, SESSION, SESSION_TAUGHT, PLANNED, FOOTAGE, ARCHIVED, ARCHIVED_WHY, gateFor, heldGateFor, namesNoEpisode, printWhy, gated } from "../gate.js";
 import { COMMAND_NAMES } from "../edit.js";
 import { newPlannedEpisode } from "../episode.js";
 
@@ -26,15 +26,15 @@ describe("the gate's lists", () => {
     assert.deepEqual(UNSCOPED, ["episodes", "status", "behind", "update", "retry", "look", "guide", "prompts"]);
     // Of `reelkit`, only these words name no episode (plan Task 11): every other word of it names one and is gated.
     assert.deepEqual(REELKIT_UNSCOPED, ["install", "status", "style"]);
-    assert.deepEqual(UNANSWERED, ["kind", "leave", "which", "show", "resolve"]);
+    assert.deepEqual(UNANSWERED, ["kind", "leave", "which", "show", "resolve", "archive", "unarchive"]);
     assert.deepEqual(SESSION, [...UNANSWERED, "name"]);
     assert.deepEqual(SESSION_TAUGHT, [...SESSION, "teachings", "principles", "ideas", "finish", "reel", "render", "read"]);
   });
   it("have a list of a planned episode's own (PR H4), apart from the three that hold the one before: plan, name, (PR H5b) join, (PR H6) app, (the final review) resolve and (spec 2026-12-15) restyle, and no command that needs footage", () => {
-    assert.deepEqual(PLANNED, ["plan", "name", "join", "app", "resolve", "restyle"]);
+    assert.deepEqual(PLANNED, ["plan", "name", "join", "app", "resolve", "restyle", "archive", "unarchive"]);
     for (const list of [UNSCOPED, UNANSWERED, SESSION_TAUGHT]) assert.ok(!list.includes("plan"), "plan runs for a plan alone: it is in none of the lists of a video not yet answered or a session");
-    // `resolve` runs for a video not yet answered too (it sorts out a conflict of any episode): it is the one command both lists share.
-    for (const name of PLANNED) assert.ok(!UNSCOPED.includes(name) && (name === "resolve" || !UNANSWERED.includes(name)), `${name} is no command of the lists before it`);
+    // `resolve` runs for a video not yet answered too (it sorts out a conflict of any episode), as `archive` and `unarchive` do: both lists share them.
+    for (const name of PLANNED) assert.ok(!UNSCOPED.includes(name) && (["resolve", "archive", "unarchive"].includes(name) || !UNANSWERED.includes(name)), `${name} is no command of the lists before it`);
   });
   it("hold no command of the unscoped list, which name no episode", () => {
     for (const list of [UNANSWERED, SESSION, SESSION_TAUGHT]) for (const name of UNSCOPED) assert.ok(!list.includes(name), name);
@@ -66,7 +66,7 @@ describe("the gate and plan (PR H4)", () => {
     assert.equal(gateFor("plan", finished, OFF), "", "an answered video is let through, and plan says it is no plan");
   });
   it("has the planned episode's own list: plan, name, join, (PR H6) app, (the final review) resolve and (spec 2026-12-15) restyle run, leave says how to drop a plan, and every other command is refused as the plan is not made from its footage yet", () => {
-    assert.deepEqual(PLANNED, ["plan", "name", "join", "app", "resolve", "restyle"]);
+    assert.deepEqual(PLANNED, ["plan", "name", "join", "app", "resolve", "restyle", "archive", "unarchive"]);
     for (const name of COMMAND_NAMES) assert.equal(gateFor(name, PLAN, OFF) === "", UNSCOPED.includes(name) || PLANNED.includes(name), name);
     assert.equal(gateFor("leave", PLAN, OFF), 'To drop a plan, say "drop the plan for Too many SKUs".');
     assert.equal(gateFor("open", PLAN, OFF), '"Too many SKUs" is a planned video, and it isn\'t made from its footage yet.');
@@ -95,7 +95,7 @@ describe("the gate and footage (PR H5a)", () => {
   it("has a list of its own, footage alone, apart from the lists of a video not yet answered: it is in none of them", () => {
     assert.deepEqual(FOOTAGE, ["footage"]);
     for (const list of [UNSCOPED, UNANSWERED, SESSION, SESSION_TAUGHT, PLANNED]) assert.ok(!list.includes("footage"), "footage runs for a record with no kind alone, and for no session or plan");
-    assert.deepEqual(UNANSWERED, ["kind", "leave", "which", "show", "resolve"], "the list of a video not yet answered is as it was");
+    assert.deepEqual(UNANSWERED, ["kind", "leave", "which", "show", "resolve", "archive", "unarchive"], "the list of a video not yet answered is as it was");
     assert.ok(COMMAND_NAMES.includes("footage"));
   });
   it("lets footage run for a record with no kind: a video waiting for its answer, one left alone, and a part, which it takes back", () => {
@@ -383,5 +383,25 @@ describe("gated, which records are named by their label", () => {
     for (const record of [finished, session({ session: { marked: AT, cleared: { confirmed: "dialog" } } }), { kind: "episode" }, { kind: "short video" }, null, undefined, "x", []]) {
       assert.equal(gated(record), false, JSON.stringify(record));
     }
+  });
+});
+
+describe("the gate and an archived video (library window L4a)", () => {
+  const archived = { at: AT };
+  const left = { kind: null, answer: { state: "not for brimm-video" } };
+  it("lets archive and unarchive run for every record", () => {
+    for (const record of [unanswered, left, session(), finished, PLAN]) for (const over of [{}, { archived }]) for (const name of ["archive", "unarchive"]) assert.equal(gateFor(name, { ...record, ...over }, OFF), "", name);
+    for (const name of ["archive", "unarchive"]) assert.equal(heldGateFor(name), "", "one held beside a session too");
+  });
+  it("refuses an archived video every command but its own list, in words that name nothing", () => {
+    assert.deepEqual(ARCHIVED, ["archive", "unarchive", "which", "show", "reveal", "resolve"]);
+    assert.equal(ARCHIVED_WHY, "This video is archived. Unarchive it first, in the library's Archived view.");
+    for (const name of COMMAND_NAMES) assert.equal(gateFor(name, { ...finished, archived }, ON), UNSCOPED.includes(name) || ARCHIVED.includes(name) ? "" : name === "reelkit" ? gateFor("reelkit", { ...finished, archived }, ON) : ARCHIVED_WHY, name);
+    for (const record of [unanswered, left, session()]) for (const name of ["kind", "name", "finish", "app"]) assert.equal(gateFor(name, { ...record, archived }, ON), ARCHIVED_WHY, name);
+  });
+  it("still refuses an archived session what a session is refused, and lets `plan` say that a dropped plan was dropped", () => {
+    assert.equal(gateFor("reveal", { ...session(), archived }, ON), NOT_FOR_SESSION);
+    assert.equal(gateFor("plan", { ...PLAN, archived }, OFF), "");
+    for (const name of ["name", "join", "app", "restyle"]) assert.equal(gateFor(name, { ...PLAN, archived }, OFF), ARCHIVED_WHY, name);
   });
 });

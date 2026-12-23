@@ -29,8 +29,9 @@ export function namesNoEpisode(command, words = []) {
   return said[0] === "install" || said[0] === "style";
 }
 /** The commands that run for a video not yet answered: `kind` answers it, `leave` leaves it, `which` says which it is, `show`
-    opens a copy of it on this Mac, and `resolve` sorts out its conflicted copies. */
-export const UNANSWERED = ["kind", "leave", "which", "show", "resolve"];
+    opens a copy of it on this Mac, `resolve` sorts out its conflicted copies, and `archive` and `unarchive` take it out of the lists and bring it
+    back (library window design 5.11): every video can be archived, a session and one left alone too. */
+export const UNANSWERED = ["kind", "leave", "which", "show", "resolve", "archive", "unarchive"];
 /** The commands that run for a session not cleared, with this Mac's training gate on or off: those, and `name`. */
 export const SESSION = [...UNANSWERED, "name"];
 /** The commands that run for a planned episode (isPlannedRecord), beside those that name no episode: `plan`, which shows and sets its
@@ -42,8 +43,15 @@ export const SESSION = [...UNANSWERED, "name"];
     review, fix 2) `resolve`, which sorts out Dropbox's conflicted copies of a plan's record, as it does a video's: both Macs write a plan's record
     (`set`, `agreed`, the open of a HeyGen project, the join), and the guide's step for a conflicted plan is "sort out the conflict". And (spec
     2026-12-15-style-from-design-file-design) `restyle`, which brings a plan's project, made by `app` before its media with Studio's style
-    files, up to the new style: the command itself says a plan with no project has nothing to bring up. */
-export const PLANNED = ["plan", "name", "join", "app", "resolve", "restyle"];
+    files, up to the new style: the command itself says a plan with no project has nothing to bring up. And (library window design 5.11) `archive`,
+    which drops a plan as `plan … drop` does, and `unarchive`. */
+export const PLANNED = ["plan", "name", "join", "app", "resolve", "restyle", "archive", "unarchive"];
+/** The commands that run for an archived video, of those its other lists let run (Jason, 22 Dec 2026): it is in no list she sees but the library's
+    Archived, so nothing may change it until it is unarchived. `resolve` is among them, or an archived record in two copies could never be put right.
+    An archived plan is let `plan` too, which says it was dropped. */
+export const ARCHIVED = ["archive", "unarchive", "which", "show", "reveal", "resolve"];
+/** What an archived video is refused every other command in. */
+export const ARCHIVED_WHY = "This video is archived. Unarchive it first, in the library's Archived view.";
 /** The commands that run for a record with no kind, beside those of UNANSWERED (PR H5a): `footage`, which answers a dropped video as
     footage for a planned video, or takes it back. It runs for a video waiting for its answer, one she left alone, and a part, and for no
     other record: a session not cleared is refused it in the gate's words (it is in none of the lists of a session), and so is a video held
@@ -177,6 +185,7 @@ const transcriptOnly = (words) => wordsOf(words).includes("--transcript-only");
     A command named in none of the lists is refused for a record that is gated at all. */
 export function gateFor(command, record, { teachingsOn = false, lapsed = false, said } = {}, words = []) {
   if (namesNoEpisode(command, words)) return "";
+  if (record && record.archived && !ARCHIVED.includes(command) && !(command === "plan" && isPlannedRecord(record))) return ARCHIVED_WHY;
   if (isPlannedRecord(record)) return PLANNED.includes(command) ? "" : command === "leave" ? TO_DROP(record) : NO_FOOTAGE(record);
   if (kindOf(record) === null) return UNANSWERED.includes(command) || FOOTAGE.includes(command) ? "" : leftAlone(record) ? LEFT : WAITING;
   if (!sessionNotCleared(record)) return command === "reelkit" && kindOf(record) === "session" ? NOT_FOR_SESSION : "";

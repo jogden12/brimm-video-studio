@@ -127,7 +127,8 @@ describe("the library's replies, on the approval list", () => {
       return said;
     })())[0]).videos;
     const rows = await rowsOf();
-    const namesOf = (row) => [row.name, ...(row.id ? [`Talk ${Number.parseInt(row.id.slice(-2), 16) + 1}`] : [])];
+    // The made-up session keeps its video's label, so the row is named by that and a reply by its session name; a real one's label is its session name.
+    const namesOf = (row) => [row.name, ...(row.id ? [`Talk ${Number.parseInt(row.id.slice(-2), 16) + 1}`] : []), ...(row.session ? [`Session, ${row.id.slice(2, 6)}-${row.id.slice(6, 8)}-${row.id.slice(8, 10)}`] : [])];
     const run = async (words, names, d = deps) => {
       const got = await reply(d, [...words, "--json"]);
       forms.add(words[0] === "app" && words[2] === "reel" ? "app reel" : words.slice(0, words[0] === "library" || words[0] === "guide" ? 2 : 1).join(" "));
@@ -138,6 +139,12 @@ describe("the library's replies, on the approval list", () => {
     for (const row of rows) for (const form of runsOf(row)) {
       assert.equal(form[form.length - 1], "--json");
       await run(form.slice(0, -1), namesOf(row));
+      // Brought back at once, and each said again, so that the forms after it are tried on the row as it was.
+      if (form[0] === "archive") {
+        await run(["archive", row.id], namesOf(row));
+        await run(["unarchive", row.id], namesOf(row));
+        await run(["unarchive", row.id], namesOf(row));
+      }
     }
     // Show in Finder for every role and Play for every row, gated or not: the gate's refusals and the library's.
     for (const row of rows.filter((r) => r.id)) {

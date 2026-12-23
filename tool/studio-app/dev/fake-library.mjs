@@ -40,6 +40,7 @@ const VIEWS = [
   { id: "planned", words: "Planned", empty: "No planned videos." },
   { id: "sessions", words: "Sessions", empty: "No sessions." },
   { id: "left", words: "Left alone", empty: "Nothing left alone." },
+  { id: "archived", words: "Archived", empty: "Nothing archived." },
   { id: "all", words: "All", empty: "No videos yet. Drop one here, or choose Add videos." }
 ];
 
@@ -55,6 +56,7 @@ const STAGES = {
   ops: { words: "Handed off 15 Dec · waiting in BRIMM Ops", view: "handed", at: "Handed off", button: { label: "Open BRIMM Ops", run: ["guide", "ops", "--json"] } },
   "session-reading": { words: "Claude is reading", view: "progress", at: "Answered", button: null },
   film: { words: "Planned", view: "planned", at: "Planned", button: { label: "Talk to Claude", talk: true } },
+  archived: { words: "Archived", view: "archived", at: "Imported", button: { label: "Unarchive", unarchive: true } },
   "left-alone": { words: "Left alone", view: "left", at: "Imported", button: null },
   "record-arriving": { words: "Arriving from Dropbox…", view: "progress", at: "Imported", button: null }
 };
@@ -121,6 +123,7 @@ function buttonOf(stage, { id, name, gated, session, otherMac }) {
   const talk = { do: "say", label: "Talk to Claude", say: talkSay(name) };
   if (session && rule.label.startsWith("Hand")) return talk;
   if (rule.app) return gated || !id ? talk : { do: "run", label: rule.label, run: ["app", id, "--json"], say: openInSay(name) };
+  if (rule.unarchive) return { do: "run", label: rule.label, run: ["unarchive", id, "--json"], say: talkSay(name) };
   if (rule.run) return { do: "run", label: rule.label, run: rule.run, say: talkSay(name) };
   if (rule.talk) return talk;
   return { do: "say", label: rule.label, say: rule.say.replace("<name>", () => name) };
@@ -148,6 +151,7 @@ function row(f, thisMac) {
   const actions = [];
   if (f.play && id) actions.push({ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"], say: talkSay(f.name) });
   if (f.reveal && id && !gated) actions.push({ do: "run", label: "Show in Finder", run: ["reveal", id, f.reveal, "--json"], say: talkSay(f.name) });
+  if (id && here && f.stage !== "archived") actions.push({ do: "run", label: "Archive", run: ["archive", id, "--json"], say: talkSay(f.name) });
   return {
     id,
     key: f.key ?? id,
@@ -168,7 +172,7 @@ function row(f, thisMac) {
     trail: trailOf(session ? "session" : stage.view === "planned" ? "plan" : "video", known.at),
     button: buttonOf(f.stage, { id, name: f.name, gated, session, otherMac }),
     actions,
-    views: [...(stage.view ? [stage.view] : []), ...(session ? ["sessions"] : []), "all", macView(here ? thisMac : otherMac)],
+    views: stage.view === "archived" ? ["archived"] : [...(stage.view ? [stage.view] : []), ...(session ? ["sessions"] : []), "all", macView(here ? thisMac : otherMac)],
     files: (f.files ?? []).map(([role, place, bytes, cloud = false]) => ({ role, words: ROLES[role], place, where: placeWords(place, mac), cloud, bytes: bytes ?? null, actions: [] })),
     projects: gated ? [] : (f.projects ?? []).map((p) => (p.action?.do === "run" ? { ...p, action: { ...p.action, say: openInSay(f.name) } } : p)),
     reelKit: gated ? [] : (f.reelKit ?? []),
@@ -261,6 +265,7 @@ function layoutA(otherMac) {
     },
     { id: "p20261218-0000-g7", name: "Client stories", stage: "film", kind: "Planned video", line: ["2 shots"], next: "Film it, then drop the footage in." },
     { id: "v20261202-1610-h8", name: "Video of 2 Dec", stage: "left-alone", gated: true, seconds: 95, bytes: 140000000, recorded: "2026-12-02", line: ["2 min"], play: true, files: [["original", "dropbox", 140000000, true]] },
+    { id: "v20261120-0900-a9", name: "Autumn promo", stage: "archived", kind: "Short video", seconds: 41, bytes: 160000000, recorded: "2026-11-20", line: ["short video"], play: true, files: [["original", "dropbox", 160000000, true]] },
     { id: "v20261211-1300-j9", name: "Studio tour", stage: "in-app", mac: otherMac, seconds: 400, bytes: 900000000, recorded: "2026-12-11", line: ["main video"], next: `It is on ${spoken(otherMac)}. Carry on there.`, files: [["original", "other", 900000000]] }
   ];
 }
@@ -274,6 +279,7 @@ function gatedRows() {
     { id: "v20261212-1105-k1", name: "Video of 12 Dec", stage: "held-session", session: true, seconds: 610, recorded: "2026-12-12", line: ["10 min"], play: true, files: [["recording", "here", 900000000]], hidden: hidden(2) },
     { id: "v20261215-0930-k2", name: "Video of 15 Dec", stage: "waiting", gated: true, seconds: 300, recorded: "2026-12-15", line: ["5 min"], next: "Tell Claude what this video is.", play: true, files: [["original", "dropbox", 500000000, true]], hidden: hidden(3) },
     { id: "v20261203-1400-k3", name: "Video of 3 Dec", stage: "left-alone", gated: true, seconds: 45, recorded: "2026-12-03", line: ["1 min"], hidden: hidden(4) },
+    { id: "s20261118-1000-k5", name: "Session, 2026-11-18", stage: "archived", session: true, seconds: 2700, recorded: "2026-11-18", line: ["45 min"], play: true, files: [["recording", "here", gb(3.2)]], hidden: hidden(6) },
     { id: "s20261201-1000-k4", name: "Session, 2026-12-01", stage: "ops", session: true, seconds: 2900, recorded: "2026-12-01", line: ["48 min"], ops: { words: "Handed off 15 Dec · waiting in BRIMM Ops", note: null }, hidden: hidden(5) },
     {
       id: "v20261212-1530-c3", name: "Holiday hours", stage: "exported", kind: "Short video", seconds: 48, recorded: "2026-12-12", line: ["found in Downloads", "short video"], play: true, reveal: "recording",
@@ -366,6 +372,8 @@ const RUNNABLE = [
   ["app", "<id>", "reel", "<n>", "--json"],
   ["which", "<id>", "--copy-only", "--json"],
   ["reveal", "<id>", "<role>", "--json"],
+  ["archive", "<id>", "--json"],
+  ["unarchive", "<id>", "--json"],
   ["guide", "ops", "--json"],
   ["guide", "drop", "--json"],
   ["library", "fetch", "<key>", "--json"],

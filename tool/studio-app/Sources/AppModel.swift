@@ -744,11 +744,12 @@ final class AppModel: ObservableObject {
     }
 
     /// Show it, on a video already in the library: the sheet closes and nothing is added; the search is cleared, since All shows only
-    /// what it matches, and the video's row is chosen in All.
+    /// what it matches, and the video's row is chosen in All, or in
+    /// Archived when it is archived.
     func showIt(_ key: String) {
         guard addSheet != nil else { return }
         addSheet = nil
-        choose(view: "all")
+        choose(view: viewShowing(key, in: libraryState.list))
         search = ""
         chosenKey = key
         libraryState.quiet()

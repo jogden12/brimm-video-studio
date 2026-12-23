@@ -371,6 +371,16 @@ From his L2 words page, 18 Dec 2026.
 - **L2b:** Stop stops only an add still waiting; the running rows carry "Stop all adding". A row not yet begun reads "Waiting to be added". Move | Copy is one two-part control. Move's line shows whenever Move is offered.
 - **Both PRs (L2a and L2b) are approved to push.**
 
+## Library L4a, Archive (22 Dec 2026)
+
+Jason, 22 Dec 2026 ("Yes, build it", with the plan's three defaults; plan `docs/superpowers/plans/2026-12-22-library-window-l4a.md`):
+
+1. **An archived video takes no command that would change it** until it is unarchived (`gate.js` `ARCHIVED`): her chat could otherwise change a video that is in none of her lists.
+2. **Its recording still goes to Dropbox** when it has not yet (`originals.js` `oweMissing`), so its only copy is not left on one Mac. It gets no new poster, and one handed off is not released while it is archived, even when its release was owed already (`originals.js` `releaseHeld`): archiving deletes nothing. Unarchived, its release is owed again.
+3. **Her chat points her to the library window** and never archives.
+
+Claude's calls: an archived video gives up its name to one that is not (`findEpisode`), and Show it on a file dropped again goes to Archived; an archived row shows no poster, and its projects and Reels offer nothing to open; a plan dropped before L4a is in Archived too, and Unarchive brings it back.
+
 ## Library L3a (18 Dec 2026)
 
 Originals at import, and Jason's Dropbox word (`claude/library-l3a`, plan `docs/superpowers/plans/2026-12-18-library-window-l3.md` Tasks 0-10). Jason answered open calls A, B and C on 18 Dec 2026, each with its default (calls 1, 2 and 8 below); he may overturn any call.

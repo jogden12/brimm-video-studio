@@ -90,6 +90,9 @@ const TODAY_ASKED = {
   leave: [],
   which: [],
   read: [],
+  // `archive` and `unarchive` are new too (plan L4a): tests/edit-archive.test.js pins their words.
+  archive: [],
+  unarchive: [],
   // `workcopy` is a detached run's alone too, which `kind` and `app` start: tests/edit-workcopy.test.js pins it.
   workcopy: [],
   // `join` is a detached run's alone as well, which `plan … join` starts (PR H5b): tests/join.test.js pins it, and that without --now it is an unknown use.
@@ -1270,6 +1273,9 @@ describe("the walk: every command, for a video imported lightly from a file name
     episodes: [[]],
     kind: [[label, "finished", "--private", "no"], [label, "session", "--private", "yes"], [label, "raw", "--private", "no", "--again"], []],
     leave: [[label], []],
+    // Archived, then brought back, so that the commands after them are tried on it as it was.
+    archive: [[label], []],
+    unarchive: [[label], []],
     which: [[label], []],
     read: [["--now", LIGHT_FOLDER, "--kind", "finished", "--rev", "1"], ["--now", label, "--kind", "session", "--rev", "1"], [label], []],
     workcopy: [["--now", LIGHT_FOLDER], ["--now", label], [label], []],

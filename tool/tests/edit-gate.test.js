@@ -49,7 +49,7 @@ const taught = (t) => ({ ...t.ctx.deps, settings: { ...t.ctx.settings, sessionTe
 
 /** What each command is given to name the made-up episode, as Claude runs it. */
 const ASKED = {
-  kind: [FOLDER, "finished", "--private", "no"], leave: [FOLDER], which: [FOLDER], read: ["--now", FOLDER, "--kind", "finished", "--rev", "1"],
+  kind: [FOLDER, "finished", "--private", "no"], leave: [FOLDER], archive: [FOLDER], unarchive: [FOLDER], which: [FOLDER], read: ["--now", FOLDER, "--kind", "finished", "--rev", "1"],
   workcopy: ["--now", FOLDER], open: [FOLDER], app: [FOLDER], bring: ["--now", FOLDER], name: [FOLDER, "A new name"], title: [FOLDER], reel: ["drop", FOLDER, "1"], reels: [FOLDER, "--no-play"],
   ask: [FOLDER], finish: [FOLDER], show: [FOLDER, "transcript"], resolve: [FOLDER], spell: [FOLDER],
   graphic: [FOLDER, "ideas"],
@@ -135,7 +135,7 @@ describe("the gate walks every command that names an episode", () => {
       const found = episodeFor(t, { record: SESSION_RECORD });
       const before = filesIn(found);
       const r = await on(t.ctx.deps, name, ...ASKED[name]);
-      if (["kind", "leave", "which", "show", "resolve", "name"].includes(name)) assert.ok(!GATE_REFUSALS.some((why) => r.text.includes(why)), `${name}: ${r.text}`);
+      if (["kind", "leave", "archive", "unarchive", "which", "show", "resolve", "name"].includes(name)) assert.ok(!GATE_REFUSALS.some((why) => r.text.includes(why)), `${name}: ${r.text}`);
       else {
         const why = ["finish", "reel", "read", "teachings", "principles", "ideas"].includes(name) ? TEACHINGS_OFF : NOT_FOR_SESSION;
         assert.deepEqual([r.code, r.said], [1, [why]], name);

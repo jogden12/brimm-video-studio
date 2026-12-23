@@ -341,7 +341,7 @@ export const notWritten = (e, build) => {
 
 /** The planned video that already has this title: the name it is found by, or "" when there is none. A plan that is dropped, or has been
     filmed (PR H5), is none: only a plan waiting for its footage is. A conflicted episode is read as it lies past its copies. */
-function plannedWith(ctx, title) {
+export function plannedWith(ctx, title) {
   let names = [];
   try {
     names = readdirSync(ctx.episodes).filter((name) => !name.startsWith("."));
@@ -501,13 +501,14 @@ function showPlan(ctx, { record }) {
 
 /** `plan "<planned>" drop`: the plan archived as an episode is (`archived`), so that `episodes` and the guide no longer show it. Its files stay
     in its folder. A plan that has footage (PR H5b, ruling 2) is not dropped before the join: its pieces are listed by no list but the plan's own, so a
-    drop would leave her footage unlisted. It is refused, writing nothing, naming each piece by its label, and she takes each back first. */
-function dropPlan(ctx, { found, record }) {
+    drop would leave her footage unlisted. It is refused, writing nothing, naming each piece by its label, and she takes each back first. `done` is what
+    is said once it is written: `archive`, which archives a plan by this too (edit.js archiveCommand), gives its own. */
+export function dropPlan(ctx, { found, record }, done = `The plan for "${shownName(record)}" is dropped.`) {
   const title = shownName(record);
   const parts = footageParts(ctx.root, record.id, { newer: true });
   if (parts.length) return refuse(ctx, `"${title}" has footage: ${parts.map(labelOf).join(", ")}. To drop it, first say "that's not footage for ${title}" for each.`);
   const code = writeNext(ctx, found, record, { ...record, archived: { at: localStamp(new Date(ctx.now())) } });
-  if (code === 0) ctx.say(`The plan for "${title}" is dropped.`);
+  if (code === 0) ctx.say(done);
   return code;
 }
 
