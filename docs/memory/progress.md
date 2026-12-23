@@ -2,7 +2,7 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
-## 2026-12-19: the library window, L3b (posters), on `claude/library-l3b`, not pushed, not merged
+## 2026-12-19: the library window, L3b (posters), merged 22 Dec 2026 (#120, 8cb2c95f)
 
 - Plan Tasks 11-16, cut from L3a at 380162e1. Task 11 (4d78b3f9); lanes C (Tasks 12-13) and D (Tasks 14-15) joined at ad9631e1, 10871 of 10871. The whole-branch review found no Critical, 5 Important and 8 Minor; the one fix wave is 58dd88e3..ec5dfcbb, 10900 of 10900. Its re-review found 1 Important (the window could show a poster its own gate refuses) and 4 Minor, fixed in 5a9f8102: 10904 of 10904.
 - What it does: each answered video that is certainly not a session gets a small picture, `poster/<id>.jpg`, in its episode's folder in Dropbox, and the library's tile shows it. A poster goes when its video becomes a session. Under Jason's Dropbox word, like the originals.
@@ -11,7 +11,9 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - One video whose record can't be read, or whose `record/` is empty, stops every new poster on that Mac, on purpose; the log says "Posters wait: …" once a run. A count on 19 Dec found none among the live Episodes' 10 folders.
 - Jason's page holds both parts: https://claude.ai/artifact/6pfPQMEACcxdNhY84kPPPB (section `posters`, decisions `l3bpr`, `postermatch`, `posterconflict`).
 - Paused 19 Dec to save credits, taken up again 22 Dec from `docs/handoffs/2026-12-19-library-l3-finish.md`.
-- Jason approved "Poster" and the two lines with it on 22 Dec; `pending` is empty. Rebased onto main after L3a merged (4915dcde, with brimm-operations 3b1c746). Its own small brimm-operations PR is on `claude/posters`, merged in step. Merge only on Jason's yes; then the release, on his separate yes.
+- Jason approved "Poster" and the two lines with it on 22 Dec; `pending` is empty. Rebased onto main after L3a merged (4915dcde, with brimm-operations 3b1c746). Merged together with brimm-operations #80 (a0a81e01).
+- 22 Dec: the Mac Studio's live checkout was pulled to 8cb2c95f on his yes, and her folder re-written (only its SKILL.md changed). Released as 1.7.0 (build 13) to the early Macs that evening; his MacBook reported it healthy, and it was promoted the same evening on his word (`--now --lock-checked`: the day's wait and the lock pass skipped, the MacBook's report kept).
+- Jason gave his Dropbox word on 22 Dec, good until 2027-03-22. The Mac Studio's next run put six posters, the first real ones, into Dropbox. After that date nothing goes up until he gives it again. `postermatch` is unanswered; the default stands, no poster.
 - Follow-up, older than L3: a library row whose record has a Dropbox conflicted copy that says it is a session still shows the video's name.
 
 ## 2026-12-18: the library window, L3a (originals at import, sessions too, and Jason's Dropbox word), merged 22 Dec 2026 (#119, 4915dcde)
@@ -23,7 +25,7 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - Open:
   - Done 22 Dec: Jason approved every line; `pending` is empty, `status` dated, and `give` names a conflicted copy in its own line (decisions.md, "Library L3a").
   - Done 22 Dec: merged together with brimm-operations #79 (3b1c746).
-  - The release comes after L3b, on his separate yes; after it, Jason gives his Dropbox word himself on the Mac Studio (`node tool/dropbox-word.js give --ai-off --only-sallie-and-jason`, on his By-Hand List). Until he does, nothing goes up on any Mac.
+  - The release comes on his separate yes. Jason gives his Dropbox word himself on the Mac Studio, any time since its pull of 22 Dec (`node tool/dropbox-word.js give --ai-off --only-sallie-and-jason`, on his By-Hand List). Until he does, nothing goes up on any Mac.
 
 ## 2026-12-18: the library window, L2b (videos dropped into the app: the window, the sheet and the rows), on `claude/library-l2b`, not pushed, not merged
 
