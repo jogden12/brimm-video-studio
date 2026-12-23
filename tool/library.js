@@ -517,16 +517,16 @@ export function revealAction(id, role, name) {
   return { do: "run", label: WORDS.showInFinder, run: ["reveal", id, role, "--json"], say: WORDS.talk(name) };
 }
 
-/** The jobs a FILES row offers that only the app runs (5.11): Download and Keep in the cloud only (cloud.js down and online), and Copy to… of the original
-    recording or of the main video of the hand-off (copyout.js copy). */
-export const FILES_JOBS = Object.freeze(["download", "online", "copy-original", "copy-final"]);
+/** The jobs a row offers that only the app runs (5.11): on a FILES row, Download and Keep in the cloud only (cloud.js down and online), and Copy to… of the
+    original recording or of the main video of the hand-off (copyout.js copy); on the foot, Move to Trash… (trash.js). */
+export const FILES_JOBS = Object.freeze(["download", "online", "copy-original", "copy-final", "trash"]);
 
-/** A FILES row's button for the job `job`, one of FILES_JOBS (any other throws), of the video `id` named `name` (nameOf): { do: "files", label, job, id,
+/** A FILES row's or the foot's button for the job `job`, one of FILES_JOBS (any other throws), of the video `id` named `name` (nameOf): { do: "files", label, job, id,
     name }. It holds no path and no command: the window starts the script for the job and sends it the id alone. An app from before it knows no "files",
-    and shows no button. Which rows get one is edit.js's to say (mayOfferFiles). */
+    and shows no button. Which rows get one is edit.js's to say (mayOfferFiles, mayTrash). */
 export function filesAction(job, id, name) {
   if (!FILES_JOBS.includes(job)) throw new Error(`The library has no job "${job}".`);
-  const label = job === "download" ? WORDS.download : job === "online" ? WORDS.keepCloud : WORDS.copyTo;
+  const label = job === "download" ? WORDS.download : job === "online" ? WORDS.keepCloud : job === "trash" ? WORDS.moveToTrash : WORDS.copyTo;
   return { do: "files", label, job, id, name };
 }
 
@@ -653,6 +653,7 @@ export const WORDS = Object.freeze({
   download: "Download",
   keepCloud: "Keep in the cloud only",
   copyTo: "Copy to…",
+  moveToTrash: "Move to Trash…",
   opsNote: (done, of) => `Steps done, as you told the guide: ${done} of ${of}`,
   askJason: "Ask Jason.",
   // What `library fetch` replies when it could not bring a record still arriving down from Dropbox (5.2 "Online-only"; plan L1 Task 13). The

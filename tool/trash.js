@@ -24,12 +24,12 @@ import { fileSafe } from "./names.js";
 import { KEEPING_COMMAND, nameIn, originalUploaded } from "./originals.js";
 import { pinned } from "./reel-kit-state.js";
 import { episodeWork } from "./settings.js";
-import { noteTrashed } from "./trash-note.js";
+import { TRASH_STAGING, noteTrashed } from "./trash-note.js";
 import { filePlace, keptOnAMac } from "./where.js";
 
-/** The folder in the video's own work folder that holds what is on its way to the Trash. Its name has no process number: whoever holds the episode's
-    lock owns it, so one found under that lock was left by a run that died. */
-const STAGING = ".brimm-trash";
+/** The folder in the video's own work folder that holds what is on its way to the Trash (trash-note.js). Its name has no process number: whoever holds the
+    episode's lock owns it, so one found under that lock was left by a run that died. */
+const STAGING = TRASH_STAGING;
 /** The folders of the work folder a file may be taken from. */
 const SUBFOLDERS = Object.freeze(["working copy", "video", "renders"]);
 /** The copies for HyperFrames, by the names workcopy.js gives them: the working copy (and a voice's, .m4a), a Reel's and a footage's. */

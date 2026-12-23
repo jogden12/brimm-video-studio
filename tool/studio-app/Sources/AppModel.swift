@@ -108,6 +108,15 @@ final class AppModel: ObservableObject {
     /// Its script, from its start until its end, kept here since its own callbacks hold it weakly, and when it began, for its log line.
     private var filesClient: AddClient?
     private var filesBegan = 0.0
+    /// Move to Trash…'s sheet, from trash.js look, while it is up (design 5.11). Drops that came while it was up are looked at once it
+    /// closes.
+    @Published private(set) var trashSheet: TrashSheet? {
+        didSet { if trashSheet == nil && oldValue != nil { flushDrops() } }
+    }
+    /// trash.js look, from its start until its end, kept here since its own callbacks hold it weakly.
+    private var trashLook: AddClient?
+    /// Called on the main thread when the files job under way has ended: a quit that waits for a move to the Trash then goes on.
+    var onFilesDone: (() -> Void)?
 
     /// When the library looks again (library window design 5.3).
     private(set) var refresh = RefreshClock()
@@ -604,6 +613,8 @@ final class AppModel: ObservableObject {
         switch action.kind {
         case .say(let sentence):
             say(sentence)
+        case .files(.trash, let id):
+            startTrashLook(on: id)
         case .files(let job, let id):
             startFiles(job, on: id)
         case .run(let words):
@@ -661,6 +672,11 @@ final class AppModel: ObservableObject {
             folder = url.path
         }
         guard let request = filesRequest(job: job, id: id, to: folder) else { return }
+        runFiles(job, command: command, request: request)
+    }
+
+    /// `job`'s script, run with its one request line, its words in the foot until it ends.
+    private func runFiles(_ job: FilesJob, command: Command, request: String) {
         // What was said of an earlier button is let go, so that the foot says this job's words.
         libraryState.quiet()
         filesRun = FilesRun(job: job)
@@ -681,7 +697,60 @@ final class AppModel: ObservableObject {
         LibraryLog.files(verb: run.job.rawValue, seconds: clock - filesBegan, code: run.code, status: Int(status))
         libraryState.said(run.endWords)
         refresh.event(now: clock)
+        onFilesDone?()
     }
+
+    /// Move to Trash…, on the video `id`: trash.js look says what would go. Its refusal goes in the foot; else the sheet is shown, and
+    /// nothing has moved.
+    func startTrashLook(on id: String) {
+        guard screen == .library, filesRun == nil, trashLook == nil, trashSheet == nil, !quitting,
+            let command = trashLookCommand(app: app, dev: onDevMac, checkout: checkout),
+            let request = filesRequest(job: .trash, id: id, to: nil)
+        else { return }
+        libraryState.quiet()
+        let client = AddClient(command: command, environment: childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app))
+        // look prints one line: the first is the one read.
+        var said: String?
+        client.onLine = { line in if said == nil { said = line } }
+        client.onEnd = { [weak self] _ in
+            guard let self else { return }
+            self.trashLook = nil
+            switch trashOutcome(said) {
+            case .sheet(let look):
+                if self.screen == .library && !self.quitting { self.trashSheet = TrashSheet(id: id, look: look) }
+            case .say(let words):
+                self.libraryState.said(words)
+            }
+            // A look may have put back what a run that died left, so the list is looked at again.
+            self.refresh.event(now: self.clock)
+            self.flushDrops()
+        }
+        trashLook = client
+        guard client.start(request: request) else {
+            trashLook = nil
+            libraryState.said(LibraryWords.filesFailed)
+            return
+        }
+    }
+
+    /// Cancel, Escape, or the sheet closed by the system: nothing is moved.
+    func cancelTrash() {
+        trashSheet = nil
+    }
+
+    /// The sheet's button: trash.js take is run with the keys the look gave, and the sheet closes.
+    func moveToTrash() {
+        guard let sheet = trashSheet else { return }
+        trashSheet = nil
+        guard screen == .library, filesRun == nil, !quitting,
+            let command = filesCommand(app: app, dev: onDevMac, checkout: checkout, job: .trash),
+            let request = trashRequest(id: sheet.id, keys: sheet.look.keys)
+        else { return }
+        runFiles(.trash, command: command, request: request)
+    }
+
+    /// Whether a quit waits for the files job under way to end.
+    var filesHoldQuit: Bool { filesRun.map { quitWaits(for: $0.job) } ?? false }
 
     /// Stop, in the foot: the script is asked to stop by closing its stdin, and says what it left.
     func stopFiles() {
@@ -690,8 +759,10 @@ final class AppModel: ObservableObject {
     }
 
     /// The app is about to go, by a quit or an update's restart: the job under way is asked to stop, and nothing is asked of her, since
-    /// nothing can be lost. A script that hears no Stop ends by itself.
+    /// nothing can be lost. A script that hears no Stop ends by itself. A move to the Trash is left to end, and the quit waits for it
+    /// (filesHoldQuit).
     func endFilesForQuit() {
+        guard !filesHoldQuit else { return }
         filesClient?.cancel()
     }
 
@@ -717,7 +788,7 @@ final class AppModel: ObservableObject {
     /// addLookLimit is given up (lookGivenUp). The paths are never drawn: the sheet keeps them only to send back to add.js.
     func dropped(_ paths: [String]) {
         guard !paths.isEmpty else { return }
-        guard dropReady(screen: screen, onDevMac: onDevMac, checkout: checkout, sheetOpen: addSheet != nil || addLook != nil) else {
+        guard dropReady(screen: screen, onDevMac: onDevMac, checkout: checkout, sheetOpen: addSheet != nil || addLook != nil || trashSheet != nil || trashLook != nil) else {
             pendingDrops.append(contentsOf: paths)
             return
         }
@@ -776,7 +847,7 @@ final class AppModel: ObservableObject {
     /// screen, when the Mac Studio's checkout is learned, and when a look ends or the sheet closes.
     func flushDrops() {
         guard !pendingDrops.isEmpty,
-            dropReady(screen: screen, onDevMac: onDevMac, checkout: checkout, sheetOpen: addSheet != nil || addLook != nil)
+            dropReady(screen: screen, onDevMac: onDevMac, checkout: checkout, sheetOpen: addSheet != nil || addLook != nil || trashSheet != nil || trashLook != nil)
         else { return }
         let paths = dropsFlushed(pendingDrops)
         pendingDrops = []

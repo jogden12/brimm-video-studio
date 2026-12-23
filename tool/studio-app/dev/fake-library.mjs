@@ -170,6 +170,9 @@ function row(f, thisMac) {
   // edit.js mayFree: a video with files of its own on this Mac, not gated, archived or a plan.
   if (id && here && !gated && f.stage !== "archived" && known.view !== "planned" && (f.files ?? []).some(([, place]) => place === "here")) actions.push({ do: "run", label: "Free up space", run: ["free", id, "--json"], say: talkSay(f.name) });
   if (id && here && f.stage !== "archived") actions.push({ do: "run", label: "Archive", run: ["archive", id, "--json"], say: talkSay(f.name) });
+  // edit.js mayTrash: the last button, on an archived or handed-off video with a file here the Trash could take.
+  const takes = ([role, place]) => place === "here" && (role === "recording" || role === "copy" || (role === "words" && f.stage === "archived"));
+  if (id && here && (f.stage === "archived" || f.stage === "ops") && (f.files ?? []).some(takes)) actions.push({ do: "files", label: "Move to Trash…", job: "trash", id, name: f.name });
   return {
     id,
     key: f.key ?? id,
@@ -283,7 +286,7 @@ function layoutA(otherMac) {
     },
     { id: "p20261218-0000-g7", name: "Client stories", stage: "film", kind: "Planned video", line: ["2 shots"], next: "Film it, then drop the footage in." },
     { id: "v20261202-1610-h8", name: "Video of 2 Dec", stage: "left-alone", gated: true, seconds: 95, bytes: 140000000, recorded: "2026-12-02", line: ["2 min"], play: true, files: [["original", "dropbox", 140000000, true]] },
-    { id: "v20261120-0900-a9", name: "Autumn promo", stage: "archived", kind: "Short video", seconds: 41, bytes: 160000000, recorded: "2026-11-20", line: ["short video"], play: true, files: [["original", "dropbox", 160000000, true], ["recording", "trash"]] },
+    { id: "v20261120-0900-a9", name: "Autumn promo", stage: "archived", kind: "Short video", seconds: 41, bytes: 160000000, recorded: "2026-11-20", line: ["short video"], play: true, files: [["original", "dropbox", 160000000, true], ["recording", "trash"], ["copy", "here", 210000000]] },
     { id: "v20261211-1300-j9", name: "Studio tour", stage: "in-app", mac: otherMac, seconds: 400, bytes: 900000000, recorded: "2026-12-11", line: ["main video"], next: `It is on ${spoken(otherMac)}. Carry on there.`, files: [["original", "other", 900000000]] }
   ];
 }

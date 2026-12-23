@@ -28,6 +28,7 @@ const FAKE_SETTINGS = join(TOOL, "studio-app", "dev", "fake-settings.mjs");
 const FAKE_ADD = join(TOOL, "studio-app", "dev", "fake-add.mjs");
 const FAKE_CLOUD = join(TOOL, "studio-app", "dev", "fake-cloud.mjs");
 const FAKE_COPYOUT = join(TOOL, "studio-app", "dev", "fake-copyout.mjs");
+const FAKE_TRASH = join(TOOL, "studio-app", "dev", "fake-trash.mjs");
 const notAMac = process.platform !== "darwin" || !existsSync("/bin/zsh") ? "the app is built on a Mac, which has zsh, plutil, ditto and file" : false;
 const NAME = "Developer ID Application: Test Person (TEAMID)";
 const HASH = "1111111111111111111111111111111111111111";
@@ -506,7 +507,7 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
       assert.match(withSign.stdout, /^  10\. Each program under node.*hardened runtime/m);
       const withFake = w.build(...w.needed(out), "--print", "--fake-engine");
       assert.equal(withFake.status, 0, withFake.stdout + withFake.stderr);
-      assert.match(withFake.stdout, /^  9\. The stand-in engine, library, add\.js, cloud\.js, copyout\.js and settings in place of Studio's tool/m);
+      assert.match(withFake.stdout, /^  9\. The stand-in engine, library, add\.js, cloud\.js, copyout\.js, trash\.js and settings in place of Studio's tool/m);
       assert.equal(/^codesign /m.test(w.ran()), false);
       assert.equal(/^(ditto|tar) /m.test(w.ran()), false, w.ran());
       assert.equal(existsSync(out), false);
@@ -851,14 +852,15 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
     try {
       const { app, r } = built(w, "out", "--fake-engine");
       const tool = join(app, "Contents", "Resources", "Studio", "tool");
-      assert.deepEqual(tree(tool), ["add.js", "cloud.js", "copyout.js", "edit.js", "package.json", "settings.js", "setup", "setup/engine.js", "setup/sample-guide.html"]);
+      assert.deepEqual(tree(tool), ["add.js", "cloud.js", "copyout.js", "edit.js", "package.json", "settings.js", "setup", "setup/engine.js", "setup/sample-guide.html", "trash.js"]);
       assert.deepEqual(readFileSync(join(tool, "setup", "engine.js")), readFileSync(FAKE_ENGINE));
       // The library window runs the stand-in library as edit.js, and learns where it runs from by the stand-in settings' show.
       assert.deepEqual(readFileSync(join(tool, "edit.js")), readFileSync(FAKE_LIBRARY));
       assert.deepEqual(readFileSync(join(tool, "settings.js")), readFileSync(FAKE_SETTINGS));
       // The sheet and its rows run the stand-in add.js, as the window runs the real one.
       assert.deepEqual(readFileSync(join(tool, "add.js")), readFileSync(FAKE_ADD));
-      // And the files jobs run the stand-ins for cloud.js and copyout.js.
+      // And the files jobs run the stand-ins for cloud.js, copyout.js and trash.js.
+      assert.deepEqual(readFileSync(join(tool, "trash.js")), readFileSync(FAKE_TRASH));
       assert.deepEqual(readFileSync(join(tool, "cloud.js")), readFileSync(FAKE_CLOUD));
       assert.deepEqual(readFileSync(join(tool, "copyout.js")), readFileSync(FAKE_COPYOUT));
       const guide = readFileSync(join(tool, "setup", "sample-guide.html"), "utf8");

@@ -96,6 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Whether AppKit was told .terminateLater while videos were being added, and waits for adding to end (or for Stop and quit's
     /// limit) before today's rule is asked.
     private var addWaiting = false
+    /// Whether AppKit was told .terminateLater while a move to the Trash was under way, and waits for it to end.
+    private var filesWaiting = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         let items = MenuChoices(
@@ -275,8 +277,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// then (addingDone). Return is Quit when done's, so Return never stops a copy.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if mayQuit { return .terminateNow }
-        // A quit already waits for adding to end.
-        if addWaiting { return .terminateLater }
+        // A quit already waits for adding, or a move to the Trash, to end.
+        if addWaiting || filesWaiting { return .terminateLater }
         if addQuit(adding: model.isAdding) == .ask {
             let alert = NSAlert()
             alert.messageText = LibraryWords.quitTitle
@@ -303,10 +305,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// Today's rule for a quit, asked at once when no video is being added, and once adding has ended when one was. A files job under
-    /// way (Download, Keep in the cloud only, Copy to…) is stopped first, and nothing is asked of it.
+    /// way (Download, Keep in the cloud only, Copy to…) is stopped first, and nothing is asked of it; a move to the Trash is waited for,
+    /// and the rule is asked when it has ended (filesDone).
     private func quitByRule() -> NSApplication.TerminateReply {
         model.quitAsked()
         model.endFilesForQuit()
+        if model.filesHoldQuit {
+            filesWaiting = true
+            model.onFilesDone = { [weak self] in self?.filesDone() }
+            return .terminateLater
+        }
         switch model.quit {
         case .now:
             // A quit already waits for its reply.
@@ -345,6 +353,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard addWaiting, !mayQuit else { return }
         addWaiting = false
         model.onAddingDone = nil
+        if quitByRule() == .terminateNow {
+            replyOwed = true
+            quitNow()
+        }
+    }
+
+    /// A move to the Trash that a quit waited for has ended: today's rule is asked, as addingDone does after adding.
+    private func filesDone() {
+        guard filesWaiting, !mayQuit else { return }
+        filesWaiting = false
+        model.onFilesDone = nil
         if quitByRule() == .terminateNow {
             replyOwed = true
             quitNow()

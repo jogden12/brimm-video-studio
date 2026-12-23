@@ -30,6 +30,10 @@ struct LibraryPage: View {
             }
             Rectangle().fill(Brand.line).frame(height: 1)
             LibraryFoot(model: model)
+                // Move to Trash…'s sheet (design 5.11), on the foot since the window's own sheet is the Add sheet's.
+                .sheet(isPresented: Binding(get: { model.trashSheet != nil }, set: { if !$0 { model.cancelTrash() } })) {
+                    TrashSheetView(model: model)
+                }
         }
         .font(LibraryFont.ui)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

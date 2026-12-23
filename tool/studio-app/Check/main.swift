@@ -1394,6 +1394,35 @@ func checkAddCommand(_ args: [String]) -> Never {
 
 // MARK: Files.swift
 
+/// trash-command <app> <dev|laptop> <checkout|none>: the command line of trash.js look, { program, arguments }, or null.
+func checkTrashCommand(_ args: [String]) -> Never {
+    let words = exactly(3, args, "trash-command")
+    emit(commandValue(trashLookCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2])))
+}
+
+/// trash-look: stdin is the line trash.js look printed, or nothing when it printed none. Prints { sheet: { title, list, stays,
+/// warning, button, keys } } or { say } for the foot.
+func checkTrashLook(_ args: [String]) -> Never {
+    _ = exactly(0, args, "trash-look")
+    switch trashOutcome(inputText().first) {
+    case .sheet(let look):
+        emit(["sheet": ["title": look.title, "list": look.list, "stays": look.stays, "warning": look.warning as Any? ?? NSNull(), "button": look.button, "keys": look.keys]])
+    case .say(let words):
+        emit(["say": words])
+    }
+}
+
+/// trash-request <id> <key>…: the request line trash.js take is given, or null.
+func checkTrashRequest(_ args: [String]) -> Never {
+    let words = atLeast(1, args, "trash-request")
+    emit(trashRequest(id: words[0], keys: Array(words.dropFirst())))
+}
+
+/// files-quit <job>: "wait" when the app's quit waits for that job to end, else "end".
+func checkFilesQuit(_ args: [String]) -> Never {
+    emit(quitWaits(for: filesJobOf(exactly(1, args, "files-quit")[0])) ? "wait" : "end")
+}
+
 /// The FilesJob that `word` names.
 func filesJobOf(_ word: String) -> FilesJob {
     guard let job = FilesJob(rawValue: word) else { fail("\"\(word)\" is not a files job.") }
@@ -1715,6 +1744,10 @@ case "files-line": checkFilesLine(rest)
 case "files-row": checkFilesRow(rest)
 case "files-run": checkFilesRun(rest)
 case "files-foot": checkFilesFoot(rest)
+case "files-quit": checkFilesQuit(rest)
+case "trash-command": checkTrashCommand(rest)
+case "trash-look": checkTrashLook(rest)
+case "trash-request": checkTrashRequest(rest)
 case "wrap": checkWrap(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

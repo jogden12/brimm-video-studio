@@ -298,7 +298,8 @@ final class LibraryKeys {
 /// that shows it, and the window is drawn into library-pictures/<key>-<light|dark>.png. With library/job too, download or online (a job
 /// that asks no folder), that job is started on the row, and the window is drawn into library-pictures/<job>-<light|dark>.png once it
 /// has said a step, or at once for one that says none, or once it has ended without either. The stand-in cloud.js answers it by the
-/// scenario files/scenario.
+/// scenario files/scenario. With library/job trash, the look is started on the row as Move to Trash… starts it, and once the sheet is up
+/// it is drawn alone into library-pictures/<files scenario>-sheet-<light|dark>.png; its button is never chosen.
 final class LibraryPictures {
     private let window: NSWindow
     private let model: AppModel
@@ -311,6 +312,7 @@ final class LibraryPictures {
     /// The row library/choose names, by its key, and the job library/job starts on it; nil when not asked.
     private let choose: String?
     private let job: FilesJob?
+    private let filesScenario: String
     private var asked = false
     private var watching: [AnyCancellable] = []
 
@@ -319,6 +321,7 @@ final class LibraryPictures {
         let folder = (temp as NSString).appendingPathComponent("brimm-fake-engine")
         let watched = (folder as NSString).appendingPathComponent("library")
         let added = (folder as NSString).appendingPathComponent("add")
+        let files = (folder as NSString).appendingPathComponent("files")
         let text = { (dir: String, name: String) in
             try? String(contentsOfFile: (dir as NSString).appendingPathComponent(name), encoding: .utf8)
         }
@@ -333,6 +336,7 @@ final class LibraryPictures {
         self.addScenario = Self.plain(word(added, "scenario")) ?? "mixed"
         self.choose = Self.plain(word(watched, "choose"))
         self.job = word(watched, "job").flatMap(FilesJob.init(rawValue:)).flatMap { job in !job.needsFolder ? job : nil }
+        self.filesScenario = Self.plain(word(files, "scenario")) ?? "trash"
         NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
     }
 
@@ -392,6 +396,10 @@ final class LibraryPictures {
             drawSoon(as: "\(row.key)-\(appearance).png", after: 1.5)
             return
         }
+        if job == .trash {
+            drawTrashSheet(on: id)
+            return
+        }
         let name = "\(job.rawValue)-\(appearance).png"
         // Past the value held before the job: from then on, none again means it has ended.
         model.$filesRun.dropFirst().first(where: { run in run.map { $0.progress != nil || !$0.job.hearsStop } ?? true }).sink { [weak self] _ in
@@ -400,6 +408,19 @@ final class LibraryPictures {
             drawSoon(as: name, after: 1)
         }.store(in: &watching)
         model.startFiles(job, on: id)
+    }
+
+    /// The Trash's sheet for the video `id`, drawn a moment after its look has given it. Nothing is moved.
+    private func drawTrashSheet(on id: String) {
+        model.$trashSheet.first(where: { $0 != nil }).sink { [weak self] _ in
+            guard let self else { return }
+            self.watching.removeAll()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, let sheet = window.attachedSheet, let frame = sheet.contentView?.superview else { return }
+                write(frame, as: "\(filesScenario)-sheet-\(appearance).png")
+            }
+        }.store(in: &watching)
+        model.startTrashLook(on: id)
     }
 
     /// The sheet the window holds, alone; then, for progress and failed, the Add that makes their rows.

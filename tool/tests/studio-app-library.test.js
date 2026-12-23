@@ -1175,9 +1175,9 @@ describe("the window's code", () => {
     // The folders and files it names are these and no others: it reads the stand-in library's folder and add's, and writes
     // library-pictures. Every other path it makes is a name joined to one of these.
     const literal = [...pictures.matchAll(/appendingPathComponent\("([^"\\]*)"\)/g)].map((m) => m[1]);
-    assert.deepEqual([...new Set(literal)].sort(), ["add", "brimm-fake-engine", "library", "library-pictures"]);
-    const asked = [...pictures.matchAll(/\b(?:text|word)\((watched|added), "([^"]*)"\)/g)].map((m) => `${m[1]}/${m[2]}`);
-    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "watched/choose", "watched/job", "watched/picture", "watched/scenario"]);
+    assert.deepEqual([...new Set(literal)].sort(), ["add", "brimm-fake-engine", "files", "library", "library-pictures"]);
+    const asked = [...pictures.matchAll(/\b(?:text|word)\((watched|added|files), "([^"]*)"\)/g)].map((m) => `${m[1]}/${m[2]}`);
+    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "files/scenario", "watched/choose", "watched/job", "watched/picture", "watched/scenario"]);
     assert.equal((pictures.match(/contentsOfFile:/g) ?? []).length, 1, "one reader, of a file it names");
     // Its one write is a PNG into library-pictures; it removes, moves, copies and starts nothing.
     assert.equal((pictures.match(/\.write\(to:/g) ?? []).length, 1);
@@ -1204,6 +1204,11 @@ describe("the window's code", () => {
     assert.match(pictures, /model\.choose\(key: /);
     assert.match(pictures, /!job\.needsFolder/);
     assert.match(pictures, /model\.startFiles\(/);
+    // Move to Trash… (plan L4b Task 12): the look is started as the button starts it, and the sheet drawn alone, by the files scenario.
+    assert.match(pictures, /model\.startTrashLook\(on: id\)/);
+    assert.match(pictures, /model\.\$trashSheet\.first\(where: /);
+    assert.match(pictures, /\\\(filesScenario\)-sheet-\\\(appearance\)\.png/);
+    assert.doesNotMatch(pictures, /model\.moveToTrash/);
     // A job that ends before it says a step is drawn too, with what it said.
     assert.match(pictures, /model\.\$filesRun\.dropFirst\(\)/);
     assert.match(pictures, /-rows-\\\(appearance\)\.png/);

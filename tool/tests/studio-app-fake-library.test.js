@@ -139,12 +139,17 @@ describe("the stand-in library", () => {
         // Free up space, just before Archive, for a video with files of its own on this Mac that is not gated, archived or a plan.
         const freed = Boolean(row.id) && row.here && !row.gated && row.stage.id !== "archived" && row.stage.view !== "planned" && row.files.some((f) => f.place === "here");
         assert.equal(row.actions.some((action) => action.label === WORDS.free), freed, at);
-        if (freed) assert.deepEqual(row.actions.slice(-2).map((action) => action.label), [WORDS.free, WORDS.archive], at);
+        if (freed) assert.deepEqual(row.actions.filter((action) => action.do !== "files").slice(-2).map((action) => action.label), [WORDS.free, WORDS.archive], at);
+        // Move to Trash…, last, for an archived or handed-off video with a file here the Trash could take (edit.js mayTrash).
+        const takes = (f) => f.place === "here" && (f.role === "recording" || f.role === "copy" || (f.role === "words" && row.stage.id === "archived"));
+        const trashed = Boolean(row.id) && row.here && ["archived", "ops"].includes(row.stage.id) && row.files.some(takes);
+        assert.equal(row.actions.some((action) => action.job === "trash"), trashed, at);
+        if (trashed) assert.equal(row.actions.at(-1).label, WORDS.moveToTrash, at);
         for (const run of runsOf(row)) assert.ok(mayRun(run), `${at}: ${JSON.stringify(run)}`);
         // Every run carries the sentence the window copies when its reply asks her something, as library.js builds it: Play and Show in
         // Finder Talk to Claude's, a project's Open its "Open … in HyperFrames".
         for (const action of row.actions) {
-          const own = action.label === WORDS.play ? playAction(row.id, row.name) : action.label === WORDS.archive ? archiveAction(row.id, row.name) : action.label === WORDS.free ? freeAction(row.id, row.name) : revealAction(row.id, action.run[2], row.name);
+          const own = action.do === "files" ? filesAction("trash", row.id, row.name) : action.label === WORDS.play ? playAction(row.id, row.name) : action.label === WORDS.archive ? archiveAction(row.id, row.name) : action.label === WORDS.free ? freeAction(row.id, row.name) : revealAction(row.id, action.run[2], row.name);
           assert.deepEqual(action, own, at);
         }
         for (const project of row.projects.filter((p) => p.action?.do === "run")) assert.equal(project.action.say, WORDS.openIn(row.name), at);

@@ -14,6 +14,10 @@ export const trashNoteFile = (home) => join(dirname(settingsFile(home)), "trashe
 
 const isMap = (x) => Boolean(x) && typeof x === "object" && !Array.isArray(x);
 
+/** The folder in a video's work folder that holds what is on its way to the Trash (trash.js), and which the library looks for, to offer the button that
+    puts it back (edit.js mayTrash). */
+export const TRASH_STAGING = ".brimm-trash";
+
 /** The note as it is, holding only what it can hold; one that is not there or cannot be read counts as empty. It never throws. */
 export function readTrashNote(home) {
   const videos = {};
