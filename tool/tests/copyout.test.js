@@ -281,6 +281,26 @@ describe("Copy to… copies the recording, or the main video of the hand-off, in
     t.done();
   });
 
+  it("names the copy of a video still called by its file's name for its label, and keeps a name she gave", async () => {
+    const stem = `${MARKER} 1`;
+    const byLabel = "Video of 14 Oct, 10-01 (Mac Studio)";
+    for (const [why, name, over, base] of [
+      ["a placeholder", { text: stem, placeholder: true }, {}, byLabel],
+      ["the file's name, not marked a placeholder", { text: stem, placeholder: false }, {}, byLabel],
+      ["a placeholder, with no label to give", { text: stem, placeholder: true }, { label: undefined }, "video"],
+      ["the file's name, which she gave herself", { text: stem, placeholder: false, chosen: true }, {}, stem]
+    ]) {
+      for (const [what, file] of [["original", `${base}, original.mov`], ["final", `${base}.mp4`]]) {
+        const t = world();
+        const one = video(t, 1, { over: { name, ...over } });
+        const r = await copy(t, one, { what });
+        // The line says the video as her row names it; the copy, which leaves Studio, does not carry the file's name.
+        assert.deepEqual([r.last, holds(t.chosen)], [done(stem), [file]], `${why}, ${what}`);
+        t.done();
+      }
+    }
+  });
+
   it("names the copy safely for a file, keeping the source's ending as it is written", async () => {
     for (const [title, file] of [
       ["Talk: what / when?", "Talk- what - when-, original.MOV"],
@@ -883,7 +903,11 @@ describe("Copy to… takes each name as it is when it takes it, and removes only
     put(join(t.chosen, ".brimm-copying-999-3", "notes.txt"), 30, 1);
     put(join(t.chosen, ".brimm-copying-999-4", "video.mov"), 30, 1);
     put(join(t.chosen, ".brimm-copying-999-4", "._notes.txt"), 30, 1);
-    symlinkSync(join(t.chosen, ".brimm-copying-999-1"), join(t.chosen, ".brimm-copying-999-5"));
+    // A link to a folder of hers that looks like a half-made one. Its folder is outside the chosen one, so the sweep cannot empty it first and
+    // leave the link pointing at nothing.
+    const hers = join(t.dir, "hers");
+    put(join(hers, "video.mov"), 30, 1);
+    symlinkSync(hers, join(t.chosen, ".brimm-copying-999-5"));
     put(join(t.chosen, ".brimm-copying-4242-1", "video.mov"), 30, 1);
     // This run's own pid is never taken for a run that has gone: the copy takes the next name.
     put(join(t.chosen, `.brimm-copying-${process.pid}-1`, "video.mov"), 30, 1);
@@ -893,6 +917,8 @@ describe("Copy to… takes each name as it is when it takes it, and removes only
     assert.deepEqual(holds(t.chosen), [".brimm-adding-999-1", ".brimm-copying-4242-1", ".brimm-copying-999-3", ".brimm-copying-999-4", ".brimm-copying-999-5", `.brimm-copying-${process.pid}-1`, "Talk 1, original.mov"].sort());
     assert.deepEqual(readdirSync(join(t.chosen, ".brimm-copying-999-3")).sort(), ["notes.txt", "video.mov"]);
     assert.deepEqual(readdirSync(join(t.chosen, ".brimm-copying-999-4")).sort(), ["._notes.txt", "video.mov"]);
+    assert.equal(lstatSync(join(t.chosen, ".brimm-copying-999-5")).isSymbolicLink(), true);
+    assert.deepEqual(readdirSync(hers), ["video.mov"], "her file, through the link");
     t.done();
   });
 });

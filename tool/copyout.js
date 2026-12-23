@@ -4,8 +4,8 @@
 //                           and ends with one done line
 // It never copies a private video (app-only.js mayUse, asked again once a file is brought down and once the copy is whole), and never into Dropbox or
 // one of Studio's own folders, however the folder is reached (destinationOf), or where that cannot be told. The copy is written whole in a hidden
-// folder of its own in the chosen folder (copy-file.js), then given the video's name, never its file's, and never over a file that is there. Nothing of
-// the video changes, and nothing is removed but a hidden folder of a copy's own.
+// folder of its own in the chosen folder (copy-file.js), then given the video's name, never its file's (its label while its name is still the file's),
+// and never over a file that is there. Nothing of the video changes, and nothing is removed but a hidden folder of a copy's own.
 // Every line said is one of app-only.js FILES_WORDS: never a path, a file's name or an error's own words.
 import { accessSync, closeSync, constants, fstatSync, fsync, openSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
@@ -15,6 +15,7 @@ import { FILES_WORDS, appMain, mayUse, videoOf } from "./app-only.js";
 import { plainName } from "./app.js";
 import { bringDown, originalOf } from "./cloud.js";
 import { NOT_OURS, NO_FOLLOW, checkHalf, checkMade, coded, fault, giveName, idOf, makeHalf, quietly, removeHalf, streamCopy } from "./copy-file.js";
+import { namedByFile } from "./episode.js";
 import { isMain } from "./is-main.js";
 import { fileSafe } from "./names.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
@@ -147,7 +148,8 @@ const SOURCES = Object.freeze({
 
 // --- copy ---
 
-/** The copy's file name before any number (FILES_WORDS.copy.fileName), from the video's name `text`, made safe for one. It never begins with a dot,
+/** The copy's file name before any number (FILES_WORDS.copy.fileName), from `text`, the video's name or its label, made safe for one ("video" when
+    there is neither). It never begins with a dot,
     which would hide it in Finder, and it is cut, whole characters only, to where the name with " 99" in it is NAME_BYTES or less. */
 function copyName(text, parts) {
   let chars = [...(fileSafe(text).replace(/^[.\s]+/, "") || "video")];
@@ -298,7 +300,9 @@ async function copy({ ctx, request, tell, stop, deps }) {
     // A copy may take many minutes: the video is asked once more, and the copy is named as it is known now.
     video = videoOf(ctx, id);
     if (mayUse(ctx, video)) return answerOf("not-now", video.name);
-    const name = copyName(video.name, { original: what === "original", ending: extname(source.path) });
+    // The copy leaves Studio, so it never carries the file's name: a video still called by it (namedByFile) takes its label.
+    const called = namedByFile(video.record) ? video.record.label : video.name;
+    const name = copyName(called, { original: what === "original", ending: extname(source.path) });
     let why = null;
     into(() => {
       // Where it goes, asked once more just before the copy gets its name there.
