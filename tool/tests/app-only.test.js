@@ -1042,6 +1042,7 @@ describe("what the scripts say", () => {
     "trash.reel-kit": (say) => [say],
     "trash.captions": (say) => [say],
     "trash.warning": (say) => [say],
+    "trash.last-copy": (say) => [say],
     "trash.done": (say) => [say(N, "<size>")],
     "trash.nothing": (say) => [say(N)],
     "trash.only-copy": (say) => [say(N)],

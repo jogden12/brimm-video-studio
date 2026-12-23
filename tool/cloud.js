@@ -16,6 +16,7 @@ import { PROGRESS_BYTES, ROOM_SPARE, partWords } from "./add.js";
 import { FILES_WORDS, appMain, mayUse, pendingState, videoOf } from "./app-only.js";
 import { plainName } from "./app.js";
 import { lockOf, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
+import { deletedOnPurpose } from "./deleted-note.js";
 import { makeOnlineOnly, readThrough, uploadedOf } from "./dropbox.js";
 import { atWorkOn } from "./edit.js";
 import { isMain } from "./is-main.js";
@@ -31,7 +32,8 @@ import { ORIGINALS_FOLDER } from "./where.js";
 export function originalOf(ctx, video) {
   const missing = { code: "missing" };
   const { found, record } = video;
-  if (!listsOriginal(record)) return missing;
+  // A recording she deleted is no original, whatever a record that came back lists (plan L4c): nothing downloads it, or copies it.
+  if (!listsOriginal(record) || deletedOnPurpose(ctx.home, record)) return missing;
   const file = record.video.file;
   const original = record.local?.original;
   if (!plainName(file) || original?.file !== file) return missing;

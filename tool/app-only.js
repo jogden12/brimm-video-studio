@@ -81,6 +81,8 @@ export const FILES_WORDS = Object.freeze({
     "reel-kit": "Its Reel Kit edits stay too.",
     captions: "Its captions and Claude's notes stay on this Mac.",
     warning: "To edit it again, you would need these files back from the Trash.",
+    /** Beside it, when she deleted the recording from Dropbox and this Mac's copy is the last of it (plan L4c). */
+    "last-copy": "This is the last copy of the recording.",
     done: (name, size) => `${name}: ${size} moved to the Trash. Empty the Trash to get the room back.`,
     nothing: (name) => `There is nothing of ${name} to move to the Trash on this Mac.`,
     "only-copy": (name) => `The only copy of the recording of ${name} may be on this Mac, so nothing was moved.`,

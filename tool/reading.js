@@ -45,6 +45,7 @@ import { fileSafe, shortId } from "./names.js";
 import { askOnce, roughCut, intoEpisode, putHere, filesOf, importHold, sameVideo, CLAUDE_MODEL, CLAUDE_TRIES, AGAIN_MS } from "./unedited.js";
 import { addRates, noProgress, progressFolder } from "./progress.js";
 import { READING_STEPS } from "./guide.js";
+import { deletedRecordingWhy } from "./deleted-note.js";
 import { isWhole, readThrough, textWriter, LATE_CHECK_MS } from "./dropbox.js";
 import { lastLine } from "./run.js";
 import { stamp } from "./shared/text.js";
@@ -419,6 +420,9 @@ export async function readEpisodeNow(ctx, found, deps) {
   // and what is set aside are made of, and for a session the meeting's own transcript, when there is one, and the
   // teachings an earlier reading wrote, which it sets aside. One Dropbox has not brought over yet is read through, so that it
   // does. A session's files are said by what they are, never by name.
+  // A recording she deleted from Dropbox is not read, whether it is gone or a file is in Original files again (plan L4c).
+  const deleted = kind === "raw" ? deletedRecordingWhy(home, found, record, name) : "";
+  if (deleted) return stop(deleted);
   const planRel = `${stem}.cut-plan.json`;
   // The recording is read where recordingAt gives it: its copy in Original files/ once it has moved there (L6, ruling 8).
   const pathOf = (rel) => (rel === record.video.file ? recordingAt(ctx, { folder: found.folder, record }) : fileOf(ctx, found, rel));

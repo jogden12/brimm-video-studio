@@ -500,7 +500,7 @@ describe("the library's words", () => {
       moveToTrash: WORDS.moveToTrash,
       // The foot's Delete from Dropbox… (plan L4c, Task 5).
       deleteFromDropbox: WORDS.deleteFromDropbox,
-      recordingBack: WORDS.recordingBack(M.name),
+      recordingBack: WORDS.recordingBack(M.name), recordingDeleted: WORDS.recordingDeleted(M.name),
       // The Next box of a record that can't be read (plan L1 Task 12; Appendix A's "Ask Jason.").
       askJason: WORDS.askJason,
       // What `library fetch` replies when it could not bring a record down (plan L1 Task 13; Appendix A).

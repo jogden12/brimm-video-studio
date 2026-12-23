@@ -25,6 +25,7 @@ import { ORIGINALS_FOLDER } from "../where.js";
 import { workCopyKey, workCopyLockOf } from "../workcopy.js";
 import { episodeAs, listAll, setup } from "./episodes.js";
 import { snapshotOf } from "./library-world.js";
+import { deleted } from "./deleted-world.js";
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MAC = "Mac Studio";
@@ -186,6 +187,62 @@ const ALL = ["copy", "recording", "rough", "words"];
 
 /** Every file of the made-up root and home, as snapshotOf takes them: what a look must leave as it was. */
 const both = (t) => [snapshotOf(t.home), snapshotOf(t.root)];
+
+describe("the Trash, for a recording she deleted from Dropbox (plan L4c)", () => {
+  const LAST = () => W()["last-copy"];
+  /** A video whose recording is deleted from Dropbox, this Mac's own copy kept. */
+  const gone = (t, over) => {
+    const one = video(t, 1, { over });
+    deleted(t, one);
+    return one;
+  };
+
+  it("takes it though Dropbox has nothing, and says it is the last copy", async () => {
+    for (const [over, warning] of [[{ archived: ARCHIVED }, () => `${W().warning} ${LAST()}`], [{ finished: MAIN }, LAST]]) {
+      const t = setup();
+      const one = gone(t, over);
+      const r = await look(t, one, { deps: { uploaded: () => false } });
+      assert.equal(r.last.warning, warning(), r.out);
+      assert.ok(r.last.list.includes(W().recording(sizeOf(one, "recording"))), r.out);
+      t.done();
+    }
+  });
+
+  it("does not say so while a file is back in Original files, or history holds it set aside", async () => {
+    for (const back of [(one) => [one.original], (one) => [join(one.folder, "history", "2026-10-20", one.file)]]) {
+      const t = setup();
+      const one = gone(t, { finished: MAIN });
+      const [at] = back(one);
+      mkdirSync(dirname(at), { recursive: true });
+      writeFileSync(at, "x".repeat(300));
+      const r = await look(t, one);
+      assert.equal(r.last.warning, null, r.out);
+      t.done();
+    }
+  });
+
+  it("asks the launch agent once it has taken the last copy, and not otherwise", async () => {
+    for (const [make, kicks] of [[(t) => gone(t, { finished: MAIN }), 1], [(t) => video(t, 1, { over: { finished: MAIN } }), 0]]) {
+      const t = setup();
+      const one = make(t);
+      const seen = await look(t, one);
+      const before = t.kicks.length;
+      const r = await take(t, one, seen.last.keys, { deps: { agentRunning: () => false } });
+      assert.equal(r.last.ok, true, r.out);
+      assert.equal(t.kicks.length - before, kicks);
+      assert.equal(existsSync(join(one.work, "video", one.file)), false);
+      t.done();
+    }
+  });
+
+  it("keeps the only-copy rule for a recording she did not delete", async () => {
+    const t = setup();
+    const one = video(t, 1, { over: { finished: MAIN } });
+    const r = await look(t, one, { deps: { uploaded: () => false } });
+    assert.deepEqual(r.last.error.code, "only-copy", r.out);
+    t.done();
+  });
+});
 
 describe("trash.js look: what would go to the Trash", () => {
   it("lists an archived video's copy, recording, rough cuts and working files, and nothing else this Mac holds of it", async () => {

@@ -163,6 +163,13 @@ describe("matchingEpisode: a copy of a video already in Episodes", () => {
     t.done();
   });
 
+  it("still matches one whose recording she deleted from Dropbox: the same file added again is in the library already (plan L4c)", () => {
+    const t = setup();
+    const one = episodeAs(t, { id: "e-20261021-a1a1a1", name: "2026-10-21 Talk (Mac Studio)", record: { video: videoOf(1000, 48.2), originalDeleted: { at: "2026-10-22T10:00:00-05:00" }, files: {} } });
+    assert.equal(matchingEpisode({ root: t.root, bytes: 1000, seconds: 48.2 }).record.id, one.record.id);
+    t.done();
+  });
+
   it("never matches a plan", () => {
     const t = setup();
     episodeAs(t, { id: "e-20261021-a1a1a1", name: "2026-10-21 A plan (Mac Studio)", record: { video: null } });

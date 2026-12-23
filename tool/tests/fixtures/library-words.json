@@ -141,6 +141,7 @@
     "The recording of <name> was deleted from Dropbox, and a second copy of it is there. Nothing was changed. A conflict needs Jason: tell him the episode's name.",
     "Move to Trash…",
     "Delete from Dropbox…",
+    "The recording of <name> was deleted from Dropbox, and no copy is on this Mac, so that can't be done.",
     "Open “<name>” in HyperFrames",
     "recorded <day>",
     "HyperFrames",
@@ -486,6 +487,7 @@
     "Its Reel Kit edits stay too.",
     "Its captions and Claude's notes stay on this Mac.",
     "To edit it again, you would need these files back from the Trash.",
+    "This is the last copy of the recording.",
     "<name>: <size> moved to the Trash. Empty the Trash to get the room back.",
     "There is nothing of <name> to move to the Trash on this Mac.",
     "The only copy of the recording of <name> may be on this Mac, so nothing was moved.",
@@ -564,6 +566,8 @@
     "Couldn't delete the recording of <name>. It is still in Dropbox.",
     "The recording of <name> couldn't be deleted and is still in Dropbox. Try again. If it says this again, ask Jason.",
     "No recording of <name> is in Dropbox.",
-    "Delete from Dropbox…"
+    "Delete from Dropbox…",
+    "The recording of <name> was deleted from Dropbox, and no copy is on this Mac, so that can't be done.",
+    "This is the last copy of the recording."
   ]
 }

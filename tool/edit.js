@@ -92,7 +92,7 @@ import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { KEEPING_COMMAND, ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, atWorkWords, listsOriginal, nameIn, recordReadable } from "./originals.js";
 import { dropPosters, noSessionSeen, owePoster, posterPath } from "./posters.js";
 import { TRASH_STAGING, readTrashNote, takenByName } from "./trash-note.js";
-import { deletedOnPurpose, isOriginalDeleted, readDeletedNote } from "./deleted-note.js";
+import { deletedOnPurpose, deletedRecordingWhy, isOriginalDeleted, readDeletedNote } from "./deleted-note.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
 import { cloneIn, isWhole, onSameDisk, readThrough, replaceIn, textWriter, LATE_CHECK_MS } from "./dropbox.js";
 import { fileSafe, timelineFile } from "./names.js";
@@ -1221,7 +1221,7 @@ function episodeLines(ctx, e, left, all, links) {
   // A script file changed outside the chat is said in its own plain line, not as "Not right" (plan-script.js; review changes R5).
   const handEdited = scriptHandEdited(e.folder, record);
   const looked = { machine: ctx.machine, localFolder: folderAt(ctx, { folder: e.folder, record }, "local") };
-  for (const problem of fileProblems(e.folder, record, looked)) if (!(handEdited && problem.file === "teleprompter.txt")) lines.push(`    ${clean(filePlace(record, problem.file) === "local" && keptOnAMac(record) ? `${notWholeHere(isGated(e) ? listedAs(ctx, e) : shownName(record), problem.file)}` : fileProblemWords(problem))}`);
+  for (const problem of fileProblems(e.folder, askedFiles(ctx, record), looked)) if (!(handEdited && problem.file === "teleprompter.txt")) lines.push(`    ${clean(filePlace(record, problem.file) === "local" && keptOnAMac(record) ? `${notWholeHere(isGated(e) ? listedAs(ctx, e) : shownName(record), problem.file)}` : fileProblemWords(problem))}`);
   if (handEdited) lines.push(`    ${HAND_EDITED(record)}`);
   return lines;
 }
@@ -1394,6 +1394,19 @@ function offlineStep(ctx, found) {
   }
 }
 
+/** The line a command that would read, copy or show the recording of `record` says instead, or "" (deleted-note.js deletedRecordingWhy). */
+const deletedWhy = (ctx, found, record, name = namedAs(found, record)) => deletedRecordingWhy(ctx.home, found, record, name);
+
+/** `record` as its files are looked at: a video whose recording she deleted from Dropbox has neither of its two files asked of. */
+function askedFiles(ctx, record) {
+  const file = record.video?.file;
+  if (typeof file !== "string" || !file || !deletedOnPurpose(ctx.home, record)) return record;
+  const files = { ...record.files };
+  delete files[`${ORIGINALS_FOLDER}/${file}`];
+  delete files[file];
+  return { ...record, files };
+}
+
 /** What fileProblems and filesProblems are given to look for a record's own files where they are (episode.js): this Mac, and the folder of its own files here. */
 const lookedFor = (ctx, found, record) => ({ machine: ctx.machine, localFolder: folderAt(ctx, { folder: found.folder, record }, "local") });
 
@@ -1401,7 +1414,7 @@ const lookedFor = (ctx, found, record) => ({ machine: ctx.machine, localFolder: 
     `mac`, the lines for a file kept on this Mac that is not whole in its video/ folder: "<name>'s <role> is not whole on this Mac. Ask Jason." */
 function problemsOf(ctx, found, record) {
   const own = [];
-  const dropbox = filesProblems(found.folder, record, { ...lookedFor(ctx, found, record), onMac: (file) => (own.push(file), null) }).filter((line) => line !== null);
+  const dropbox = filesProblems(found.folder, askedFiles(ctx, record), { ...lookedFor(ctx, found, record), onMac: (file) => (own.push(file), null) }).filter((line) => line !== null);
   return { dropbox, mac: own.map((file) => notWholeHere(shownName(record), file)) };
 }
 
@@ -1434,7 +1447,7 @@ function claimHeld(ctx, record) {
     other name: what claimAndBring takes for a plain wait in the window of plan R1d. */
 function plainShort(ctx, folder, record) {
   const out = [];
-  for (const [rel, bytes] of Object.entries(record.files)) {
+  for (const [rel, bytes] of Object.entries(askedFiles(ctx, record).files)) {
     if (rel.split("/")[0] === RECORD_DIR) continue;
     let size = null;
     try {
@@ -1466,6 +1479,11 @@ function plainShort(ctx, folder, record) {
     - a warning when this Mac seems offline, since the other Mac then cannot see the claim. */
 async function claimAndBring(ctx, found, record, { again, by = "", notYet = null }) {
   const { say } = ctx;
+  const deleted = deletedWhy(ctx, found, record);
+  if (deleted) {
+    say(deleted);
+    return { code: 1 };
+  }
   // The bring it starts is told which command asked (`--asked-by`), when it is not `open`, so that what it says to say next, when
   // it is done, is that command's: a bring started by `app` ends by sending her back to app, and not to open.
   const askedBy = by ? ["--asked-by", by] : [];
@@ -1696,6 +1714,9 @@ export async function app(ctx, rest) {
   if (elsewhere) return refuse(ctx, projectIsElsewhere(got.record.name.text, elsewhere));
   const clip = clipWords(ctx, { found, record: got.record }, "main", got.record.name.text);
   if (clip) return refuse(ctx, clip);
+  // A recording she deleted is said before she is asked for a name (claimAndBring asks it too, for `open`).
+  const deleted = deletedWhy(ctx, found, got.record);
+  if (deleted) return refuse(ctx, deleted);
   // A main project to be made for a video still called by its file's name: she is asked what to call it first, and nothing is claimed or made
   // (spec 2026-12-14-project-names-design). Her chat runs `name` with her answer, then `app` again.
   if (needsName(got.record)) {
@@ -1896,6 +1917,8 @@ async function appReel(ctx, asked, given) {
   if (elsewhere) return refuse(ctx, projectIsElsewhere(name, elsewhere, `Reel ${n} of `));
   const clip = clipWords(ctx, { found, record: got.record }, `reel ${n}`, `Reel ${n} of ${name}`);
   if (clip) return refuse(ctx, clip);
+  const deleted = deletedWhy(ctx, found, got.record);
+  if (deleted) return refuse(ctx, deleted);
   // A Reel with no project yet is named first (spec 2026-12-14-project-names-design): the video's name, if it is still its file's, and then the
   // Reel's, offered as the video's name and its number on a card. Nothing is claimed or made until she has chosen.
   if (!(got.record.app?.projects ?? []).some((p) => p.key === `reel ${n}` && !byReelKit(p))) {
@@ -4096,6 +4119,8 @@ async function ask(ctx, rest) {
   if (isAnswered(record) && recordKind(record) !== "session") {
     if (ctx.settings.readings === false) return refuse(ctx, READINGS_OFF);
     if (!(ctx.deps.tools || findPrograms()).claude) return refuse(ctx, NO_CLAUDE_CODE);
+    const deleted = deletedWhy(ctx, found, record);
+    if (deleted) return refuse(ctx, deleted);
     return kindCommand(ctx, [...rest, ASKED_AS[recordKind(record)], "--private", "no", "--again", "--not-a-session"]);
   }
   const blocked = askRefusal(ctx, found, record);
@@ -4306,6 +4331,11 @@ async function workcopy(ctx, rest) {
     return 1;
   }
   const { record } = found.read;
+  const deleted = deletedWhy(ctx, found, record);
+  if (deleted) {
+    ctx.say(deleted);
+    return 1;
+  }
   const tools = ctx.deps.tools || findPrograms();
   const deps = {
     run: ctx.deps.run || runProgram, tools, now: ctx.now, log: (line) => ctx.say(line),
@@ -4515,6 +4545,10 @@ async function finishClip(ctx, found, answers) {
     return refuse(ctx, `${name}'s hand-off is written already, as revision ${record.finished.revision}${how}`);
   }
   if (answerOf(record) === null) return refuse(ctx, `${name}'s hand-off is written once its spellings are answered. Say "show me the spellings".`);
+  // As it is, the recording is the video to post: of one she deleted, it is neither asked about nor handed off. A spelling still makes a hand-off again
+  // (importHandoff), which holds words alone.
+  const deleted = deletedWhy(ctx, found, record);
+  if (deleted) return refuse(ctx, deleted);
   if (!answers.asItIs) {
     ctx.say(app ? `${name} was not opened in HyperFrames. Hand it off as it is, or open it in HyperFrames first?` : `Hand ${name} off as it is?`);
     return 0;
@@ -5608,6 +5642,12 @@ async function answerKind(ctx, found, plan, began) {
   if (!receiptHeld(ctx, record, plan, name)) return 1;
   // A session that owes BRIMM Ops its empty revision: the same answer again writes it, and nothing else.
   if (plan.owed) return emptyRevisionAgain(ctx, found, record);
+  // Of a recording she deleted, only the answer that it is a client or group session is written (it needs no recording, and holds the video, its poster and its
+  // exports). Asked before the dialog that clears a session mark.
+  if (stored !== "session") {
+    const deleted = deletedWhy(ctx, found, record, name);
+    if (deleted) return refuse(ctx, deleted);
+  }
   // (A video kept on this Mac has no other Mac to leave it for: its recording is in video/, or in Original files, which the reading brings down.)
   // A raw reading needs the video itself for the rough cut. On a Mac it is not whole on (the one that did not import it), that
   // brings it all over first: only with --here, her "read it here". Otherwise nothing is written or claimed, so that the other Mac
@@ -6448,9 +6488,12 @@ export async function whichCommand(ctx, rest) {
   const got = episodeFor(ctx, words, { newerEnds: 1 });
   if (!got.found) return got.code;
   const { found, record } = got;
+  const name = copyOnly ? nameOf({ kind: "video", record, held: Boolean(found.held) }) : namedAs(found, record);
+  // A recording she deleted from Dropbox, with no copy here, is not looked for: a file back in Original files is not used.
+  const deleted = deletedWhy(ctx, found, record, name);
+  if (deleted) return refuse(ctx, deleted);
   // The window's Play of an answered video waits while a folder of Episodes still arrives, as the library is unsure of it (unsureNow).
   if (copyOnly && !isLibraryGated(record, { held: Boolean(found.held), part: isPart(record) }) && unsureNow(ctx, found, record)) return refuse(ctx, LIBRARY_WORDS.stillArriving);
-  const name = copyOnly ? nameOf({ kind: "video", record, held: Boolean(found.held) }) : namedAs(found, record);
   const video = recordingAt(ctx, { folder: found.folder, record });
   const here = ctx.isWhole(video);
   let opened = "";
@@ -6537,6 +6580,8 @@ async function reveal(ctx, rest) {
   if (isLibraryGated(record, { held, part: isPart(record) })) return refuse(ctx, isSessionRecord(record) ? NOT_FOR_SESSION : held ? HELD : gateFor("reveal", record) || NOT_FOR_SESSION);
   if (unsureNow(ctx, found, record)) return refuse(ctx, LIBRARY_WORDS.stillArriving);
   const name = nameOf({ kind: "video", record, held });
+  const deleted = role === "recording" || role === "original" ? deletedWhy(ctx, found, record, name) : "";
+  if (deleted) return refuse(ctx, deleted);
   const { what, path: pathOf, video } = REVEALS[role];
   const path = pathOf(ctx, found, record);
   if (!path || !existsSync(path)) return refuse(ctx, `${capital(what(name))} is not on this Mac: ask Jason.`);
@@ -8460,6 +8505,11 @@ async function showForStep(ctx, { facts, next, folder, record }) {
   const video = next.step === "posted";
   const where = !video ? [record.finished.handoff] : facts.handoff.kind === "raw" ? ["final", facts.handoff.file] : [record.video.file];
   const what = `the ${video ? "video" : "hand-off"} of ${facts.name}`;
+  // The video to post is the recording itself unless it was handed off as raw.
+  if (video && where.length === 1 && where[0] === record.video.file) {
+    const deleted = deletedWhy(ctx, { name: basename(folder), folder }, record, facts.name);
+    if (deleted) return refuse(ctx, deleted);
+  }
   const path = where.every((part) => typeof part === "string" && part !== "") ? (video && where.length === 1 && where[0] === record.video.file ? recordingAt(ctx, { folder, record }) : fileAt(ctx, { folder, record }, where.join("/"))) : "";
   if (!path || !existsSync(path)) return refuse(ctx, `${capital(what)} is not on this Mac: ask Jason.`);
   // On an open-lock Mac the video to post is shown as a clone of it, made only of one whole on this Mac (cloneWhole, as `which`):
@@ -9017,7 +9067,7 @@ async function joinCommand(ctx, rest) {
 /** The commands, by the word a person's request is run with. `read` is a detached run's alone (`kind` and `teachings` start it),
     and so are `workcopy` (`kind` and `app` start it) and `join` (`plan … join` starts it): all three are in no help. `library` is the library
     window's read, which runMain runs apart (runLibrary). */
-const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, archive: archiveCommand, unarchive: unarchiveCommand, which: whichCommand, reveal, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }), restyle, library: libraryCommand };
+const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, archive: archiveCommand, unarchive: unarchiveCommand, which: whichCommand, reveal, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save, deletedWhy }), restyle, library: libraryCommand };
 /** The commands' names. Sallie's skill runs only these (tests/studio.test.js). */
 export const COMMAND_NAMES = Object.keys(COMMANDS);
 

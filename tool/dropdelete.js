@@ -193,7 +193,7 @@ function otherFiles({ found }) {
 }
 
 /** Whether history/ holds the recording set aside. One that cannot be listed says nothing: copyOf then cannot tell. */
-function olderStays({ found, record }) {
+export function olderStays({ found, record }) {
   try {
     return namesIn(join(found.folder, "history"), { deep: true }).some((name) => setAside(name, record.video.file));
   } catch (e) {
