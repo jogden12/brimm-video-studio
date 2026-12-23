@@ -1028,6 +1028,29 @@ describe("what the scripts say", () => {
     "copy.drop": (say) => [say],
     "copy.failed": (say) => [say(N)],
     "copy.stopped": (say) => [say],
+    "trash.title": (say) => [say(N)],
+    "trash.button": (say) => [say],
+    "trash.these": (say) => [say],
+    "trash.copy": (say) => [say("<size>")],
+    "trash.recording": (say) => [say("<size>")],
+    "trash.rough": (say) => [say("<size>")],
+    "trash.words": (say) => [say("<size>")],
+    "trash.stays": (say) => [say],
+    "trash.stays-final": (say) => [say],
+    "trash.stays-handoff": (say) => [say],
+    "trash.projects": (say) => [say],
+    "trash.reel-kit": (say) => [say],
+    "trash.captions": (say) => [say],
+    "trash.warning": (say) => [say],
+    "trash.done": (say) => [say(N, "<size>")],
+    "trash.nothing": (say) => [say(N)],
+    "trash.only-copy": (say) => [say(N)],
+    "trash.open": (say) => [say],
+    "trash.cant-tell": (say) => [say],
+    "trash.changed": (say) => [say(N)],
+    "trash.refused": (say) => [say(N)],
+    "trash.partial": (say) => [say(N)],
+    "trash.folder": (say) => [say(N), say(N, 2).replace(/ 2$/, " <n>")],
     "at-work": (say) => [say(N)],
     missing: (say) => [say(N)],
     "not-now": (say) => [say(N), say("")]
@@ -1048,7 +1071,7 @@ describe("what the scripts say", () => {
   });
 
   it("is frozen: no script changes a line", () => {
-    for (const table of [FILES_WORDS, FILES_WORDS.down, FILES_WORDS.online, FILES_WORDS.copy]) assert.ok(Object.isFrozen(table));
+    for (const table of [FILES_WORDS, FILES_WORDS.down, FILES_WORDS.online, FILES_WORDS.copy, FILES_WORDS.trash]) assert.ok(Object.isFrozen(table));
   });
 });
 
