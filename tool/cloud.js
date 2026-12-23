@@ -19,13 +19,10 @@ import { lockOf, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { makeOnlineOnly, readThrough, uploadedOf } from "./dropbox.js";
 import { atWorkOn } from "./edit.js";
 import { isMain } from "./is-main.js";
-import { listsOriginal } from "./originals.js";
+import { KEEPING_COMMAND, listsOriginal } from "./originals.js";
 import { episodeFilesFolder, episodeWork } from "./settings.js";
 import { findPrograms } from "./unedited.js";
 import { ORIGINALS_FOLDER } from "./where.js";
-
-/** What the episode's lock is held for while Keep in the cloud only works: what `status` says is running, and a command it stops. */
-const ONLINE_COMMAND = "Keep in the cloud only";
 
 /** The one file either verb touches: the video's recording in its episode's Original files, { path, bytes, dev, ino }, or { code: "missing" }.
     `video` is videoOf's answer. Its record lists the copy (originals.js listsOriginal) and keeps what it was there (local.original, of the same
@@ -184,7 +181,7 @@ async function online({ ctx, request, deps }) {
   // The lock makes no folder of its own.
   mkdirSync(episodeWork(ctx.home, found.name), { recursive: true });
   const lock = lockOf(ctx.home, found.name);
-  const took = takeEpisodeLock(lock, ONLINE_COMMAND, ctx.alive);
+  const took = takeEpisodeLock(lock, KEEPING_COMMAND, ctx.alive);
   if (!took.taken) return answer("at-work", video.name);
   try {
     const held = videoOf(ctx, request.id);

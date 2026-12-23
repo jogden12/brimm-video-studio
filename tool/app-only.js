@@ -21,7 +21,7 @@ import { linksOf } from "./finish.js";
 import { gated as gateHolds } from "./gate.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isLibraryGated, nameOf } from "./library.js";
-import { recordReadable } from "./originals.js";
+import { atWorkWords, recordReadable } from "./originals.js";
 import { arrivingFolders } from "./posters.js";
 import { pendingFolder, rootGone } from "./settings.js";
 import { jsonLine, readerOf } from "./setup/protocol.js";
@@ -65,7 +65,7 @@ export const FILES_WORDS = Object.freeze({
     failed: (name) => `Couldn't copy ${name}. Nothing was left behind.`,
     stopped: "Stopped. Nothing was left behind."
   }),
-  "at-work": (name) => `Studio is still at work on ${name}. Try again when that is done.`,
+  "at-work": atWorkWords,
   missing: (name) => `That file of ${name} isn't where Studio left it. Ask Jason.`,
   /** With no name, of a video that is not found or whose record cannot be believed: videoOf gives it none. */
   "not-now": (name) => `That can't be done with ${name || "this video"} now. Look again at the list.`

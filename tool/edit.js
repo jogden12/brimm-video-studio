@@ -89,7 +89,7 @@ import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SE
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
 import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, archiveAction, freeAction, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
-import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, listsOriginal, nameIn, recordReadable } from "./originals.js";
+import { KEEPING_COMMAND, ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, atWorkWords, listsOriginal, nameIn, recordReadable } from "./originals.js";
 import { dropPosters, noSessionSeen, owePoster, posterPath } from "./posters.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
 import { cloneIn, isWhole, onSameDisk, readThrough, replaceIn, textWriter, LATE_CHECK_MS } from "./dropbox.js";
@@ -2086,7 +2086,7 @@ export async function bring(ctx, rest) {
     return 1;
   }
   if (result.running) {
-    ctx.say(`${result.running} is running for ${calledAs(ctx, found)} already.`);
+    ctx.say(saidOfRun(result.running, calledAs(ctx, found), `${result.running} is running for ${calledAs(ctx, found)} already.`));
     return 1;
   }
   return result.ok ? 0 : 1;
@@ -2208,6 +2208,7 @@ export async function status(ctx, rest) {
       // The line of a finish at work is the checking line, in place of that it is running.
     } else if (command === "join" && voicing) lines.push(`${shown}: ${VOICE_RUNNING}.`);
     else if (command === ORIGINALS_COMMAND) lines.push(`${shown}: its recording is being copied into Dropbox.`);
+    else if (command === KEEPING_COMMAND) lines.push(atWorkWords(shown));
     else if (command) lines.push(`${shown}: ${command} is running.`);
     for (const line of checkProblemLines(ctx, folder, shown, isGated(e))) lines.push(line);
     if (copying) lines.push(`${shown}: ${WORK_COPY_RUNNING}.`);
@@ -2451,6 +2452,9 @@ const refuse = (ctx, why) => {
   ctx.say(why);
   return 1;
 };
+/** What a command says of the run of `command` that holds the lock of the video `name`: `usual`, unless the run is Keep in the cloud only's (cloud.js
+    online), whose lock is held by no word of hers: then the library's line of a video Studio is still at work on. */
+const saidOfRun = (command, name, usual) => (command === KEEPING_COMMAND ? atWorkWords(name) : usual);
 /** What a command says when the run at work on the episode stops it: `generic`, the words it has always said, unless that run is a finish
     whose hand-off is written and which only waits for its late check (finish-check.js checkingNow). She was told she need not wait for that
     check, so the stop says that the hand-off is written and when Studio checks Dropbox's copies, and `again`, what she does then, in the
@@ -2460,7 +2464,9 @@ const refuse = (ctx, why) => {
     and Studio checks Dropbox's copies at <time>. <again>"; with no early result of that run it is the generic one. `record` is the
     episode's record in force. */
 function stoppedWords(ctx, found, record, { generic, again, of = "" }) {
-  if (runningCommand(ctx.home, found.name, ctx.alive) === ORIGINALS_COMMAND) return `${ORIGINALS_RUNNING} ${again}`;
+  const command = runningCommand(ctx.home, found.name, ctx.alive);
+  if (command === ORIGINALS_COMMAND) return `${ORIGINALS_RUNNING} ${again}`;
+  if (command === KEEPING_COMMAND) return atWorkWords(calledAs(ctx, found));
   // The move of the recording into Original files is at work (L6): it is a run of a few seconds, and she says it again then.
   // A video kept on this Mac waits for no check (Phase 3, L5, ruling 22): a run that stops a command is a run, whatever it is at.
   if (keptOnAMac(record)) return generic;
@@ -2888,7 +2894,7 @@ async function finish(ctx, rest) {
     const progress = ctx.deps.progress || reporter({ folder: progressFolder(ctx.home), swift: programs.swift, bin: programs.bin });
     const result = await runDetached({ home: ctx.home, folder: found.name, clean: resultClean(ctx), command: "finish", alive: ctx.alive, ...(ctx.deps.keepAwake ? { keepAwake: ctx.deps.keepAwake } : {}) }, ({ nonce }) => finishNow(ctx, { folder: found.folder, name: found.name, record: found.read.record }, { progress, nonce, notify: ctx.deps.notify || banner }));
     if (result.taking || result.running) {
-      ctx.say(result.taking ? `Another run is taking over ${calledAs(ctx, found)}'s lock. Say finish again in a moment.` : `${result.running} is running for ${calledAs(ctx, found)} already.`);
+      ctx.say(result.taking ? `Another run is taking over ${calledAs(ctx, found)}'s lock. Say finish again in a moment.` : saidOfRun(result.running, calledAs(ctx, found), `${result.running} is running for ${calledAs(ctx, found)} already.`));
       // The finish never ran: a claim its quick part took for it is let go (the P1 check, T17).
       const gone = letGoClaim(ctx, { folder: found.folder, name: found.name });
       if (gone) ctx.say(gone);
@@ -4066,7 +4072,7 @@ async function ask(ctx, rest) {
     };
     const result = await runDetached({ home: ctx.home, folder: found.name, clean: resultClean(ctx), command: "ask", alive: ctx.alive, ...(ctx.deps.keepAwake ? { keepAwake: ctx.deps.keepAwake } : {}) }, () => askAgain({ folder: found.folder, record: found.read.record }, deps));
     if (result.taking || result.running) {
-      ctx.say(result.running ? `${result.running} is running for ${calledAs(ctx, found)} already.` : `Another run is taking over the lock of ${calledAs(ctx, found)}; try again in a few seconds.`);
+      ctx.say(result.running ? saidOfRun(result.running, calledAs(ctx, found), `${result.running} is running for ${calledAs(ctx, found)} already.`) : `Another run is taking over the lock of ${calledAs(ctx, found)}; try again in a few seconds.`);
       return 1;
     }
     return result.ok ? 0 : 1;
@@ -4125,7 +4131,7 @@ async function read(ctx, rest) {
   };
   const result = await runDetached({ home: ctx.home, folder: found.name, clean: resultClean(ctx), command: "read", alive: ctx.alive, ...(ctx.deps.keepAwake ? { keepAwake: ctx.deps.keepAwake } : {}) }, ({ early, nonce }) => readEpisodeNow(ctx, { name: found.name, folder: found.folder, record: found.read.record }, { ...deps, early, nonce }));
   if (result.taking || result.running) {
-    ctx.say(result.running ? `${result.running} is running for ${calledAs(ctx, found)} already.` : `Another run is taking over the lock of ${calledAs(ctx, found)}; try again in a few seconds.`);
+    ctx.say(result.running ? saidOfRun(result.running, calledAs(ctx, found), `${result.running} is running for ${calledAs(ctx, found)} already.`) : `Another run is taking over the lock of ${calledAs(ctx, found)}; try again in a few seconds.`);
     return 1;
   }
   return result.ok ? 0 : 1;
@@ -4506,7 +4512,7 @@ async function finishClip(ctx, found, answers) {
     return 0;
   }
   const running = runningCommand(ctx.home, found.name, ctx.alive);
-  if (running) return refuse(ctx, `${running} is running for this episode. Say "how far is it?"`);
+  if (running) return refuse(ctx, saidOfRun(running, calledAs(ctx, found), `${running} is running for this episode. Say "how far is it?"`));
   return importHandoff(ctx, found, record, "Handed off as it is.");
 }
 
@@ -5779,7 +5785,7 @@ async function answerKind(ctx, found, plan, began) {
   const running = runningCommand(ctx.home, found.name, ctx.alive);
   if (running) {
     oweThePoster();
-    say(`${name}: answered, but ${running} is running for it, so Claude's reading was not started. Say your answer again with --again when it has finished.`);
+    say(saidOfRun(running, name, `${name}: answered, but ${running} is running for it, so Claude's reading was not started. Say your answer again with --again when it has finished.`));
     return 1;
   }
   const previous = readResult(ctx.home, found.name, "read");
@@ -6604,7 +6610,7 @@ function sessionBusy(ctx, found, record, what, { read = false } = {}) {
   const reading = sessionReading(record);
   const asked = record.session && Date.parse(record.session.asked);
   if (running === "read" && reading && Date.parse(reading.at) >= asked) return "";
-  return `${running} is running for ${calledAs(ctx, found)} already. Say it again when it has finished.`;
+  return saidOfRun(running, calledAs(ctx, found), `${running} is running for ${calledAs(ctx, found)} already. Say it again when it has finished.`);
 }
 
 /** `teachings "<session>" [--transcript-only]`: her answer to "what do you want from it?" for a client or group session (spec 2,
@@ -6702,7 +6708,7 @@ async function askTeachings(ctx, found, began) {
   }
   const running = runningCommand(ctx.home, found.name, ctx.alive);
   if (running) {
-    ctx.say(`${name}: its teachings are asked for, but ${running} is running for it, so Claude's reading was not started. Say it again when it has finished.`);
+    ctx.say(saidOfRun(running, name, `${name}: its teachings are asked for, but ${running} is running for it, so Claude's reading was not started. Say it again when it has finished.`));
     return 1;
   }
   const previous = readResult(ctx.home, found.name, "read");

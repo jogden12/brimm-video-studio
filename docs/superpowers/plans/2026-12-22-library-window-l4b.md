@@ -91,7 +91,7 @@ All drafts. `<name>` is the library's name for the video: a private one's label,
 | Copy, no room | "There isn't room there for <name>. Nothing was copied." |
 | Copy, not writable | "Couldn't write to that folder. Nothing was copied." |
 | Copy failed; stopped | "Couldn't copy <name>. Nothing was left behind."; "Stopped. Nothing was left behind." |
-| Work running | "Studio is still at work on <name>. Try again when that is done." |
+| Work running (and her chat, of a video Keep in the cloud only is working on) | "Studio is still at work on <name>. Try again when that is done." |
 | File missing | "That file of <name> isn't where Studio left it. Ask Jason." |
 | Not offered any more | "That can't be done with <name> now. Look again at the list." ("this video" for `<name>` when its record can't be found or read) |
 | The script ended early | "That didn't finish. Ask Jason." |

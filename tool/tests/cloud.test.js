@@ -16,10 +16,11 @@ import { PROGRESS_BYTES, ROOM_SPARE, partWords } from "../add.js";
 import { FILES_WORDS, pendingState } from "../app-only.js";
 import { cloudMain, originalOf } from "../cloud.js";
 import { lockOf, runningCommand, takeEpisodeLock } from "../detached.js";
+import { editMain } from "../edit.js";
 import { layoutOf, readEpisode, recordFile, recordText } from "../episode.js";
 import { noteUploaded, oweAtImport, releaseOriginals } from "../originals.js";
 import { enqueue } from "../reel-kit-worker.js";
-import { episodeFilesFolder, episodeWork, pendingFolder } from "../settings.js";
+import { episodeFilesFolder, episodeWork, pendingFolder, writeSettings } from "../settings.js";
 import { ORIGINALS_FOLDER } from "../where.js";
 import { workCopyLockOf } from "../workcopy.js";
 import { episodeAs, setup } from "./episodes.js";
@@ -476,7 +477,7 @@ function owed(t, one, text, ending = "") {
   writeFileSync(`${pendingOf(t, one)}${ending}`, text);
 }
 const ROOT = process.getuid?.() === 0 && "root reads a folder that is shut";
-/** What the episode's lock is held for while Keep in the cloud only works: what `status` and a stopped command say is running. */
+/** What the episode's lock is held for while Keep in the cloud only works (originals.js KEEPING_COMMAND), which her chat never says. */
 const HELD_FOR = "Keep in the cloud only";
 
 describe("Keep in the cloud only: the original left to Dropbox alone, once Dropbox says it has it", () => {
@@ -791,5 +792,90 @@ describe("cloud.js as a program", () => {
     assert.deepEqual([r.status, r.stdout, r.stderr], [2, "", ""]);
     assert.deepEqual(snapshotOf(t.home), before);
     t.done();
+  });
+});
+
+// Keep in the cloud only holds the episode's lock, and her chat prints what a lock is held for: under this one it says the library's own line of
+// a video Studio is still at work on, and never the name the lock is held by, which is on no list of words (review of Task 4).
+describe("what her chat says of a video while Keep in the cloud only works on it", () => {
+  /** The video `video(t, 1)` as her chat names it, and the line it says of it. */
+  const CHAT = `2026-10-14 Talk 1 (${MAC})`;
+  const ACCOUNT = "sallie@example.com (BRIMM)";
+  const READ = (kind) => ({ kind, model: "m", at: AT, on: MAC, account: "a", outcome: "read" });
+  /** An iPhone clip with its spellings answered, which `finish --as-it-is` would hand off. */
+  const CLIP = { kind: "short video", reading: READ("short video"), offers: { answered: { reading: AT, at: AT, on: MAC, applied: [], left: [] } } };
+
+  /** Keep in the cloud only at work on `one`: its episode's lock held as cloud.js holds it, which is read from the lock while Dropbox is asked. This
+      Mac does the hand-off of version 2, with HyperFrames and the teachings on. Gives { as, say }: what the lock is held for, and `say(argv, deps)`,
+      which runs a command of her chat's and gives the lines it said. */
+  async function keeping(t, one) {
+    let as = "";
+    await online(t, one, { uploaded: () => ((as = runningCommand(t.home, one.name)), false) });
+    takeEpisodeLock(lockOf(t.home, one.name), as, () => true);
+    writeSettings(t.home, { app: "hyperframes", handoffVersion: 2, sessionTeachings: { on: true, at: "2026-10-19T08:00:00-05:00", accounts: { cli: ACCOUNT, app: ACCOUNT } } });
+    const say = async (argv, over = {}) => {
+      const said = [];
+      const run = async () => ({ code: 0, stderr: "", stdout: JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: "sallie@example.com", orgName: "BRIMM" }) });
+      await editMain(argv, { ...t.ctx.deps, tools: { ...t.ctx.deps.tools, claude: "CLAUDE" }, run, alive: () => true, say: (line) => said.push(line), ...over });
+      return said;
+    };
+    return { as, say };
+  }
+
+  it("says the library's line in \"how far is it?\", and not what the lock is held for", async () => {
+    const t = setup();
+    const one = video(t, 1);
+    const { as, say } = await keeping(t, one);
+    assert.equal(as, HELD_FOR);
+    assert.deepEqual(await say(["status"]), [FILES_WORDS["at-work"](CHAT)]);
+    t.done();
+  });
+
+  it("says the same line of every command of her chat's that the lock stops", async () => {
+    for (const [argv, over] of [
+      [["spell", "Talk 1", "add", "a", "b"]],
+      [["kind", "Talk 1", "raw", "--private", "no", "--again"]],
+      [["ask", "Talk 1"]],
+      [["finish", "--now", CHAT]],
+      [["finish", "Talk 1", "--as-it-is"], CLIP],
+      [["ask", "--now", CHAT]],
+      [["read", "--now", CHAT, "--kind", "raw", "--rev", "1"]],
+      [["bring", "--now", CHAT]]
+    ]) {
+      const t = setup();
+      const one = video(t, 1, { over });
+      const { say } = await keeping(t, one);
+      assert.deepEqual(await say(argv), [FILES_WORDS["at-work"](CHAT)], argv.join(" "));
+      t.done();
+    }
+  });
+
+  // The lock is never held for a session but in the moment a video is answered one while it is held: the line is the same then.
+  it("says it too of a video answered a session while the lock is held", async () => {
+    const t = setup();
+    const one = video(t, 1);
+    const { say } = await keeping(t, one);
+    changed(one, { ...SESSION, name: { text: LABEL, placeholder: false } });
+    assert.deepEqual(await say(["teachings", one.id]), [FILES_WORDS["at-work"](`${LABEL} (c10001)`)]);
+    t.done();
+  });
+
+  it("says it when the lock is taken between a command's look for a run and the work it would start", async () => {
+    for (const [argv, after] of [
+      [["kind", "Talk 1", "raw", "--private", "no", "--again"]],
+      // Answered a session while the lock is held.
+      [["teachings", "e-20261014-c10001"], { ...SESSION, name: { text: LABEL, placeholder: false } }]
+    ]) {
+      const t = setup();
+      const one = video(t, 1);
+      const { say } = await keeping(t, one);
+      if (after) changed(one, after);
+      // The first look finds no run; the next finds Keep in the cloud only's.
+      let looks = 0;
+      const said = await say(argv, { alive: () => ++looks > 1 });
+      assert.deepEqual(said.filter((line) => line.startsWith("Studio is still at work on ")).length, 1, `${argv.join(" ")}: ${said.join(" | ")}`);
+      assert.deepEqual(said.filter((line) => line.includes("cloud only")), [], argv.join(" "));
+      t.done();
+    }
   });
 });
