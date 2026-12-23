@@ -499,14 +499,20 @@ function showPlan(ctx, { record }) {
   return 0;
 }
 
-/** `plan "<planned>" drop`: the plan archived as an episode is (`archived`), so that `episodes` and the guide no longer show it. Its files stay
-    in its folder. A plan that has footage (PR H5b, ruling 2) is not dropped before the join: its pieces are listed by no list but the plan's own, so a
-    drop would leave her footage unlisted. It is refused, writing nothing, naming each piece by its label, and she takes each back first. `done` is what
-    is said once it is written: `archive`, which archives a plan by this too (edit.js archiveCommand), gives its own. */
-export function dropPlan(ctx, { found, record }, done = `The plan for "${shownName(record)}" is dropped.`) {
+/** Why the plan `record` isn't dropped, or "" when it may be, by its footage `parts` (footage.js partsOf, with `newer`). A plan that has footage (PR H5b,
+    ruling 2) is not dropped before the join: its pieces are listed by no list but the plan's own, so a drop would leave her footage unlisted. Each piece
+    is named by its label, and she takes each back first. */
+export function dropWhy(record, parts) {
   const title = shownName(record);
-  const parts = footageParts(ctx.root, record.id, { newer: true });
-  if (parts.length) return refuse(ctx, `"${title}" has footage: ${parts.map(labelOf).join(", ")}. To drop it, first say "that's not footage for ${title}" for each.`);
+  return parts.length ? `"${title}" has footage: ${parts.map(labelOf).join(", ")}. To drop it, first say "that's not footage for ${title}" for each.` : "";
+}
+
+/** `plan "<planned>" drop`: the plan archived as an episode is (`archived`), so that `episodes` and the guide no longer show it. Its files stay
+    in its folder. One that has footage is refused (dropWhy), writing nothing. `done` is what is said once it is written: `archive`, which archives a
+    plan by this too (edit.js archiveCommand), gives its own. */
+export function dropPlan(ctx, { found, record }, done = `The plan for "${shownName(record)}" is dropped.`) {
+  const why = dropWhy(record, footageParts(ctx.root, record.id, { newer: true }));
+  if (why) return refuse(ctx, why);
   const code = writeNext(ctx, found, record, { ...record, archived: { at: localStamp(new Date(ctx.now())) } });
   if (code === 0) ctx.say(done);
   return code;

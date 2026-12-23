@@ -9,6 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeAccess } from "../access.js";
 import { UPDATING, markUpdating } from "../busy.js";
+import { lockOf, takeEpisodeLock } from "../detached.js";
 import { HELP, contextFor, editMain, episodeAtForTest, guidePass } from "../edit.js";
 import { layoutOf, localStamp, readEpisode, recordFile, recordText } from "../episode.js";
 import { fixedZone } from "../exports.js";
@@ -18,9 +19,12 @@ import { afterAllNoted, wordsFolder } from "../held.js";
 import { PIN } from "../hyperframes.js";
 import { LIFECYCLE, VIEWS, WORDS, dropKey, mayRun } from "../library.js";
 import { projectName } from "../project.js";
+import { entryOf, projectFolderOf, writeState } from "../reel-kit-project.js";
+import { enqueue } from "../reel-kit-worker.js";
 import { writeStatusIn } from "../importing.js";
 import { downloadsFolder, episodeFilesFolder, episodeWork, importingFolder, statusFileName, workFolder } from "../settings.js";
 import { writeUpkeep } from "../upkeep-record.js";
+import { workCopyLockOf } from "../workcopy.js";
 import { setup, episodeAs, otherMac } from "./episodes.js";
 import { idOf, manyVideos, snapshotOf, timeGuidePass, timeLibrary } from "./library-world.js";
 import { watched } from "./watched-fs.js";
@@ -919,7 +923,7 @@ describe("library: a row's details", () => {
     assert.deepEqual(byId[idOf(2)].actions, [ARCHIVE(byId[idOf(2)])], "not whole here");
     const online = byId[idOf(2)].files.find((file) => file.role === "recording");
     assert.deepEqual([online.place, online.where, online.cloud], ["dropbox", "Dropbox", true]);
-    assert.deepEqual(byId[ids.plan].actions, [ARCHIVE(byId[ids.plan])], "a plan has no recording");
+    assert.deepEqual(byId[ids.plan].actions, [], "a plan has no recording, and `archive` refuses one that has footage");
     // A gated video plays too, through `which --copy-only`, which names it by its label.
     for (const id of [ids.session, ids.waiting, ids.held]) assert.deepEqual(byId[id].actions, [{ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"], say: `What's next for “${byId[id].name}”?` }, ARCHIVE(byId[id])], id);
     assert.deepEqual(line.videos.find((v) => v.id === null).actions, [], "a drop file has no details");
@@ -1461,6 +1465,105 @@ describe("library: other Macs, problems, and what the guide leaves out", () => {
     assert.deepEqual([second.length, second[0].key], [1, first[0].key]);
     assert.notEqual(second[0].name, first[0].name, "its size has changed, its key has not");
     t.done();
+  });
+});
+
+// Archive (5.11) is offered by the rule `archive` itself goes by. Each video below is looked for in the library and then archived as the window's press
+// runs it: its row offers Archive when that press takes it, and never when it is refused.
+describe("library: where Archive is offered", () => {
+  const ID = "e-20261215-a30015";
+  const LABEL = `Video of 15 Dec, 10:00 (${MAC})`;
+  const AT = "2026-12-15T10:00:00-05:00";
+  const RAW = { kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text: "Offer", placeholder: false } };
+  const PLAN = { kind: null, video: null, imported: { on: MAC, at: AT }, files: {}, name: { text: "Spring offer", placeholder: false }, answer: { state: "planned", by: "plan new", on: MAC, at: AT, private: "no" },
+    planned: { route: "script", title: "Spring offer", voice: null, at: AT, on: MAC, set: AT, cues: [], shots: [{ n: 1, kind: "talking", what: "Open to the camera." }], lines: ["One."], filmed: null } };
+  const video = (t, record = RAW, over = {}) => episodeAs(t, { id: ID, name: `2026-12-15 Offer (${MAC})`, record: { ...record, ...over } });
+  /** Whether a row of the video offers Archive, and whether `archive` takes it: [offered, taken]. The library's look writes nothing, and an archived row
+      never offers it. */
+  const pressed = async (t, over = {}) => {
+    const before = both(t);
+    const rows = (await libraryOn(t, ["library"], over)).line.videos.filter((row) => row.id === ID);
+    assert.deepEqual(both(t), before, "nothing is written");
+    assert.ok(rows.length > 0, "it has a row");
+    const offers = rows.filter((row) => row.actions.some(({ label }) => label === "Archive"));
+    for (const row of offers) assert.deepEqual([row.stage.id === "archived", row.actions.at(-1)], [false, ARCHIVE(row)]);
+    const reply = JSON.parse((await libraryOn(t, ["archive", ID, "--json"], over)).said.at(-1));
+    return [offers.length > 0, reply.ok];
+  };
+
+  it("offers it on every kind of video kept here, and on none that Dropbox left in two copies, which `archive` refuses", async () => {
+    const kinds = {
+      "waiting for her answer": { kind: null, answer: { state: "needs your answer", guess: "raw", seen: "wide, 1:00", came: "camera", match: null }, label: LABEL },
+      "left alone": { kind: null, answer: { state: "not for brimm-video", guess: null, seen: "", came: null, match: null }, label: LABEL },
+      "from before the card": {},
+      raw: RAW,
+      session: { ...SESSION, label: LABEL },
+      plan: PLAN
+    };
+    const got = {};
+    for (const [what, record] of Object.entries(kinds)) {
+      const t = setup();
+      const found = video(t, record);
+      const copy = join(found.folder, "record", `0001 (${LAPTOP}'s conflicted copy 2026-12-16).json`);
+      writeFileSync(copy, readFileSync(recordFile(found.folder, 1)));
+      const two = await pressed(t);
+      rmSync(copy);
+      got[what] = { two, one: await pressed(t) };
+      t.done();
+    }
+    assert.deepEqual(got, Object.fromEntries(Object.keys(kinds).map((what) => [what, { two: [false, false], one: [true, true] }])));
+  });
+
+  it("offers it on no video `archive` would refuse for any other reason", async () => {
+    const PID = 4242;
+    const at = { alive: (pid) => pid === PID || pid === process.pid, reelKit: { startOf: () => null } };
+    const lock = (file, command) => {
+      mkdirSync(dirname(file), { recursive: true });
+      assert.equal(takeEpisodeLock(file, command, () => true).taken, true);
+      return at;
+    };
+    // A video with a Reel Kit edit of its main video, whose studio.json says `state`.
+    const kit = (state) => (t) => {
+      const entry = entryOf({ key: "main", name: "Offer main Reel Kit v1", mode: "hifi", version: 1, at: AT, machine: MAC, from: { file: "Offer.mov", bytes: 12, modified: AT }, workingCopy: { bytes: 16, seconds: 60, fps: 30 } });
+      const found = video(t, RAW, { version: 4, app: { toolchain: PIN.version, projects: [entry] } });
+      const dir = projectFolderOf(t.home, found.name, entry.name);
+      mkdirSync(dir, { recursive: true });
+      writeState(dir, { step: "", ...state });
+      return at;
+    };
+    const part = (t) => episodeAs(t, { id: "e-20261216-a30016", name: `2026-12-16 Take (${MAC})`, record: { kind: null, answer: { state: "part", guess: null, seen: "wide, 1:00", came: "camera", match: null, by: "footage", on: MAC, at: AT, private: "no" }, label: `Video of 16 Dec, 10:00 (${MAC})`, partOf: { id: ID, as: "talking", shot: null, client: false } } });
+    const again = (t, over = {}) => {
+      const found = video(t);
+      episodeAs(t, { id: ID, name: `${found.name} copy`, record: { ...RAW, ...over } });
+    };
+    const states = [
+      // [what, whether `archive` takes it, how the video is laid, which gives the deps it is looked at with]
+      ["a reading at work", false, (t) => lock(lockOf(t.home, video(t).name), "read")],
+      ["its copy for HyperFrames being made", false, (t) => lock(workCopyLockOf(t.home, video(t).name), "workcopy")],
+      ["its Reel Kit edit queued", false, (t) => { video(t); enqueue(t.home, { id: "q1", episode: ID, key: "main", version: null, mode: "hifi", job: "edit", at: AT, pid: PID }, () => true); return at; }],
+      ["its Reel Kit edit being made", false, kit({ state: "working", pid: PID })],
+      ["its Reel Kit edit being rendered", false, kit({ state: "ready", rendering: { pid: PID } })],
+      ["its Reel Kit edit built, and no run at work", true, kit({ state: "ready", pid: 1 })],
+      ["another answer for it being written here", false, (t) => lock(join(episodeWork(t.home, video(t).name), "answer.lock"), "kind")],
+      ["being answered on the other Mac", false, (t) => { video(t, RAW, { editing: { by: LAPTOP, since: AT } }); }],
+      ["another file of it left in two copies", false, (t) => writeFileSync(join(video(t).folder, `Offer (${LAPTOP}'s conflicted copy 2026-12-16).srt`), "words")],
+      ["a newer record of it still coming", false, (t) => writeFileSync(recordFile(video(t).folder, 2), '{ "id": "e-2026')],
+      ["kept on another Mac", false, (t) => { video(t, RAW, { version: 6, local: { on: LAPTOP } }); }],
+      ["its id held by two folders", false, (t) => again(t)],
+      ["its id held by two folders, the other archived", true, (t) => again(t, { archived: { at: AT } })],
+      ["a plan with footage", false, (t) => { video(t, PLAN); part(t); }],
+      ["a plan with footage whose record a newer Studio wrote", false, (t) => {
+        video(t, PLAN);
+        writeFileSync(recordFile(part(t).folder, 2), JSON.stringify({ id: "e-20261216-a30016", rev: 2, version: 99, partOf: { id: ID } }));
+      }]
+    ];
+    const got = {};
+    for (const [what, , lay] of states) {
+      const t = setup();
+      got[what] = await pressed(t, lay(t) || {});
+      t.done();
+    }
+    assert.deepEqual(got, Object.fromEntries(states.map(([what, taken]) => [what, [taken, taken]])));
   });
 });
 
