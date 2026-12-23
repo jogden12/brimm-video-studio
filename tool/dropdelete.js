@@ -2,42 +2,52 @@
 // deleted from its own Original files in Dropbox, with the video's poster. Only the app runs it, and it refuses more than app-only.js appMain does
 // (refusesHere): no chat, no Terminal.
 //   node dropdelete.js look   reads {"id":"…"} and answers one line: the dialog's sentences and the keys of what it saw
+//   node dropdelete.js take   reads {"id":"…","keys":[…]}, those keys, and deletes, answering { ok, code, words }
+// Her wish is written down twice before anything is deleted: this Mac's note (deleted-note.js), then the record's mark. The recording is unlinked in
+// place, by its own name from inside its own folder: not moved and not trashed, either of which would download an online-only file first.
 // The one file is <episode>/Original files/<record.video.file>, built from the video's record alone: never a path the window sends, a search, or the
 // Mac's copy. Nothing in Original files is ever opened or read, only looked at (lstat), listed and unlinked, so that an online-only file is not brought
 // down. Every line said is one of app-only.js FILES_WORDS: never a path, a file's name or an error's own words.
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { FILES_WORDS, appMain, mayUse, pendingState, videoOf } from "./app-only.js";
 import { plainName } from "./app.js";
 import { argsOf } from "./chain.js";
 import { dropboxHelpers } from "./cloud.js";
-import { isOriginalDeleted } from "./deleted-note.js";
+import { forgetDeleted, isOriginalDeleted, noteDeleted, readDeletedNote } from "./deleted-note.js";
+import { lockOf, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { episodeIndex } from "./duplicates.js";
-import { atWorkOn, shownFolder } from "./edit.js";
-import { conflictedOf, heldElsewhere, isFromPlan } from "./episode.js";
+import { atWorkOn, shownFolder, takeAnswerLock } from "./edit.js";
+import { conflictedOf, heldElsewhere, isFromPlan, localStamp, readEpisode } from "./episode.js";
+import { logTo, releaseLateCheckLock, takeLateCheckLock } from "./filing.js";
 import { isMain } from "./is-main.js";
 import { sizeText } from "./kinds.js";
 import { isMedia } from "./lib.js";
 import { lockFor } from "./loosened.js";
-import { listsOriginal } from "./originals.js";
-import { posterPath } from "./posters.js";
+import { KEEPING_COMMAND, listsOriginal, nameIn, noteKept, writeDeleted, writeUndeleted } from "./originals.js";
+import { dropPosterFiles, posterPath } from "./posters.js";
+import { pinned } from "./reel-kit-state.js";
 import { shownByIdFolder } from "./reveal.js";
 import { episodeFilesFolder, episodeWork, readSettings, workFolder } from "./settings.js";
 import { TRASH_STAGING } from "./trash-note.js";
 import { ORIGINALS_FOLDER } from "./where.js";
 
 const W = FILES_WORDS.dropdelete;
+/** The command named in the locks take holds. */
+const COMMAND = "delete";
 /** The app's own program, as argsOf reads a process's executable: with at most flags of one dash after it, as macOS may give one. */
 const APP_PROGRAM = /\/BRIMM Video Studio\.app\/Contents\/MacOS\/BRIMM Video Studio(?: -[^-].*)?$/;
 
 /** The line for `code` about the video `name`: Delete's own, or one any verb says. A video with no name to give takes "not-now"'s. */
 function refusal(code, name) {
   if (!name) return { code: "not-now", words: FILES_WORDS["not-now"](name) };
-  const line = W[code] ?? FILES_WORDS[code];
+  const line = code === "stopped" ? FILES_WORDS.copy.stopped : (W[code] ?? FILES_WORDS[code]);
   return { code, words: typeof line === "function" ? line(name) : line };
 }
+
+const done = (code, name) => ({ ok: false, ...refusal(code, name) });
 
 /** Whether this script refuses here, though appMain lets it run: no process between this one and launchd is the app's program (a direct child of launchd,
     or a command in a Terminal), or BRIMM_VIDEO_HOME makes up a home whose settings name a root outside the system's temp folder, under which the locks,
@@ -211,11 +221,12 @@ export function itemsOf(ctx, video) {
   };
 }
 
-/** Whether the video may be deleted from now: { code } with why not, or { code: null, items }. It writes nothing and takes no lock. */
-function judge(ctx, video, { uploaded }) {
+/** Whether the video may be deleted from now: { code } with why not, or { code: null, items }. It writes nothing and takes no lock. `locked`: take holds
+    the video's locks, which atWorkOn would read as another run's. */
+function judge(ctx, video, { uploaded }, { locked = false } = {}) {
   if (mayUse(ctx, video, { gated: true })) return { code: "not-now" };
   const { found, record } = video;
-  if (heldElsewhere(record, ctx.machine) || atWorkOn(ctx, found, record)) return { code: "at-work" };
+  if (heldElsewhere(record, ctx.machine) || (!locked && atWorkOn(ctx, found, record))) return { code: "at-work" };
   if (pendingState(ctx.home, "original", record.id) !== "none") return { code: "uploading" };
   const items = itemsOf(ctx, video);
   if (items.code) return items;
@@ -259,8 +270,159 @@ async function look({ ctx, request, deps }) {
 }
 look.one = true;
 
+/** Put this Mac's note of `id` back to `was`, the entry it held before, or none. Whether that was done. */
+function noteBack(home, id, was) {
+  try {
+    if (was === undefined) return forgetDeleted(home, id);
+    noteDeleted(home, id, was);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** Unlink the recording `seenAs` (itemsOf's) from inside its own Original files, `dir`, which is pinned: only the file that was looked at, of that
+    device, inode and size, as whole or online-only as it was then. Nothing there is the same end. Nothing in it is read. */
+function unlinkRecording(ctx, dir, seenAs) {
+  const there = (name) => {
+    try {
+      return lstatSync(name);
+    } catch (e) {
+      if (e.code === "ENOENT") return null;
+      throw e;
+    }
+  };
+  const changed = () => Object.assign(new Error("not the file that was looked at"), { code: "CHANGED" });
+  pinned(dir, () => {
+    const { name, dev, ino, bytes, whole } = seenAs;
+    const s = there(name);
+    if (!s) return;
+    if (!s.isFile() || s.dev !== dev || s.ino !== ino || s.size !== bytes || ctx.isWhole(join(dir, name)) !== whole) throw changed();
+    try {
+      unlinkSync(name);
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+    if (there(name)) throw changed();
+  }, { root: seenAs.folder });
+}
+
+/** Delete what `items` (itemsOf's, of the record read under the locks) says of `video`, whose locks this run holds and which judge has passed: the note,
+    the record's mark, the recording, this Mac's copy noted kept, the poster. Gives the script's last answer. `deps.after(step)` is a test's. */
+function remove(ctx, video, items, { deps }) {
+  const { found, read, record } = video;
+  const { id } = record;
+  const log = logTo(ctx.home);
+  const who = nameIn(record);
+  const after = deps.after || (() => {});
+  const at = localStamp(new Date(ctx.now()));
+  const writer = { home: ctx.home, machine: ctx.machine, now: ctx.now, deps: ctx.deps };
+  const said = (what, e) => log(`${who}: ${what} (${(e && e.code) || "an error"}).`);
+
+  const was = readDeletedNote(ctx.home).videos[id];
+  try {
+    noteDeleted(ctx.home, id, { at, rev: record.rev + 1 });
+  } catch (e) {
+    said("its recording could not be noted as deleted, so nothing was deleted", e);
+    return done("failed", video.name);
+  }
+  after("noted");
+
+  try {
+    (deps.writeDeleted || writeDeleted)(writer, { folder: found.folder, name: found.name, read, at });
+  } catch (e) {
+    said("its record could not be written, so nothing was deleted", e);
+    if (!noteBack(ctx.home, id, was)) return done("partial", video.name);
+    return done(e.code === "CHANGED" || e.code === "CONFLICTED" ? "changed" : "failed", video.name);
+  }
+  after("written");
+
+  const { recording, poster, copy } = items;
+  if (!recording.gone) {
+    try {
+      unlinkRecording(ctx, join(found.folder, ORIGINALS_FOLDER), recording);
+    } catch (e) {
+      said("its recording could not be deleted from Dropbox", e);
+      try {
+        writeUndeleted(writer, { folder: found.folder, read: readEpisode(found.folder), was: record });
+      } catch (back) {
+        said("its record could not be written back", back);
+        return done("partial", video.name);
+      }
+      return done(noteBack(ctx.home, id, was) ? "failed" : "partial", video.name);
+    }
+  }
+  after("unlinked");
+
+  if (copy === "here") {
+    try {
+      noteKept(ctx.home, id, join(episodeFilesFolder(ctx.home, found.name), recording.name));
+    } catch (e) {
+      said("this Mac's copy of its recording could not be noted", e);
+    }
+  }
+  // The poster she was told of; one that is another file now is left to the sweep (posters.js).
+  const now = poster && posterOf(ctx, video);
+  if (now && now.dev === poster.dev && now.ino === poster.ino) dropPosterFiles(found.folder, record, { home: ctx.home, log, why: "its recording was deleted from Dropbox" });
+  return { ok: true, code: "deleted", words: W.deleted(video.name) };
+}
+
+/** `fn` run while this run holds the episode's lock and its late check's, which are let go after; "at-work" of `name` when another holds either. */
+async function holding(ctx, folder, name, fn) {
+  const lock = lockOf(ctx.home, folder);
+  const took = takeEpisodeLock(lock, KEEPING_COMMAND, ctx.alive);
+  if (!took.taken) return done("at-work", name);
+  try {
+    const late = takeLateCheckLock(ctx.home, folder, KEEPING_COMMAND, ctx.alive);
+    if (!late) return done("at-work", name);
+    try {
+      return await fn();
+    } finally {
+      releaseLateCheckLock(late);
+    }
+  } finally {
+    releaseEpisodeLock(lock, took.text);
+  }
+}
+
+/** `node dropdelete.js take`: delete what `request.keys` name, as look gave them. The answer lock is taken first, so that Archive, a rename and an answer
+    cannot come between, then everything look asks is asked again, then the episode's lock and its late check's are taken, and all three are held to the
+    end, so that no reading, upload, release, hand-off or check starts and an update waits. Everything is read and asked again under them. A stop is heeded
+    until the first write and not after. Null, which ends the script with 1, for a line that is no request of its own. */
+async function take({ ctx, request, stop, deps }) {
+  const { id, keys } = request;
+  if (!Array.isArray(keys) || !keys.every((key) => typeof key === "string")) return null;
+  const doors = dropboxHelpers(deps);
+  const asked = videoOf(ctx, id);
+  if (mayUse(ctx, asked, { gated: true })) return done("not-now", asked.name);
+  const answer = takeAnswerLock(ctx, asked.found.name, COMMAND);
+  if (!answer) return done("at-work", asked.name);
+  try {
+    // A video found in another folder now is not the one whose lock is held.
+    const elsewhere = (video) => !video.found || video.found.name !== asked.found.name;
+    const video = videoOf(ctx, id);
+    if (elsewhere(video)) return done("not-now", video.name);
+    const seen = judge(ctx, video, doors);
+    if (seen.code) return done(seen.code, video.name);
+    return await holding(ctx, video.found.name, video.name, async () => {
+      const held = videoOf(ctx, id);
+      if (elsewhere(held)) return done("not-now", held.name);
+      const again = judge(ctx, held, doors, { locked: true });
+      if (again.code) return done(again.code, held.name);
+      const now = keysOf(again.items, sentences(again.items)).sort();
+      if (now.length !== keys.length || [...keys].sort().some((key, i) => key !== now[i])) return done("changed", held.name);
+      // A stop that came meanwhile is heard once this yields. None is heeded from here on.
+      await new Promise((resolve) => setImmediate(resolve));
+      if (stop.stopping) return done("stopped", held.name);
+      return remove(ctx, held, again.items, { deps });
+    });
+  } finally {
+    releaseEpisodeLock(answer.file, answer.text);
+  }
+}
+
 /** The verbs, by their names (app-only.js appMain). */
-const VERBS = Object.freeze({ look });
+const VERBS = Object.freeze({ look, take });
 
 /** `node dropdelete.js <verb>`, run by app-only.js appMain, whose `options` are a test's stand-ins. Resolves to the exit code. */
 export const dropdeleteMain = (argv, options = {}) => appMain(argv, { ...options, verbs: VERBS, refuses: refusesHere });

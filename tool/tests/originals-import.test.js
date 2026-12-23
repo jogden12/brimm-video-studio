@@ -8,7 +8,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs, { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import { editMain } from "../edit.js";
 import { layoutOf, readEpisode, recordFile, recordText, shownName } from "../episode.js";
@@ -22,7 +22,7 @@ import { episodeFilesFolder, readSettings, workFolder, writeSettings } from "../
 import { noProgress } from "../progress.js";
 import { probed } from "./fixtures.js";
 import { setup, giveWord, listAll } from "./episodes.js";
-import { deleted } from "./deleted-world.js";
+import { deleted, removalsDuring } from "./deleted-world.js";
 
 const SENTINEL = "ZZCLIENTZZ";
 const OSASCRIPT = "/usr/bin/osascript";
@@ -331,7 +331,9 @@ describe("L3's done-when on a made-up Mac", () => {
 /** The removals Studio may make in Dropbox (Global Constraints, "Removals from Dropbox"), by the code that makes the call: `cloneIn`'s own failed clone
     (dropbox.js), the move's rollback of the clone it just made (originals.js takeCopyAway), `replaceIn`'s delete (dropbox.js), and the hand-off's and the
     import's existing rollbacks (finish.js finishFinished and finishSession, :1609-1617 and :1826-1868; filing.js fileEpisode and fileLocal, :237-280 and
-    :379-431). Gives the kind, or "" for any other, a call from a function with no name among them. */
+    :379-431). Gives the kind, or "" for any other, a call from a function with no name among them.
+    The one removal of a finished file she asks for, Delete from Dropbox… (dropdelete.js unlinkRecording, one unlink of the recording's own name, and
+    posters.js dropPosterFiles), is pinned in dropdelete.test.js; no walk here meets it. */
 function allowedRemoval({ caller }) {
   const at = /^at (?:async )?(\S+) \(.*\/tool\/([\w-]+\.js):\d+:\d+\)$/.exec(caller);
   if (!at) return "";
@@ -342,28 +344,6 @@ function allowedRemoval({ caller }) {
   if (file === "finish.js" && (fn === "finishFinished" || fn === "finishSession")) return "the hand-off's rollback";
   if (file === "filing.js" && (fn === "fileEpisode" || fn === "fileLocal")) return "the import's rollback";
   return "";
-}
-
-/** Run `walk` with fs's rmSync, unlinkSync and rmdirSync watched: each call, by every module (their named imports are fs's own, kept in step by
-    syncBuiltinESMExports), is written down as { fn, path, caller }, `caller` the stack's frame of the code that made it. fs is put back however the walk ends. */
-async function removalsDuring(walk) {
-  const real = { rmSync: fs.rmSync, unlinkSync: fs.unlinkSync, rmdirSync: fs.rmdirSync };
-  const calls = [];
-  for (const fn of Object.keys(real)) {
-    fs[fn] = function (...args) {
-      const caller = String(new Error().stack).split("\n")[2].trim();
-      calls.push({ fn, path: resolve(String(args[0])), caller: decodeURIComponent(caller) });
-      return real[fn].apply(this, args);
-    };
-  }
-  syncBuiltinESMExports();
-  try {
-    await walk();
-  } finally {
-    Object.assign(fs, real);
-    syncBuiltinESMExports();
-  }
-  return calls;
 }
 
 describe("L4c: a deleted recording whose file is dropped again", () => {

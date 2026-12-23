@@ -1,8 +1,9 @@
 // What the tests of Delete from Dropbox… share (plan L4c): a video kept on this Mac with its recording in Original files, and the same video as
 // `dropdelete.js take` leaves it. Built on episodes.js' setup(): every folder is under the system's temp folder, and nothing here touches Dropbox, the
 // real home or a program.
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import fs, { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { noteDeleted } from "../deleted-note.js";
 import { localStamp, readEpisode } from "../episode.js";
 import { noteUploaded, writeDeleted } from "../originals.js";
@@ -72,4 +73,41 @@ export function marked(record, at = STAMP) {
 export function logOf(t) {
   const file = join(t.home, "Library", "Logs", "brimm-video.log");
   return [...(t.logs || []), ...(existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [])];
+}
+
+/** Run `walk` with fs's rmSync, unlinkSync and rmdirSync watched: each call, by every module (their named imports are fs's own, kept in step by
+    syncBuiltinESMExports), is written down as { fn, path, real, caller }, `real` the path by its folder's real one, taken before the call, since a name
+    may be removed from inside a pinned folder, and `caller` the stack's frame of the code that made it. fs is put back however the walk ends. */
+export async function removalsDuring(walk) {
+  const real = { rmSync: fs.rmSync, unlinkSync: fs.unlinkSync, rmdirSync: fs.rmdirSync };
+  const calls = [];
+  const realOf = (path) => {
+    try {
+      return join(realpathSync.native(dirname(path)), basename(path));
+    } catch (e) {
+      return path;
+    }
+  };
+  for (const fn of Object.keys(real)) {
+    fs[fn] = function (...args) {
+      const caller = String(new Error().stack).split("\n")[2].trim();
+      const path = resolve(String(args[0]));
+      calls.push({ fn, path, real: realOf(path), caller: decodeURIComponent(caller) });
+      return real[fn].apply(this, args);
+    };
+  }
+  syncBuiltinESMExports();
+  try {
+    await walk();
+  } finally {
+    Object.assign(fs, real);
+    syncBuiltinESMExports();
+  }
+  return calls;
+}
+
+/** Each removal under BRIMM Video's folder while `walk` runs, as a path from it. */
+export async function removedIn(t, walk) {
+  const root = `${realpathSync.native(t.root)}${sep}`;
+  return (await removalsDuring(walk)).filter((one) => one.real.startsWith(root)).map((one) => one.real.slice(root.length));
 }
