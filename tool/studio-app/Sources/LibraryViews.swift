@@ -587,7 +587,7 @@ struct LibraryDetails: View {
                     if !row.actions.isEmpty {
                         WrappedButtons {
                             ForEach(Array(row.actions.enumerated()), id: \.offset) { _, action in
-                                LibraryButton(model: model, words: action.label) { model.run(action, on: row) }
+                                LibraryButton(model: model, words: action.label, off: action.isFiles && model.filesRun != nil) { model.run(action, on: row) }
                             }
                         }
                     }

@@ -169,6 +169,19 @@ describe("what a row's line may offer of them", { skip: noChecker }, () => {
     }
   });
 
+  it("takes Move to Trash… among a row's own actions alone, a gated row's too, and only with the row's id", () => {
+    const layout = JSON.parse(fixture("rows.json"));
+    const [open, gated] = layout.videos;
+    const trash = (label, id) => ({ do: "files", label, job: "trash", id, name: "a name" });
+    open.actions = [...open.actions, trash("Move to Trash…", ID), trash("Another row's", "v1")];
+    open.files[0].actions = [...open.files[0].actions, trash("On a file's row", ID)];
+    gated.actions = [trash("Move to Trash…", gated.id), { do: "files", label: "Download", job: "download", id: gated.id }];
+    const read = (key) => ask("files-row", [key], `${JSON.stringify(layout)}\n`);
+    assert.deepEqual(read(ID).actions, [job("Move to Trash…", "trash")]);
+    assert.equal(read(ID).files.flat().some((action) => action.job === "trash"), false);
+    assert.deepEqual(read(gated.key).actions, [job("Move to Trash…", "trash", gated.id)]);
+  });
+
   it("takes none on a gated row, and none on a row with no id", () => {
     assert.deepEqual(taken("v20261202-1610-h8").files, [[]]);
     assert.deepEqual(taken("v20261210-0900-b2").files, [[]]);
@@ -393,6 +406,7 @@ describe("the window's code for the files jobs", () => {
     assert.match(details, /WrappedButtons \{\s*ForEach\(Array\(row\.actions\.enumerated\(\)\)/);
     assert.match(table, /WrappedButtons \{\s*ForEach\(Array\(file\.actions\.enumerated\(\)\)/);
     assert.match(table, /off: action\.isFiles && model\.filesRun != nil/);
+    assert.match(details, /off: action\.isFiles && model\.filesRun != nil/);
     assert.match(topLevel(views(), "private struct LibraryButton"), /\.disabled\(off\)/);
     assert.match(topLevel(views(), "private struct WrappedButtons"), /wrappedRows\(/);
   });
