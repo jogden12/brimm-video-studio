@@ -326,7 +326,8 @@ describe("Download fails or is stopped, and leaves the file in the cloud as it w
       const one = video(t, 1);
       const read = reader({ hold: true });
       let once = false;
-      const r = await untouched(t, () => down(t, one, { deps: { spawn: read.spawn }, onLine: (line, world) => line.event === "progress" && !once && (once = true) && stopIt(world) }));
+      // A quiet limit of its own, short, so that a stop that stops nothing fails here in seconds and not after the two minutes of a real read.
+      const r = await untouched(t, () => down(t, one, { deps: { spawn: read.spawn, quietMs: 10000 }, onLine: (line, world) => line.event === "progress" && !once && (once = true) && stopIt(world) }));
       assert.deepEqual([r.code, r.last, read.started.length, read.killed], [0, stopped, 1, ["SIGTERM"]], why);
       t.done();
     }
@@ -336,14 +337,14 @@ describe("Download fails or is stopped, and leaves the file in the cloud as it w
     const t = setup();
     const one = video(t, 1);
     const early = reader({ hold: true });
-    const r = await untouched(t, () => down(t, one, { deps: { spawn: early.spawn }, onLine: (line, { signals }) => line.event === "progress" && signals.emit("SIGTERM") }));
+    const r = await untouched(t, () => down(t, one, { deps: { spawn: early.spawn, quietMs: 10000 }, onLine: (line, { signals }) => line.event === "progress" && signals.emit("SIGTERM") }));
     assert.deepEqual([r.lines, early.started], [[BRINGING(0, 300), stopped], []]);
     // One that does not stop at once, and reads all of it: the file is not said to be brought down, nor how far it got.
     let whole = false;
     const stubborn = reader({ steps: [100, 200, 300], hold: true, stubborn: true, then: () => (whole = true) });
     let once = false;
     const late = await untouched(t, () => down(t, one, {
-      whole: () => whole, deps: { spawn: stubborn.spawn, progressBytes: 1 },
+      whole: () => whole, deps: { spawn: stubborn.spawn, progressBytes: 1, quietMs: 10000 },
       onLine: (line, { signals }) => line.event === "progress" && line.done === 100 && !once && (once = true) && signals.emit("SIGTERM")
     }));
     assert.deepEqual([late.lines, stubborn.said, stubborn.killed], [[BRINGING(0, 300), BRINGING(100, 300), stopped], 3, ["SIGTERM"]]);
