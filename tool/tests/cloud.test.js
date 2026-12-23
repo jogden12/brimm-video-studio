@@ -1,20 +1,27 @@
-// Download (tool/cloud.js down; spec 2026-12-16-library-window-design 5.11, plan 2026-12-22-library-window-l4b, Task 3): the original of a video
-// brought down from Dropbox for the library window. Each test is in a made-up home of its own (episodes.js), with stand-ins for the process table,
-// the reader brimm-read-through would be, whether a file is whole here and the room on its disk: no test reads this computer's own table, starts
-// a real reader or touches Dropbox. The recording's file name stands for a client's (MARKER), and nothing the script says may hold it.
+// Download and Keep in the cloud only (tool/cloud.js down and online; spec 2026-12-16-library-window-design 5.11, plan 2026-12-22-library-window-l4b,
+// Tasks 3 and 4): the original of a video brought down from Dropbox for the library window, or kept in the cloud only again. Each test is in a
+// made-up home of its own (episodes.js), with stand-ins for the process table, the reader brimm-read-through would be, whether a file is whole here,
+// the room on its disk and Dropbox's two helpers (whether a file is uploaded, and asking for it to be kept in the cloud only): no test reads this
+// computer's own table, starts a real reader or asks anything of Dropbox. The recording's file name stands for a client's (MARKER), and nothing the
+// script says may hold it.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { PROGRESS_BYTES, ROOM_SPARE, partWords } from "../add.js";
-import { FILES_WORDS } from "../app-only.js";
+import { FILES_WORDS, pendingState } from "../app-only.js";
 import { cloudMain, originalOf } from "../cloud.js";
+import { lockOf, runningCommand, takeEpisodeLock } from "../detached.js";
 import { layoutOf, readEpisode, recordFile, recordText } from "../episode.js";
+import { noteUploaded, oweAtImport, releaseOriginals } from "../originals.js";
+import { enqueue } from "../reel-kit-worker.js";
+import { episodeFilesFolder, episodeWork, pendingFolder } from "../settings.js";
 import { ORIGINALS_FOLDER } from "../where.js";
+import { workCopyLockOf } from "../workcopy.js";
 import { episodeAs, setup } from "./episodes.js";
 import { snapshotOf } from "./library-world.js";
 
@@ -38,6 +45,10 @@ const SESSION = { kind: "session", answer: { ...ANSWERED, private: "yes" }, name
 const UNANSWERED = { kind: null, reading: undefined, answer: { state: "needs your answer", guess: "raw", seen: "wide, 2:00", came: "camera", match: null } };
 const LEFT = { kind: null, reading: undefined, answer: { state: "not for brimm-video", guess: null, seen: "", came: null, match: null } };
 const ARCHIVED = { at: "2026-10-20T12:00:00-05:00" };
+/** The label of the video `video(t, 1)`, which is how a private one is named. */
+const LABEL = `Video of 14 Oct, 10:01 (${MAC})`;
+/** A footage part of a plan, which has no row of its own. */
+const PART = { kind: null, reading: undefined, answer: { state: "part", guess: null, seen: "wide, 1:00", came: "camera", match: null, by: "footage", on: MAC, at: AT, private: "no" }, partOf: { id: "e-20261014-c10009", as: "talking", shot: null, client: false } };
 
 /** The n-th video of the made-up Mac of `t`, "Talk <n>", answered and kept on this Mac, its recording (`bytes` long, a sparse file) in its
     episode's Original files as its record lists it, `over` laid over the record: { id, name, folder, record, file, path }. */
@@ -114,11 +125,10 @@ function inTime(running) {
   return Promise.race([running, late]).finally(() => clearTimeout(timer));
 }
 
-/** cloud.js `down` run in this process as the app runs it on `video` (or on its `id`): its line written to stdin, which is left open, and each line
+/** cloud.js `verb` run in this process as the app runs it on `video` (or on its `id`): its line written to stdin, which is left open, and each line
     it says read as JSON and given to `onLine(line, { stdin, signals })`. Gives its code, its lines, the last of them and everything on stdout and
-    stderr. The reader is `deps.spawn`'s. The video's recording is whole on this Mac when `whole()` says so (never, unless given); every other file,
-    its records among them, is. */
-async function down(t, video, { whole = () => false, deps = {}, onLine = () => {} } = {}) {
+    stderr. The video's recording is whole on this Mac when `whole()` says so; every other file, its records among them, is. */
+async function asApp(verb, t, video, { whole, deps = {}, onLine = () => {} }) {
   const stdin = new PassThrough();
   const signals = new EventEmitter();
   const [out, lines, err] = [[], [], []];
@@ -138,7 +148,7 @@ async function down(t, video, { whole = () => false, deps = {}, onLine = () => {
   console.error = (...args) => err.push(args.join(" "));
   try {
     const isWhole = (path) => path !== video.path || whole();
-    const running = cloudMain(["down"], { home: t.home, env: {}, stdin, stdout, deps: { ...t.ctx.deps, ps: noClaude, signals, isWhole, xcodeTools: () => true, bin: join(t.dir, "no-helpers"), ...deps } });
+    const running = cloudMain([verb], { home: t.home, env: {}, stdin, stdout, deps: { ...t.ctx.deps, ps: noClaude, signals, isWhole, xcodeTools: () => true, bin: join(t.dir, "no-helpers"), ...deps } });
     stdin.write(`${JSON.stringify({ id: video.id })}\n`);
     const code = await inTime(running);
     return { code, lines, last: lines.at(-1) ?? null, out: out.join(""), err: err.join("") };
@@ -148,6 +158,20 @@ async function down(t, video, { whole = () => false, deps = {}, onLine = () => {
   }
 }
 
+/** cloud.js `down` on `video`, whose recording is not whole on this Mac unless `whole` says so. The reader is `deps.spawn`'s. */
+const down = (t, video, { whole = () => false, ...more } = {}) => asApp("down", t, video, { whole, ...more });
+
+/** cloud.js `online` on `video`, whose recording is whole on this Mac unless `whole` says not, with stand-ins for Dropbox's two helpers: `uploaded`
+    says whether Dropbox reports a file uploaded (yes unless given), and `onlineOnly` what asking it to keep one in the cloud only answers (yes unless
+    given). Gives `asked`, each path the first was asked of, and `evicted`, each the second was asked to free of this Mac's room. */
+async function online(t, video, { whole = () => true, uploaded = () => true, onlineOnly = () => true, deps = {}, onLine } = {}) {
+  const asked = [];
+  const evicted = [];
+  const helpers = { uploaded: (path) => (asked.push(path), uploaded(path)), onlineOnly: (path, said) => (evicted.push(path), onlineOnly(path, said)) };
+  const r = await asApp("online", t, video, { whole, onLine, deps: { ...helpers, ...deps } });
+  return { ...r, asked, evicted };
+}
+
 /** What `run` gives, which must change nothing in BRIMM Video or the home (Download writes and deletes nothing) and say nothing that holds MARKER. */
 async function untouched(t, run) {
   const before = [snapshotOf(t.root), snapshotOf(t.home)];
@@ -155,6 +179,59 @@ async function untouched(t, run) {
   assert.deepEqual([snapshotOf(t.root), snapshotOf(t.home)], before, "nothing is written or deleted");
   assert.equal(`${r.out}${r.err}${t.said()}`.includes(MARKER), false, r.out);
   return r;
+}
+
+/** The files of `dir`, without the folders' own times: each by its path, with its size, time and hash. */
+const filesOf = (dir) => Object.fromEntries(Object.entries(snapshotOf(dir)).filter(([, seen]) => seen.length === 3));
+
+/** What `run` gives, which must change no file in BRIMM Video or the home, leave no lock behind, and say nothing that holds MARKER. Keep in the cloud
+    only takes the episode's lock, so it may make the episode's work folder, where the lock is, but no file that stays. */
+async function filesKept(t, run) {
+  const before = [filesOf(t.root), filesOf(t.home)];
+  const r = await run();
+  assert.deepEqual([filesOf(t.root), filesOf(t.home)], before, "no file is written, changed or deleted, and no lock is left");
+  assert.equal(`${r.out}${r.err}${t.said()}`.includes(MARKER), false, r.out);
+  return r;
+}
+
+/** What makes a video one a files verb may not be used for: [why, over its record, how it is then named, what else is done to it]. */
+const MAY_NOT = [
+  ["a session", SESSION, LABEL],
+  ["a session whose mark is cleared", { ...SESSION, kind: "finished", session: CLEARED }, LABEL],
+  ["a version of a session", {}, LABEL, (t, one) => video(t, 2, { over: { ...SESSION, versionOf: one.id } })],
+  ["one not answered", UNANSWERED, LABEL],
+  ["one left alone", LEFT, LABEL],
+  ["another Mac's", { local: { on: LAPTOP, original: { file: `${MARKER} 1.mov`, bytes: 300, mtimeMs: 1 } } }, "Talk 1"],
+  ["a footage part", PART, LABEL],
+  ["one whose newest record is cut in half", {}, "", (t, one) => writeFileSync(recordFile(one.folder, 2), "{")],
+  ["one that is not there", {}, "", (t, one) => rmSync(one.folder, { recursive: true })]
+];
+
+/** What makes a video's original not as its record lists it: [why, over its record (null: its size is a link's, so that only its being a link tells),
+    what else is done to it]. */
+const NOT_AS_LISTED = [
+  ["no original listed", { files: {} }],
+  ["its record does not keep what the original was", { local: { on: MAC } }],
+  ["it keeps it of another file", { local: { on: MAC, original: { file: "other.mov", bytes: 300, mtimeMs: 1 } } }],
+  ["the file is missing", {}, (t, one) => rmSync(one.path)],
+  ["the Original files folder is missing", {}, (t, one) => rmSync(join(one.folder, ORIGINALS_FOLDER), { recursive: true })],
+  ["a link in its place, to a file of its size", {}, (t, one) => { renameSync(one.path, join(t.dir, "elsewhere.mov")); symlinkSync(join(t.dir, "elsewhere.mov"), one.path); }],
+  ["Original files is a link to another folder", {}, (t, one) => { renameSync(join(one.folder, ORIGINALS_FOLDER), join(t.dir, "Originals")); symlinkSync(join(t.dir, "Originals"), join(one.folder, ORIGINALS_FOLDER)); }],
+  ["a folder in its place", {}, (t, one) => { rmSync(one.path); mkdirSync(one.path); }],
+  ["it is a byte short", {}, (t, one) => truncateSync(one.path, 299)],
+  ["it is a byte long", {}, (t, one) => truncateSync(one.path, 301)],
+  // A link's own size is the length of the path it points to: here that is the recording's size, so only its being a link tells.
+  ["a link whose own size is the recording's", null, (t, one) => { renameSync(one.path, join(t.dir, "elsewhere.mov")); symlinkSync(join(t.dir, "elsewhere.mov"), one.path); }]
+];
+
+/** The videos of NOT_AS_LISTED, each in a home of its own: [why, t, video]. */
+function* notAsListed() {
+  for (const [why, over, more = () => {}] of NOT_AS_LISTED) {
+    const t = setup();
+    const one = video(t, 1, over ? { over } : { bytes: Buffer.byteLength(join(t.dir, "elsewhere.mov")) });
+    more(t, one);
+    yield [why, t, one];
+  }
 }
 
 const done = (ok, code, words) => ({ files: 1, event: "done", ok, code, words });
@@ -218,21 +295,9 @@ describe("Download: the original brought down from Dropbox", () => {
 
 describe("Download refuses, and starts no reader", () => {
   const notNow = (name) => done(false, "not-now", FILES_WORDS["not-now"](name));
-  const LABEL = `Video of 14 Oct, 10:01 (${MAC})`;
 
   it("for a video it may not be used for: a private one, another Mac's, a plan's part, one that is not there or cannot be believed", async () => {
-    const PART = { kind: null, reading: undefined, answer: { state: "part", guess: null, seen: "wide, 1:00", came: "camera", match: null, by: "footage", on: MAC, at: AT, private: "no" }, partOf: { id: "e-20261014-c10009", as: "talking", shot: null, client: false } };
-    for (const [why, over, name, more = () => {}] of [
-      ["a session", SESSION, LABEL],
-      ["a session whose mark is cleared", { ...SESSION, kind: "finished", session: CLEARED }, LABEL],
-      ["a version of a session", {}, LABEL, (t, one) => video(t, 2, { over: { ...SESSION, versionOf: one.id } })],
-      ["one not answered", UNANSWERED, LABEL],
-      ["one left alone", LEFT, LABEL],
-      ["another Mac's", { local: { on: LAPTOP, original: { file: `${MARKER} 1.mov`, bytes: 300, mtimeMs: 1 } } }, "Talk 1"],
-      ["a footage part", PART, LABEL],
-      ["one whose newest record is cut in half", {}, "", (t, one) => writeFileSync(recordFile(one.folder, 2), "{")],
-      ["one that is not there", {}, "", (t, one) => rmSync(one.folder, { recursive: true })]
-    ]) {
+    for (const [why, over, name, more = () => {}] of MAY_NOT) {
       const t = setup();
       const one = video(t, 1, { over });
       more(t, one);
@@ -245,23 +310,7 @@ describe("Download refuses, and starts no reader", () => {
 
   it("when the original is not as its record lists it, saying it isn't where Studio left it", async () => {
     const missing = done(false, "missing", FILES_WORDS.missing("Talk 1"));
-    for (const [why, over, more = () => {}] of [
-      ["no original listed", { files: {} }],
-      ["its record does not keep what the original was", { local: { on: MAC } }],
-      ["it keeps it of another file", { local: { on: MAC, original: { file: "other.mov", bytes: 300, mtimeMs: 1 } } }],
-      ["the file is missing", {}, (t, one) => rmSync(one.path)],
-      ["the Original files folder is missing", {}, (t, one) => rmSync(join(one.folder, ORIGINALS_FOLDER), { recursive: true })],
-      ["a link in its place, to a file of its size", {}, (t, one) => { renameSync(one.path, join(t.dir, "elsewhere.mov")); symlinkSync(join(t.dir, "elsewhere.mov"), one.path); }],
-      ["Original files is a link to another folder", {}, (t, one) => { renameSync(join(one.folder, ORIGINALS_FOLDER), join(t.dir, "Originals")); symlinkSync(join(t.dir, "Originals"), join(one.folder, ORIGINALS_FOLDER)); }],
-      ["a folder in its place", {}, (t, one) => { rmSync(one.path); mkdirSync(one.path); }],
-      ["it is a byte short", {}, (t, one) => truncateSync(one.path, 299)],
-      ["it is a byte long", {}, (t, one) => truncateSync(one.path, 301)],
-      // A link's own size is the length of the path it points to: here that is the recording's size, so only its being a link tells.
-      ["a link whose own size is the recording's", null, (t, one) => { renameSync(one.path, join(t.dir, "elsewhere.mov")); symlinkSync(join(t.dir, "elsewhere.mov"), one.path); }]
-    ]) {
-      const t = setup();
-      const one = video(t, 1, over ? { over } : { bytes: Buffer.byteLength(join(t.dir, "elsewhere.mov")) });
-      more(t, one);
+    for (const [why, t, one] of notAsListed()) {
       const read = reader();
       const r = await untouched(t, () => down(t, one, { deps: { spawn: read.spawn } }));
       assert.deepEqual([r.code, r.lines, read.started], [0, [missing], []], why);
@@ -405,6 +454,332 @@ describe("originalOf: the one file either verb touches", () => {
     const record = { ...one.record, video: { ...one.record.video, file }, files: { [`${ORIGINALS_FOLDER}/${file}`]: 300 }, local: { on: MAC, original: { file, bytes: 300, mtimeMs: 1 } } };
     assert.deepEqual(originalOf(t.ctx, { found: { name: one.name, folder: one.folder }, record }), { code: "missing" });
     t.done();
+  });
+});
+
+/** The line `online` ends with when it has kept the original of `name` in the cloud only. */
+const keptDone = (name = "Talk 1") => done(true, "done", FILES_WORDS.online.done(name));
+/** The line `online` ends with when it refuses or fails with `code`, naming `name`. */
+const refused = (code, name = "Talk 1") => done(false, code, (FILES_WORDS.online[code] ?? FILES_WORDS[code])(name));
+/** The Mac's own copy of `one`'s recording, in its work folder's video/, where it is until a release takes it off. */
+function macCopy(t, one) {
+  const at = join(episodeFilesFolder(t.home, one.name), one.file);
+  mkdirSync(dirname(at), { recursive: true });
+  writeFileSync(at, "x".repeat(300));
+  return at;
+}
+/** The pending file of the check of `one`'s original, in this Mac's pending folder. */
+const pendingOf = (t, one) => join(pendingFolder(t.home), "original", `${one.id}.json`);
+/** `pendingOf` written as `text`, its folder made. */
+function owed(t, one, text, ending = "") {
+  mkdirSync(dirname(pendingOf(t, one)), { recursive: true });
+  writeFileSync(`${pendingOf(t, one)}${ending}`, text);
+}
+const ROOT = process.getuid?.() === 0 && "root reads a folder that is shut";
+/** What the episode's lock is held for while Keep in the cloud only works: what `status` and a stopped command say is running. */
+const HELD_FOR = "Keep in the cloud only";
+
+describe("Keep in the cloud only: the original left to Dropbox alone, once Dropbox says it has it", () => {
+  it("asks Dropbox whether it has it uploaded, then to keep it in the cloud only, and says so, for a video with no work folder on this Mac too", async () => {
+    const t = setup();
+    const one = video(t, 1);
+    assert.equal(existsSync(episodeWork(t.home, one.name)), false);
+    const r = await filesKept(t, () => online(t, one));
+    assert.deepEqual([r.code, r.lines, r.asked, r.evicted], [0, [keptDone()], [one.path], [one.path]]);
+    assert.deepEqual(readdirSync(episodeWork(t.home, one.name)), [], "its lock is let go");
+    t.done();
+  });
+
+  it("keeps an archived video's original in the cloud only too", async () => {
+    const t = setup();
+    const one = video(t, 1, { over: { archived: ARCHIVED } });
+    const r = await filesKept(t, () => online(t, one));
+    assert.deepEqual([r.lines, r.evicted], [[keptDone()], [one.path]]);
+    t.done();
+  });
+
+  it("says it is in the cloud only already, and asks Dropbox nothing, whatever Studio still owes of it", async () => {
+    for (const [why, more] of [
+      ["online only", () => {}],
+      ["online only, with a check owed and the Mac's copy there", (t, one) => { macCopy(t, one); owed(t, one, "{"); }]
+    ]) {
+      const t = setup();
+      const one = video(t, 1);
+      more(t, one);
+      const r = await filesKept(t, () => online(t, one, { whole: () => false }));
+      assert.deepEqual([r.lines, r.asked, r.evicted], [[done(true, "cloud", FILES_WORDS.online.cloud("Talk 1"))], [], []], why);
+      t.done();
+    }
+  });
+
+  it("frees nothing unless Dropbox says then and there that it has it uploaded, whatever this Mac noted before", async () => {
+    for (const [why, uploaded, more = () => {}] of [
+      ["Dropbox says it has not", () => false],
+      ["that cannot be told", () => null],
+      ["an answer that is not a plain yes", () => "true"],
+      ["though this Mac noted it uploaded at its size", () => false, (t, one) => noteUploaded(t.home, one.id, 300, Date.parse(AT))]
+    ]) {
+      const t = setup();
+      const one = video(t, 1);
+      more(t, one);
+      const r = await filesKept(t, () => online(t, one, { uploaded }));
+      assert.deepEqual([r.code, r.lines, r.asked, r.evicted], [0, [refused("not-uploaded")], [one.path], []], why);
+      t.done();
+    }
+  });
+
+  it("says it couldn't when Dropbox will not, or cannot tell, and says none of its words", async () => {
+    for (const [why, answer] of [["it says no", false], ["it cannot tell", null], ["an answer that is not a plain yes", "true"]]) {
+      const t = setup();
+      const one = video(t, 1);
+      // Dropbox's words may name the file, whose name stands for a client's.
+      const r = await filesKept(t, () => online(t, one, { onlineOnly: (path, said) => (said(`NSCocoaErrorDomain 512 ${path}`), answer) }));
+      assert.deepEqual([r.code, r.lines, r.evicted], [0, [refused("failed")], [one.path]], why);
+      t.done();
+    }
+  });
+
+  it("frees nothing while a check of the original is owed, of either stage, whether it reads or not", async () => {
+    for (const [why, stage, owe] of [
+      ["the upload owed at the import", "upload", (t, one) => { const copy = macCopy(t, one); oweAtImport(t.ctx, one); rmSync(copy); }],
+      ["the release owed at the hand-off", "release", (t, one) => { const copy = macCopy(t, one); releaseOriginals(t.ctx, one, { ask: false }); rmSync(copy); }],
+      ["one that cannot be read", null, (t, one) => owed(t, one, "{")],
+      ["one half written", null, (t, one) => owed(t, one, '{"ver', ".writing")]
+    ]) {
+      const t = setup();
+      const one = video(t, 1);
+      owe(t, one);
+      assert.equal(pendingState(t.home, "original", one.id), "there", why);
+      if (stage) assert.equal(JSON.parse(readFileSync(pendingOf(t, one), "utf8")).stage, stage, why);
+      const r = await filesKept(t, () => online(t, one));
+      assert.deepEqual([r.code, r.lines, r.asked, r.evicted], [0, [refused("not-done")], [], []], why);
+      t.done();
+    }
+  });
+
+  it("frees nothing while it cannot be told whether a check of it is owed", { skip: ROOT }, async () => {
+    const t = setup();
+    const one = video(t, 1);
+    const folder = dirname(pendingOf(t, one));
+    mkdirSync(folder, { recursive: true });
+    const r = await filesKept(t, async () => {
+      chmodSync(folder, 0o000);
+      try {
+        return await online(t, one);
+      } finally {
+        chmodSync(folder, 0o755);
+      }
+    });
+    assert.deepEqual([r.lines, r.asked, r.evicted], [[refused("not-done")], [], []]);
+    t.done();
+  });
+
+  it("is not held by a check of another video's original", async () => {
+    const t = setup();
+    const one = video(t, 1);
+    owed(t, { id: "e-20261014-c10002" }, "{");
+    const r = await filesKept(t, () => online(t, one));
+    assert.deepEqual([r.lines, r.evicted], [[keptDone()], [one.path]]);
+    t.done();
+  });
+
+  it("frees nothing while the Mac's own copy of the recording is there", async () => {
+    for (const [why, put] of [
+      ["the copy", macCopy],
+      ["a link in its place", (t, one) => { const at = macCopy(t, one); rmSync(at); symlinkSync(one.path, at); }],
+      ["a folder in its place", (t, one) => { const at = macCopy(t, one); rmSync(at); mkdirSync(at); }]
+    ]) {
+      const t = setup();
+      const one = video(t, 1);
+      put(t, one);
+      const r = await filesKept(t, () => online(t, one));
+      assert.deepEqual([r.code, r.lines, r.asked, r.evicted], [0, [refused("not-done")], [], []], why);
+      t.done();
+    }
+  });
+
+  it("frees nothing while it cannot be told whether the Mac's own copy is there", { skip: ROOT }, async () => {
+    const t = setup();
+    const one = video(t, 1);
+    const folder = dirname(macCopy(t, one));
+    const r = await filesKept(t, async () => {
+      chmodSync(folder, 0o000);
+      try {
+        return await online(t, one);
+      } finally {
+        chmodSync(folder, 0o755);
+      }
+    });
+    assert.deepEqual([r.lines, r.asked, r.evicted], [[refused("not-done")], [], []]);
+    t.done();
+  });
+
+  it("is not held by the episode's other files on this Mac", async () => {
+    const t = setup();
+    const one = video(t, 1);
+    const other = join(dirname(macCopy(t, one)), "Talk 1.transcript.txt");
+    rmSync(join(dirname(other), one.file));
+    writeFileSync(other, "words");
+    const r = await filesKept(t, () => online(t, one));
+    assert.deepEqual([r.lines, r.evicted], [[keptDone()], [one.path]]);
+    t.done();
+  });
+
+  it("frees nothing while Studio is at work on the video: a reading or a hand-off, the copy for HyperFrames, or Reel Kit", async () => {
+    for (const [why, begin] of [
+      ["a reading", (t, { name }) => takeEpisodeLock(lockOf(t.home, name), "read", () => true)],
+      ["a hand-off", (t, { name }) => takeEpisodeLock(lockOf(t.home, name), "finish", () => true)],
+      ["the copy for HyperFrames being made", (t, { name }) => takeEpisodeLock(workCopyLockOf(t.home, name), "workcopy", () => true)],
+      ["a Reel Kit edit queued", (t, { id }) => enqueue(t.home, { id: "q1", episode: id, key: "main", version: null, mode: "lofi", job: "edit", at: "now", pid: 4242 }, () => true)]
+    ]) {
+      const t = setup();
+      const one = video(t, 1);
+      mkdirSync(episodeWork(t.home, one.name), { recursive: true });
+      begin(t, one);
+      const r = await untouched(t, () => online(t, one, { deps: { alive: () => true } }));
+      assert.deepEqual([r.code, r.lines, r.asked, r.evicted], [0, [refused("at-work")], [], []], why);
+      t.done();
+    }
+  });
+
+  it("frees nothing when another run takes the episode's lock just as it would", async () => {
+    for (const [why, take] of Object.entries({
+      // A lock that the look for a run at work finds left by a run that has gone, and that the take finds held: as when one takes it between the two.
+      "a run that has it": (lock) => {
+        writeFileSync(lock, JSON.stringify({ pid: 4242, command: "read" }));
+        let looks = 0;
+        return (pid) => pid === 4242 && ++looks > 1;
+      },
+      // A lock left behind that another run is taking over now.
+      "a run that is taking it over": (lock) => {
+        writeFileSync(lock, JSON.stringify({ pid: 1111, command: "read" }));
+        writeFileSync(`${lock}.takeover`, JSON.stringify({ pid: 4242, command: "finish" }));
+        return (pid) => pid === 4242;
+      }
+    })) {
+      const t = setup();
+      const one = video(t, 1);
+      mkdirSync(episodeWork(t.home, one.name), { recursive: true });
+      const alive = take(lockOf(t.home, one.name));
+      const r = await filesKept(t, () => online(t, one, { deps: { alive } }));
+      assert.deepEqual([r.code, r.lines, r.asked, r.evicted], [0, [refused("at-work")], [], []], why);
+      t.done();
+    }
+  });
+
+  it("holds the episode's lock while it asks Dropbox each thing, and lets it go after", async () => {
+    const t = setup();
+    const one = video(t, 1);
+    const seen = [];
+    const look = () => {
+      seen.push(runningCommand(t.home, one.name), takeEpisodeLock(lockOf(t.home, one.name), "originals", () => true).running);
+      return true;
+    };
+    const r = await online(t, one, { uploaded: look, onlineOnly: look });
+    assert.deepEqual([r.lines, seen], [[keptDone()], [HELD_FOR, HELD_FOR, HELD_FOR, HELD_FOR]]);
+    assert.equal(existsSync(lockOf(t.home, one.name)), false);
+    t.done();
+  });
+
+  it("asks again, with the lock held, whether the video may be used and where its original is", async () => {
+    for (const [why, change, code, name] of [
+      ["answered a session meanwhile", (t, one) => changed(one, SESSION), "not-now", LABEL],
+      ["taken in by another Mac meanwhile", (t, one) => changed(one, { local: { on: LAPTOP, original: one.record.local.original } }), "not-now", "Talk 1"],
+      ["its newest record cut in half", (t, one) => writeFileSync(recordFile(one.folder, 2), "{"), "not-now", ""],
+      ["its folder moved, where the lock is not", (t, one) => renameSync(one.folder, join(t.ctx.episodes, "2026-10-14 Talk 1 moved")), "not-now", "Talk 1"],
+      ["its original gone", (t, one) => rmSync(one.path), "missing", "Talk 1"]
+    ]) {
+      const t = setup();
+      const one = video(t, 1);
+      mkdirSync(episodeWork(t.home, one.name), { recursive: true });
+      // The look for a run at work asks whether the run of a lock left behind is alive: the change is made then, before the lock is taken.
+      writeFileSync(lockOf(t.home, one.name), JSON.stringify({ pid: 1111, command: "read" }));
+      let made = false;
+      const alive = () => {
+        if (!made) {
+          made = true;
+          change(t, one);
+        }
+        return false;
+      };
+      const r = await online(t, one, { deps: { alive } });
+      assert.deepEqual([r.code, r.lines, r.asked, r.evicted, `${r.out}${r.err}`.includes(MARKER)], [0, [refused(code, name)], [], [], false], why);
+      t.done();
+    }
+  });
+
+  it("frees nothing when the file is no longer the one it looked at, once Dropbox has answered", async () => {
+    for (const [why, swap] of Object.entries({
+      "another file of its size in its place": (t, one) => { const other = join(t.dir, "other.mov"); writeFileSync(other, ""); truncateSync(other, 300); renameSync(other, one.path); },
+      "a link in its place": (t, one) => { renameSync(one.path, join(t.dir, "elsewhere.mov")); symlinkSync(join(t.dir, "elsewhere.mov"), one.path); },
+      "another size": (t, one) => truncateSync(one.path, 299),
+      "gone": (t, one) => rmSync(one.path)
+    })) {
+      const t = setup();
+      const one = video(t, 1);
+      const r = await online(t, one, { uploaded: () => (swap(t, one), true) });
+      assert.deepEqual([r.code, r.lines, r.evicted, `${r.out}${r.err}`.includes(MARKER)], [0, [refused("failed")], [], false], why);
+      t.done();
+    }
+  });
+
+  it("never for a video it may not be used for, and asks Dropbox nothing", async () => {
+    for (const [why, over, name, more = () => {}] of MAY_NOT) {
+      const t = setup();
+      const one = video(t, 1, { over });
+      more(t, one);
+      const r = await untouched(t, () => online(t, one));
+      assert.deepEqual([r.code, r.lines, r.asked, r.evicted], [0, [refused("not-now", name)], [], []], why);
+      t.done();
+    }
+  });
+
+  it("asks Dropbox nothing when the original is not as its record lists it, saying it isn't where Studio left it", async () => {
+    for (const [why, t, one] of notAsListed()) {
+      const r = await filesKept(t, () => online(t, one));
+      assert.deepEqual([r.code, r.lines, r.asked, r.evicted], [0, [refused("missing")], [], []], why);
+      t.done();
+    }
+  });
+
+  it("names the video as it is known once Dropbox has answered, and as this video when its record can no longer be believed", async () => {
+    for (const [why, at, then, answer, said] of [
+      ["answered a session while Dropbox was asked whether it has it", "uploaded", (one) => changed(one, SESSION), true, keptDone(LABEL)],
+      ["answered a session while Dropbox was asked to free it", "onlineOnly", (one) => changed(one, SESSION), true, keptDone(LABEL)],
+      ["answered a session, and Dropbox says it has not got it", "uploaded", (one) => changed(one, SESSION), false, refused("not-uploaded", LABEL)],
+      ["renamed while Dropbox was asked to free it", "onlineOnly", (one) => changed(one, { name: { text: "Talk one", placeholder: false } }), true, keptDone("Talk one")],
+      ["its newest record cut in half", "onlineOnly", (one) => writeFileSync(recordFile(one.folder, 2), "{"), true, refused("not-now", "")]
+    ]) {
+      const t = setup();
+      const one = video(t, 1);
+      const r = await online(t, one, { [at]: () => (then(one), answer) });
+      assert.deepEqual([r.lines, `${r.out}${r.err}`.includes(MARKER)], [[said], false], why);
+      t.done();
+    }
+  });
+
+  it("removes, moves and writes no file: all that frees this Mac's room is Dropbox's own helper", () => {
+    const source = readFileSync(join(TOOL, "cloud.js"), "utf8");
+    for (const word of ["rmSync", "unlink", "rename", "writeFile"]) assert.equal(source.includes(word), false, word);
+  });
+
+  it("asks brimm-uploaded and brimm-online-only, beside node, unless it is given others", async () => {
+    for (const [uploaded, said, freed] of [["true", keptDone(), true], ["null", refused("not-uploaded"), false]]) {
+      const t = setup();
+      const one = video(t, 1);
+      const bin = join(t.dir, "bin");
+      const log = join(t.dir, "asked.log");
+      mkdirSync(bin);
+      // The programs as the app has them, made up: each notes what it was asked of and prints its helper's document.
+      for (const [program, document] of [["brimm-uploaded", `{"uploaded": ${uploaded}}`], ["brimm-online-only", '{"onlineOnly": true}']]) {
+        writeFileSync(join(bin, program), `#!/bin/sh\nprintf '${program} %s\\n' "$1" >> '${log}'\necho '${document}'\n`);
+        chmodSync(join(bin, program), 0o755);
+      }
+      const r = await asApp("online", t, one, { whole: () => true, deps: { tools: { swift: "", bin } } });
+      assert.deepEqual(r.lines, [said], uploaded);
+      assert.deepEqual(readFileSync(log, "utf8").split("\n").filter(Boolean), [`brimm-uploaded ${one.path}`, ...(freed ? [`brimm-online-only ${one.path}`] : [])], uploaded);
+      t.done();
+    }
   });
 });
 
