@@ -9,6 +9,8 @@ import { ARCHIVED_WHY } from "../gate.js";
 import { lockOf, resultFile, takeEpisodeLock } from "../detached.js";
 import { workCopyLockOf } from "../workcopy.js";
 import { episodeWork } from "../settings.js";
+import { PIN } from "../hyperframes.js";
+import { entryOf, projectFolderOf, writeState } from "../reel-kit-project.js";
 import { enqueue } from "../reel-kit-worker.js";
 import { setup, episodeAs, listAll, reread } from "./episodes.js";
 
@@ -86,6 +88,29 @@ describe("archive and unarchive", () => {
       assert.equal(said.code, 1, said.text);
       assert.match(said.text, /^Studio is still at work on .*Pricing.*\. Archive it when that is done\.$/);
       assert.equal(reread(found).rev, 1);
+    }
+  });
+  it("refuses while Reel Kit is working on the video, or rendering it, and takes it once that run has ended", async () => {
+    const PID = 4242;
+    const START = "Thu Oct 22 10:00:00 2026";
+    // What the edit's studio.json says while each run is at work (reel-kit-worker.js statusOf, reel-kit-render.js renderingBy).
+    const states = {
+      "working on it": { state: "working", job: "edit", step: "cut", pid: PID, runner: { pid: PID, start: START } },
+      "rendering it": { state: "ready", step: "", rendering: { pid: PID, start: START, at: AT } },
+      "rendering it again": { state: "rendered", step: "", rendering: { pid: PID, start: START, at: AT } }
+    };
+    for (const [what, state] of Object.entries(states)) {
+      const t = setup();
+      const edit = entryOf({ key: "main", name: "Pricing main Reel Kit v1", mode: "hifi", version: 1, at: AT, machine: "Mac Studio", from: { file: "Pricing.mov", bytes: 12, modified: AT }, workingCopy: { bytes: 16, seconds: 60, fps: 30 } });
+      const found = made(t, { ...ALL.raw, version: 4, app: { toolchain: PIN.version, projects: [edit] } });
+      const dir = projectFolderOf(t.home, found.name, edit.name);
+      mkdirSync(dir, { recursive: true });
+      writeState(dir, state);
+      const reelKit = { startOf: () => START };
+      assert.deepEqual(await run(t, ["archive", ID], { alive: (pid) => pid === PID, reelKit }), { code: 1, text: "Studio is still at work on Pricing. Archive it when that is done." }, what);
+      assert.equal(reread(found).rev, 1, what);
+      assert.deepEqual(await run(t, ["archive", ID], { alive: () => false, reelKit }), { code: 0, text: "Pricing is archived. Unarchive brings it back." }, `once Studio is no longer ${what}`);
+      assert.equal(reread(found).rev, 2, what);
     }
   });
   it("refuses a footage part on its own", async () => {
