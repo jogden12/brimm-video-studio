@@ -16,7 +16,7 @@ Read "/Users/jasonogden/Claude Code/brimm-video-studio/.claude/worktrees/library
 
 ## Where it stands
 
-**22 December 2026:** steps 1 to 3 are done: L3a (#119) and L3b (#120) are merged, each with its BRIMM Ops change (#79, #80). Of step 4, the Mac Studio is pulled to `8cb2c95f`, Sallie's folder is re-written, and the Dropbox word is on the By-Hand List. Release 1.7.0 (build 13) is out and promoted, and the releases backup refreshed. Left: only his word. The table and list below are as of 19 December.
+**22 December 2026:** steps 1 to 3 are done: L3a (#119) and L3b (#120) are merged, each with its BRIMM Ops change (#79, #80). Of step 4, the Mac Studio is pulled to `8cb2c95f`, Sallie's folder is re-written, and the Dropbox word is on the By-Hand List. Release 1.7.0 (build 13) is out and promoted, and the releases backup refreshed. His Dropbox word was given the same evening, good until 2027-03-22, so nothing of L3 is left. The table and list below are as of 19 December.
 
 | Part | What it does | Branch | Commit | Tests |
 |---|---|---|---|---|

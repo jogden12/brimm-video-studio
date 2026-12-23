@@ -13,7 +13,7 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - Paused 19 Dec to save credits, taken up again 22 Dec from `docs/handoffs/2026-12-19-library-l3-finish.md`.
 - Jason approved "Poster" and the two lines with it on 22 Dec; `pending` is empty. Rebased onto main after L3a merged (4915dcde, with brimm-operations 3b1c746). Merged together with brimm-operations #80 (a0a81e01).
 - 22 Dec: the Mac Studio's live checkout was pulled to 8cb2c95f on his yes, and her folder re-written (only its SKILL.md changed). Released as 1.7.0 (build 13) to the early Macs that evening; his MacBook reported it healthy, and it was promoted the same evening on his word (`--now --lock-checked`: the day's wait and the lock pass skipped, the MacBook's report kept).
-- His Dropbox word is on his By-Hand List (row `dropbox-word`), not given yet: until it is, no Mac uploads a recording or makes a poster. `postermatch` is unanswered; the default stands, no poster.
+- Jason gave his Dropbox word on 22 Dec, good until 2027-03-22. The Mac Studio's next run put six posters, the first real ones, into Dropbox. After that date nothing goes up until he gives it again. `postermatch` is unanswered; the default stands, no poster.
 - Follow-up, older than L3: a library row whose record has a Dropbox conflicted copy that says it is a session still shows the video's name.
 
 ## 2026-12-18: the library window, L3a (originals at import, sessions too, and Jason's Dropbox word), merged 22 Dec 2026 (#119, 4915dcde)
