@@ -1,6 +1,6 @@
 # L5: her chat in the app. Design and threat model
 
-23 Dec 2026. For Jason's approval. Nothing is built.
+23 Dec 2026. Approved by Jason in chat the same evening, with all six defaults of section 7. Its words, and every push, merge and release, still ask him.
 
 Drawn from the one-app plan of 15 Dec, the library design (`2026-12-16-library-window-design.md`), Anthropic's reply (`docs/research/2026-12-23-anthropic-on-the-chat-in-the-app.md`), and a trial on the Mac Studio on 23 Dec: the real `claude` 2.1.354 against a stand-in model, then once on Jason's own account with made-up words. "Proven" below means seen in that trial.
 
