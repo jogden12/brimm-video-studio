@@ -29,6 +29,8 @@ Each gets a dated note in the spec (Task 7).
 
 Each has a default, which the plan is written to.
 
+**Jason, 23 Dec 2026, in chat:** `lastcopy` yes, with the warning; then every other default accepted. The words below still wait for his approval, line by line, and `try` still asks him before each step.
+
 | Key | Question | Default |
 |---|---|---|
 | `every` | Which videos get the button, and what of the others stays in Dropbox? | Every video kept on this Mac whose recording is in `Original files`: a session and any other private one (by its label), an archived one, one left alone or not answered, an older version of a hand-off (it has its own recording). No button, and you remove it by hand by the recipes on your By-Hand page (Task 7): another Mac's (recording and poster; she deletes it on that Mac, and if that Mac is gone you delete it on dropbox.com and its row goes on reading "Dropbox"); a plan's footage parts and a joined video (the parts' recordings, the joined video's poster); a video taken in before L3 and not handed off (a poster); a video from before the switch (its whole recording, in its episode's folder). A button for a poster alone is the other choice, and is not in this plan. |
