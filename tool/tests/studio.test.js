@@ -9,7 +9,7 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, op
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { studioFiles, writeStudio, guardDecision, studioFolder } from "../studio.js";
+import { studioFiles, writeStudio, guardDecision, openSettingsOf, studioFolder } from "../studio.js";
 import { OPENING_REFUSED } from "../storyboard-opening.js";
 import { COMMAND_NAMES, HELP, LOCK_CHANGED, editMain, wordsLine } from "../edit.js";
 import { HELD_NARROWED, HELD_REFUSED } from "../held.js";
@@ -21,7 +21,7 @@ import { EDITS } from "../sessions.js";
 import { MODE_ASK } from "../reel-kit-project.js";
 import { episodeAs, FOLDER as FOLDER_NAME } from "./episodes.js";
 import { episode } from "./phase4.js";
-import { CHECKOUT, NODE, EDIT, ALLOWED, NODE_CASES, UNQUOTABLE_NODES, UNQUOTABLE_CHECKOUTS, spellingsOf, APP_NODE, OWN, REFUSED as NOT_OWN, NODE_FAULT, CHECKOUT_FAULT, strictStartsOf, tailRefusals } from "./guard-cases.js";
+import { CHECKOUT, NODE, EDIT, ALLOWED, NODE_CASES, UNQUOTABLE_NODES, UNQUOTABLE_CHECKOUTS, spellingsOf, APP_NODE, HOME_APP_NODE, APP_ONLY, appOnlyRuns, OWN, REFUSED as NOT_OWN, NODE_FAULT, CHECKOUT_FAULT, strictStartsOf, tailRefusals } from "./guard-cases.js";
 import { openWorld } from "./open-world.js";
 import { lineOf, rowWithRules, rulesOf, rulesOfRow, withRules } from "./skill-rows.js";
 import { NOT_HERE, notHereLine, notHereList } from "../prompts.js";
@@ -138,6 +138,25 @@ describe("her folder's settings", () => {
       disableBypassPermissionsMode: "disable",
       disableAutoMode: "disable"
     });
+  });
+  it("name no script only the app runs, in an allow rule or the open lock's sandbox, and nor does never.json or any file her folder is written from", () => {
+    const w = openWorld();
+    try {
+      const strict = JSON.parse(studioFiles({ checkout: CHECKOUT, node: NODE, folder: FOLDER })[".claude/settings.json"]);
+      const open = openSettingsOf({ checkout: CHECKOUT, node: NODE, folder: w.folder, facts: w.facts });
+      const names = (text) => APP_ONLY.filter((name) => new RegExp(`(?<![\\w-])${name.replace(".", "\\.")}`).test(text));
+      assert.deepEqual(names(APP_ONLY.map((name) => `"${CHECKOUT}/tool/${name}"`).join(" ")), APP_ONLY, "the look for a name finds one");
+      for (const [what, rules] of Object.entries({ "the strict lock's allow rules": strict.permissions.allow, "the open lock's allow rules": open.permissions.allow, "what the open lock runs outside its sandbox": open.sandbox.excludedCommands })) {
+        assert.ok(rules.length > 0, what);
+        assert.deepEqual(names(rules.join("\n")), [], what);
+      }
+      const dir = join(THIS_CHECKOUT, "tool", "studio");
+      const files = readdirSync(dir);
+      assert.ok(files.includes("allow.json") && files.includes("never.json"));
+      for (const name of files) assert.deepEqual(names(readFileSync(join(dir, name), "utf8")), [], name);
+    } finally {
+      w.done();
+    }
   });
   it("turn no hook off: disableAllHooks false beside the permissions, the env and the hook, since the mode rests on the hook (spec 7)", () => {
     const s = JSON.parse(studioFiles({ checkout: CHECKOUT, node: NODE, folder: FOLDER })[".claude/settings.json"]);
@@ -975,6 +994,15 @@ describe("the guard", () => {
       `${EDIT} open x$(date)`, `${EDIT} open x\`date\``, `${EDIT} open x(y)`, `${EDIT} open x{a,b}`, `${EDIT} open x*`, `${EDIT} open x?`, `${EDIT} open =date`, `${EDIT} open x;date`, `${EDIT} open ~/x`, `${EDIT} open *`, `${EDIT} open "a\nb"`, `${EDIT} open x\ndate`, ` ${EDIT} episodes`, `${EDIT}  episodes`, `${EDIT} episodes `, ""])
       assert.equal(bash(c), "deny", JSON.stringify(c));
     assert.equal(guardDecision({ tool_name: "Bash", tool_input: {} }, { checkout: CHECKOUT, node: NODE }).decision, "deny");
+  });
+  it("refuses the scripts only the app runs, in every spelling it lets edit.js through in", () => {
+    for (const node of [NODE, APP_NODE, HOME_APP_NODE]) {
+      const decide = (command) => guardDecision({ tool_name: "Bash", tool_input: { command } }, { checkout: CHECKOUT, node });
+      for (const start of strictStartsOf(node)) {
+        assert.deepEqual(decide(`${start} "${CHECKOUT}/tool/edit.js" take`), OWN, `${start} starts edit.js`);
+        for (const command of appOnlyRuns(start)) assert.deepEqual(decide(command), NOT_OWN, command);
+      }
+    }
   });
   it("leaves reads and Claude's own bookkeeping to Claude Code's own rules, and refuses every other tool, with a reason in plain words", () => {
     for (const t of ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "ToolSearch", "AskUserQuestion"]) assert.equal(tool(t), "pass", t);

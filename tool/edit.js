@@ -683,7 +683,7 @@ async function leaveGateResult(ctx, found, command, lock) {
     (finish.js linksOf, `skipped`), an answered video that nothing read holds as a session, and that the gate does not hold, may be a version of
     what that folder holds, a session, and cannot be told; the library then gates it and names it by its label (edit.js libraryRow), and
     `reveal` and `which --copy-only` refuse it until the folder is whole (unsureNow). Like `held`, it is false for one a newer brimm-video wrote. */
-function episodeAt(ctx, name, links = null, { note = true, whole = false } = {}) {
+export function episodeAt(ctx, name, links = null, { note = true, whole = false } = {}) {
   const folder = join(ctx.episodes, name);
   if (whole && !recordsWhole(ctx, folder)) return { name, folder, arriving: true };
   const read = readEpisode(folder);
@@ -707,7 +707,7 @@ function episodeAt(ctx, name, links = null, { note = true, whole = false } = {})
   };
 }
 
-/** episodeAt, for the tests that reach its `whole` (edit-library.test.js); nothing else calls it so. */
+/** episodeAt, by the name the tests that reach its `whole` know it by (edit-library.test.js, duplicates.test.js); nothing else calls it so. */
 export { episodeAt as episodeAtForTest };
 
 /** Whether every record file in the episode folder `folder` that readEpisode or episodeAt may read is whole on this Mac (`ctx.isWhole`),
@@ -5232,8 +5232,9 @@ const changedMeanwhile = (name) => `${name} changed meanwhile: say your answer a
 const answerLockOf = (home, folder) => join(episodeWork(home, folder), "answer.lock");
 
 /** Take the answer lock of the episode in `folder` for `command`: { file, text } to give back to releaseEpisodeLock, or null when
-    another answer holds it. A lock whose run is gone (`ctx.alive`) is taken over; the lock of this very process is never gone. */
-function takeAnswerLock(ctx, folder, command) {
+    another answer holds it. A lock whose run is gone (`ctx.alive`) is taken over; the lock of this very process is never gone. Exported for the
+    scripts only the app runs (app-only.js), as atWorkOn and unsureNow are. */
+export function takeAnswerLock(ctx, folder, command) {
   mkdirSync(episodeWork(ctx.home, folder), { recursive: true });
   const file = answerLockOf(ctx.home, folder);
   const took = takeEpisodeLock(file, command, (pid) => pid === process.pid || ctx.alive(pid));
@@ -6308,7 +6309,7 @@ export async function leaveCommand(ctx, rest) {
 
 /** Whether a run is at work on the episode `found` with this `record`, on this Mac: one that holds its lock (a reading, a hand-off, its original's
     copy), the copy for HyperFrames being made, or Reel Kit, queued, working or rendering. */
-function atWorkOn(ctx, found, record) {
+export function atWorkOn(ctx, found, record) {
   if (runningCommand(ctx.home, found.name, ctx.alive) || runningCommand(ctx.home, found.name, ctx.alive, workCopyLockOf(ctx.home, found.name))) return true;
   return guideReelKit(ctx, found, record).some((edit) => ["queued", "working", "rendering"].includes(edit.state));
 }
@@ -6432,7 +6433,7 @@ export async function whichCommand(ctx, rest) {
 /** Whether the library is unsure of the answered video `record` of the episode `found` (findEpisode's), as episodeAt's `unsure` is: it is not
     held beside a session, the gate does not hold it, and another folder of Episodes than its own has a record that is not whole on this Mac
     (arrivingIn), which may hold a version of it, a session. Its own record findEpisode has read. */
-const unsureNow = (ctx, found, record) => !found.held && !gated(record) && recordKind(record) !== null && [...arrivingIn(ctx)].some((name) => name !== found.name);
+export const unsureNow = (ctx, found, record) => !found.held && !gated(record) && recordKind(record) !== null && [...arrivingIn(ctx)].some((name) => name !== found.name);
 
 /** HELP's lines for `command`: from its "  node edit.js <command> " line to the next command's. */
 function helpOf(command) {

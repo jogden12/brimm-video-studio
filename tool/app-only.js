@@ -1,0 +1,286 @@
+// What the scripts only the app runs share (spec 2026-12-16-library-window-design 5.11; plan 2026-12-22-library-window-l4b, Task 2): cloud.js and
+// copyout.js, and from L4b-2 trash.js, which the library window starts as it starts add.js. Here are the entry point they share and how it is kept
+// from her chat (appMain), the one video a request names (videoOf), when that video may be used (mayUse), whether a check of it is still owed on this
+// Mac (pendingState), and every line they can say (FILES_WORDS).
+//
+// Only the app runs them, held twice over, as add.js is. Her chat's allow rule and its guard let edit.js through alone (studio.js, open-lock.js), and
+// edit.js imports neither this file nor any of them. And appMain asks first of all whether it runs under Claude, and runs nothing where it cannot
+// tell: a command that names neither edit.js nor the checkout's tool folder is one the open lock's sandbox runs, and there this is what refuses.
+//
+// Nothing here writes a file. What a script says is a line of FILES_WORDS or busy.js's own of an update, and the only thing of a video in it is the
+// library's name for it (library.js nameOf): never a path, a file's name or an error's own words.
+import { readdirSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { ADD_WORDS } from "./add.js";
+import { updatingWhy } from "./busy.js";
+import { chainUp, processTable, readProcesses } from "./chain.js";
+import { contextFor, episodeAt, unsureNow } from "./edit.js";
+import { isPart, isPlannedRecord, recordNumbers } from "./episode.js";
+import { PENDING_KINDS } from "./filing.js";
+import { homeRefusal, studioHome } from "./home.js";
+import { isLibraryGated, nameOf } from "./library.js";
+import { recordReadable } from "./originals.js";
+import { pendingFolder, rootGone } from "./settings.js";
+import { jsonLine, readerOf } from "./setup/protocol.js";
+import { underClaude } from "./under-claude.js";
+import { keptOnAMac } from "./where.js";
+
+/** Every line the scripts can say, by the verb that says it and the code it is said with, those any of them says at the top. One with a name, a part
+    or a file's ending in it is a function: `name` is the library's name for the video (videoOf), and `part` how much is done (add.js partWords). */
+export const FILES_WORDS = Object.freeze({
+  // Download: cloud.js down.
+  down: Object.freeze({
+    // The line Add says while it brings a file down, from there, so that it lives in one place.
+    bringing: ADD_WORDS.bringing,
+    done: (name) => `${name} is on this Mac now.`,
+    here: (name) => `${name} is on this Mac already.`,
+    room: (name) => `There isn't room on this Mac to bring ${name} down.`,
+    failed: (name) => `Couldn't bring ${name} from Dropbox. Try again in a moment.`,
+    stopped: (name) => `Stopped. ${name} is still in Dropbox.`
+  }),
+  // Keep in the cloud only: cloud.js online.
+  online: Object.freeze({
+    done: (name) => `${name} is kept in the cloud only now.`,
+    cloud: (name) => `${name} is in the cloud only already.`,
+    "not-uploaded": (name) => `Dropbox hasn't said ${name} is uploaded yet, so it stays on this Mac.`,
+    "not-done": (name) => `Studio hasn't finished with the original of ${name}, so it stays on this Mac.`,
+    failed: (name) => `Couldn't make ${name} cloud only. It is still on this Mac.`
+  }),
+  // Copy to…: copyout.js copy. The four codes of a folder that is not copied into are "dropbox", "cant-tell", "studio" and "drop".
+  copy: Object.freeze({
+    copying: (name, part) => `Copying ${name} · ${part}`,
+    done: (name) => `Copied ${name}.`,
+    /** The copy's file name: `name` already safe for one (names.js fileSafe), `ending` the source's own, its dot with it, and `n` from 2 when the
+        names before it are taken. */
+    fileName: (name, { original = false, n = 1, ending = "" } = {}) => `${name}${original ? ", original" : ""}${n > 1 ? ` ${n}` : ""}${ending}`,
+    dropbox: "Choose a folder outside Dropbox. Nothing was copied.",
+    "cant-tell": "Studio can't tell whether that folder is in Dropbox, so nothing was copied. Choose another.",
+    studio: "That folder is one of Studio's own. Choose another. Nothing was copied.",
+    drop: "Couldn't write to that folder. Nothing was copied.",
+    room: (name) => `There isn't room there for ${name}. Nothing was copied.`,
+    failed: (name) => `Couldn't copy ${name}. Nothing was left behind.`,
+    stopped: "Stopped. Nothing was left behind."
+  }),
+  "at-work": (name) => `Studio is still at work on ${name}. Try again when that is done.`,
+  missing: (name) => `That file of ${name} isn't where Studio left it. Ask Jason.`,
+  /** With no name, of a video that is not found or whose record cannot be believed: videoOf gives it none. */
+  "not-now": (name) => `That can't be done with ${name || "this video"} now. Look again at the list.`
+});
+
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// --- appMain: the entry point ---
+
+/** Whether a script may not run: it runs under Claude, by the one rule add.js asks too (under-claude.js), or that cannot be told. The process table is
+    read once, here, and given to that rule, which lets a command through when the table cannot be read; here that refuses. In the open lock's sandbox
+    `ps` cannot be run, and a command can take CLAUDECODE out of its own environment. A table in which this process's chain does not lead up to launchd
+    tells no more: a claude above the gap would not be seen. */
+function claudeOrUntold(env, deps) {
+  let told = true;
+  const ps = () => {
+    const table = (deps.ps || readProcesses)();
+    told = typeof table === "string" && chainUp(processTable(table), deps.pid !== undefined ? deps.pid : process.pid).at(-1)?.pid === 1;
+    return table;
+  };
+  try {
+    return underClaude(env, { ...deps, ps }) || !told;
+  } catch (e) {
+    return true;
+  }
+}
+
+/** A stop, as add.js's (stopperOf there): { stopping, set(), on(fn) }. `set()` makes `stopping` true and calls, once, each `fn` given to `on`; `on(fn)`
+    calls `fn` at once when the stop has come, and gives back what takes `fn` off. An `fn` that throws keeps no other from being called. */
+function stopperOf() {
+  const waiting = new Set();
+  const call = (fn) => {
+    try {
+      fn();
+    } catch (e) {
+      // What it meant to stop is its own to say.
+    }
+  };
+  const stop = {
+    stopping: false,
+    set() {
+      if (stop.stopping) return;
+      stop.stopping = true;
+      for (const fn of [...waiting]) call(fn);
+      waiting.clear();
+    },
+    on(fn) {
+      if (stop.stopping) {
+        call(fn);
+        return () => {};
+      }
+      waiting.add(fn);
+      return () => waiting.delete(fn);
+    }
+  };
+  return stop;
+}
+
+/** The entry point of a script only the app runs, `argv` its one word, the verb's name. Resolves to the exit code, and throws nothing:
+    - 2, with nothing said and stdin not read, under Claude or where that cannot be told (claudeOrUntold), for a BRIMM_VIDEO_HOME or a home that is not
+      a whole path, and for a verb it does not have;
+    - 0 once a last line is said: {"files":1,"event":"done","ok","code","words"} with the verb's answer, or for a verb marked `one: true` its one line,
+      {"files":1, …its own answer};
+    - 1, with no last line, on a fault: a verb that throws or answers with something else, a line that is no request, this Mac's settings that
+      cannot be read. Nothing is said of it, on stdout or stderr, since it may name a file or a person: an end with no last line tells the window.
+    `verbs` holds each verb by its name, `async ({ ctx, request, tell, stop, deps }) => ({ ok, code, words })`: `ctx` is edit.js contextFor's, whose
+    `say` says nothing; `request` the one line read from `stdin`; `tell({ done, total, words })` says a step,
+    {"files":1,"event":"progress","done","total","words"}, never after the last line and never for a verb marked `one`; `stop` is the stop (stopperOf).
+    A line {"cancel":true}, the end of stdin or an error on it, SIGTERM and SIGINT each set it, and what the script then says is the verb's. One that
+    comes before any request ends the script with the code "stopped", and an update under way with "updating" and busy.js's own line, neither starting
+    the verb; a verb marked `one` is answered for with {"files":1,"error":{"code","words"}}.
+    `home` is Studio's home (home.js studioHome of `env` when not given); `deps` are a test's stand-ins: `ps`, `pid` and `signals` here, contextFor's,
+    and the verb's own. A script ends as add.js does: isMain, the code to process.exitCode, and stdin destroyed. */
+export async function appMain(argv, { verbs, home, env = process.env, stdin = process.stdin, stdout = process.stdout, deps = {} } = {}) {
+  // Set before anything is awaited, as add.js sets its own: a SIGTERM that comes later is a stop, not the end of the process.
+  const stop = stopperOf();
+  const signals = deps.signals || process;
+  const onSignal = () => stop.set();
+  signals.on("SIGTERM", onSignal);
+  signals.on("SIGINT", onSignal);
+  // Left on once it ends: a pipe's EPIPE comes after the write that met it, which may be the last.
+  if (typeof stdout.on === "function") stdout.on("error", () => {});
+  try {
+    if (claudeOrUntold(env, deps)) return 2;
+    if (home === undefined && homeRefusal(env)) return 2;
+    const at = home === undefined ? studioHome(env) : home;
+    if (typeof at !== "string" || !isAbsolute(at)) return 2;
+    const verb = argv.length === 1 && Object.hasOwn(verbs, argv[0]) ? verbs[argv[0]] : null;
+    if (!verb) return 2;
+    return await runVerb(verb, { home: at, env, stdin, stdout, deps, stop });
+  } catch (e) {
+    return 1;
+  } finally {
+    signals.off("SIGTERM", onSignal);
+    signals.off("SIGINT", onSignal);
+  }
+}
+
+/** What appMain does once it may run and has its `verb`: the request read, the verb run and its answer said. Gives the exit code. */
+async function runVerb(verb, { home, env, stdin, stdout, deps, stop }) {
+  const say = (value) => {
+    const line = `${jsonLine(value)}\n`;
+    try {
+      stdout.write(line);
+    } catch (e) {
+      // Nothing more can be said: the app has gone. What was begun still goes to its end.
+    }
+  };
+  /** The last line for an end that is not the verb's own answer, in the shape the window reads from this verb. */
+  const instead = (code, words) => {
+    say(verb.one ? { files: 1, error: { code, words } } : { files: 1, event: "done", ok: false, code, words });
+    return 0;
+  };
+  stdin.on("error", () => stop.set());
+  const reader = readerOf(stdin);
+  const ends = (line) => line === null || line.cancel === true;
+  let off = () => {};
+  const request = await Promise.race([reader.next(), new Promise((resolve) => (off = stop.on(() => resolve(null))))]);
+  off();
+  if (stop.stopping || ends(request)) return instead("stopped", FILES_WORDS.copy.stopped);
+  if (request.fault !== undefined) return 1;
+  // The rest of stdin, heard while the verb works: the app sends {"cancel":true}, or closes stdin when it quits or crashes.
+  (async () => {
+    for (;;) if (ends(await reader.next())) return stop.set();
+  })();
+  const updating = updatingWhy({ home, now: (deps.now || Date.now)() });
+  if (updating) return instead("updating", updating);
+  const ctx = contextFor({ ...deps, env, home, say: () => {} });
+  if (ctx.why) return 1;
+  let over = false;
+  const tell = ({ done, total, words }) => {
+    if (!over && !verb.one) say({ files: 1, event: "progress", done, total, words });
+  };
+  let answer;
+  try {
+    answer = await verb({ ctx, request, tell, stop, deps });
+  } finally {
+    over = true;
+  }
+  if (!isObject(answer)) return 1;
+  if (verb.one) {
+    say({ files: 1, ...answer });
+    return 0;
+  }
+  // Field by field, so that a line holds what the window reads and nothing a verb's answer carries beside it.
+  const { ok, code, words } = answer;
+  if (typeof ok !== "boolean" || typeof code !== "string" || typeof words !== "string") return 1;
+  say({ files: 1, event: "done", ok, code, words });
+  return 0;
+}
+
+// --- The one video, and when it may be used ---
+
+/** The video of the exact id `id`, and never one found by its words, its label or its folder, read afresh each time it is asked:
+    { found: { name, folder, held }, read, record, name, gated }, or { code: "gone" }. `found` and `read` are as edit.js episodeAt gives them and
+    `record` the record in force; `name` is the library's name for it and `gated` whether the library gates it, as its row has them (edit.js
+    libraryRow; a footage part, which has no row of its own, is gated and named by its label).
+    Nothing is written (no session is noted, episodeAt's `note`), and nothing of a video whose record Dropbox has not brought to this Mac is read: it is
+    "gone" until it is here. So is an id that two folders hold, as a conflicted copy of a folder does, since which of them she chose cannot be told,
+    and any id while BRIMM Video or its Episodes is not there.
+    A record that cannot be believed (originals.js recordReadable), as an older one read while the newest is half written, gives no name, "", and is
+    gated: what it says of the video, its title and that it is not a session among them, may be what a newer record took back. */
+export function videoOf(ctx, id) {
+  const gone = { code: "gone" };
+  if (typeof id !== "string" || id === "" || rootGone(ctx.root)) return gone;
+  let names;
+  try {
+    names = readdirSync(ctx.episodes).filter((name) => !name.startsWith("."));
+  } catch (e) {
+    return gone;
+  }
+  // One still arriving is given with no record in force, so it is none of these.
+  const all = names.map((name) => episodeAt(ctx, name, null, { note: false, whole: true })).filter((e) => e.inForce?.id === id);
+  if (all.length !== 1) return gone;
+  const [e] = all;
+  const { name, folder, read, inForce: record, held } = e;
+  const found = { name, folder, held };
+  if (!recordReadable(folder, read)) return { found, read, record, name: "", gated: true };
+  // As the library's row: one that may be a version of what Dropbox has not brought down, a session, is named and gated as one that is held.
+  const hold = held || e.unsure;
+  return {
+    found, read, record,
+    name: nameOf({ kind: isPlannedRecord(record) ? "plan" : "video", record, held: hold }),
+    gated: isLibraryGated(record, { held: hold, part: isPart(record) })
+  };
+}
+
+/** Why the video `video` (videoOf's answer) may not be used now, { code: "not-now" }, or null when it may. Refused, in this order:
+    - one that is not there, or whose record cannot be believed: it does not read, it is in two copies, a newer Studio wrote it, or a newer one is there
+      or half written (originals.js recordReadable). The folder is listed again now, and must still hold the record that was read, since recordReadable
+      finds nothing newer in a folder that is gone or will not list;
+    - one kept on another Mac (where.js onOtherMac), on no Mac, whose files are all in BRIMM Video, or on one its record does not name;
+    - a plan, and a footage part, which is its plan's;
+    - a private one, as the library gates it, unless the caller asks for those too (`gated: true`): a session, its mark cleared or not, a version of
+      one, a video left alone or not answered;
+    - one that may be a version of a session Dropbox has not brought down (edit.js unsureNow, asked now), for every caller. */
+export function mayUse(ctx, video, { gated = false } = {}) {
+  const no = { code: "not-now" };
+  const { found, read, record } = video || {};
+  if (!found || !read || !record) return no;
+  if (!recordReadable(found.folder, read) || recordNumbers(found.folder)[0] !== read.record.rev) return no;
+  if (!keptOnAMac(record) || record.local.on !== ctx.machine) return no;
+  if (isPlannedRecord(record) || isPart(record)) return no;
+  // Only a plain false says that the library does not gate it.
+  if (video.gated !== false && !gated) return no;
+  return unsureNow(ctx, found, record) ? no : null;
+}
+
+/** Whether this Mac still owes the video `id` a check of the kind `kind`, one of filing.js PENDING_KINDS, each kept in a folder of its own: "there" when
+    a file of that video is in it (filing.js pendingKeyOf: <id>.json, or <id>-<revision>.json of a hand-off), whole, garbled or half written; "none"
+    when none is, or the folder is not there; and "cant-tell" when the folder will not list, or of another kind, whose folder is never there. It opens
+    nothing: filing.js readPendingAt and readPendingsOf pass over a file they cannot read, as if nothing were owed. Only "none" lets a script go on. */
+export function pendingState(home, kind, id) {
+  if (!PENDING_KINDS.includes(kind) || ![home, id].every((word) => typeof word === "string" && word !== "")) return "cant-tell";
+  let names;
+  try {
+    names = readdirSync(join(pendingFolder(home), kind));
+  } catch (e) {
+    return e?.code === "ENOENT" ? "none" : "cant-tell";
+  }
+  return names.some((name) => name.startsWith(`${id}.`) || name.startsWith(`${id}-`)) ? "there" : "none";
+}
