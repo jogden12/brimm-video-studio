@@ -16,6 +16,7 @@ import {
   stopped,
   NOT_ON_MAIN,
   NO_SHIP_THERE,
+  NO_DELETED_MARK,
   NOT_MAIN_COPY,
   TESTS_FAILED,
   DESIGN_UNCHECKED,
@@ -178,6 +179,28 @@ describe("ship.sh", { skip: notAMac }, () => {
       assert.ok(ran.includes("ok.test.js early"), said(r) + w.ranText());
       assert.ok(!ran.includes("ok.test.js main"));
       assert.equal(readFileSync(join(w.run, "commit.txt"), "utf8").trim(), w.early);
+    }));
+
+  it("--commit refuses a commit from before the deleted mark, and so is origin/main without it; one with it is released", () =>
+    inWorld((w) => {
+      const note = join(w.tool, "deleted-note.js");
+      const text = readFileSync(note, "utf8");
+      const without = w.commit("before the deleted mark", () => rmSync(note));
+      const back = w.commit("the deleted mark back", () => writeFileSync(note, text));
+      for (const [main, args] of [[back, ["--commit", without]], [without, []]]) {
+        w.setMain(main);
+        w.clearRan();
+        const r = w.ship(["--version", VERSION, ...args]);
+        assert.equal(r.status, 1, said(r));
+        assert.deepEqual(lastTwo(r), [NO_DELETED_MARK, stopped(1)]);
+        assert.equal(existsSync(join(w.run, "source")), false);
+        assert.ok(!w.ranText().includes("ok.test.js"), w.ranText());
+      }
+      w.setMain(back);
+      w.clearRan();
+      const r = w.ship(["--version", VERSION]);
+      assert.equal(r.status, 0, said(r));
+      assert.ok(linesOf(w.ranText()).includes("ok.test.js main"), said(r) + w.ranText());
     }));
 
   it("--commit refuses a commit whose storyboard-opening.js does not know every kind of page a Mac may hold, or has none; origin/main's is released", () =>

@@ -1,4 +1,5 @@
-// The stand-ins for cloud.js, copyout.js and trash.js, tool/studio-app/dev/fake-cloud.mjs, fake-copyout.mjs and fake-trash.mjs, which a --fake-engine build puts in
+// The stand-ins for cloud.js, copyout.js, trash.js and dropdelete.js, tool/studio-app/dev/fake-cloud.mjs, fake-copyout.mjs, fake-trash.mjs and
+// fake-dropdelete.mjs, which a --fake-engine build puts in
 // place of those scripts so that the window's files jobs can be looked at (design 5.11, plan L4b Task 7). Their lines are held to the real
 // scripts': the shape app-only.js prints, the words of FILES_WORDS and the approval list, and each script's codes. Each run is started with
 // the test's own node and a temp folder as TMPDIR, so it reads its scenario from that folder and writes nothing outside it.
@@ -15,6 +16,7 @@ import { check, noChecker } from "./studio-app-check.js";
 const DEV = fileURLToPath(new URL("../studio-app/dev/", import.meta.url));
 const SCRIPTS = { down: join(DEV, "fake-cloud.mjs"), online: join(DEV, "fake-cloud.mjs"), copy: join(DEV, "fake-copyout.mjs") };
 const TRASH = join(DEV, "fake-trash.mjs");
+const DELETE = join(DEV, "fake-dropdelete.mjs");
 const LIBRARY = join(DEV, "fake-library.mjs");
 const APPROVAL = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
 const SCENARIOS = ["done", "progress", "failed"];
@@ -278,6 +280,72 @@ describe("the stand-in for trash.js", () => {
 
   it("answers a look the window reads", { skip: noChecker }, () => {
     const r = trash("trash", "look", { id: VIDEO });
+    const read = check("trash-look", [], { input: `${JSON.stringify(r.line)}\n` });
+    assert.equal(read.status, 0, read.stderr);
+    assert.equal(read.json.sheet.title, r.line.title);
+    assert.deepEqual(read.json.sheet.keys, r.line.keys);
+  });
+});
+
+describe("the stand-in for dropdelete.js", () => {
+  const SESSION = "s20261118-1000-k5";
+  const VIDEO = "v20261120-0900-a9";
+  /** Runs the stand-in's `verb` with `request`, outside Claude: its status, stdout's one line read, and the temp folder. */
+  const gone = (scenario, verb, request) => {
+    const temp = tempWith(scenario);
+    const env = { ...process.env, TMPDIR: temp };
+    delete env.CLAUDECODE;
+    const r = spawnSync(process.execPath, [DELETE, verb], { env, input: `${JSON.stringify(request)}\n`, encoding: "utf8", timeout: 20000 });
+    return { status: r.status, stderr: r.stderr, line: JSON.parse(r.stdout.trim().split("\n").at(-1)), lines: r.stdout.trim().split("\n").length, temp };
+  };
+  const listed = (words) => APPROVAL.files.some((one) => new RegExp(`^${one.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("<name>", ".+").replace("<size>", "[\\d.]+ (bytes|KB|MB|GB|TB)")}$`).test(words));
+
+  /** Whether `text` is whole lines of the list, one after another, as dropdelete.js joins them. */
+  const madeOf = (text) => APPROVAL.files.some((one) => text === one || (text.startsWith(`${one} `) && madeOf(text.slice(one.length + 1))));
+
+  it("imports only node's own modules", () => {
+    const named = [...readFileSync(DELETE, "utf8").matchAll(/\bfrom\s+["']([^"']+)["']|^\s*import\s+["']([^"']+)["']/gm)].map((m) => m[1] ?? m[2]);
+    assert.ok(named.length > 0 && named.every((name) => name.startsWith("node:")), named.join());
+  });
+
+  it("answers look with dropdelete.js's words for each scenario, and take with its done line, logging no path", () => {
+    for (const [scenario, id, name] of [["delete-copy", VIDEO, "Autumn promo"], ["delete-none", VIDEO, "Autumn promo"], ["delete-session", SESSION, "Session, 2026-11-18"]]) {
+      const r = gone(scenario, "look", { id });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.lines, 1);
+      const look = r.line;
+      assert.deepEqual(Object.keys(look), ["files", "title", "list", "stays", "warning", "button", "keys"]);
+      assert.equal(look.title, FILES_WORDS.dropdelete.title(name));
+      assert.equal(look.button, FILES_WORDS.dropdelete.button);
+      assert.equal(look.list.length, 1, scenario);
+      for (const line of look.list) assert.ok(listed(line), `not in files: ${line}`);
+      for (const line of [look.stays, look.warning]) assert.ok(madeOf(line), `not made of files' lines: ${line}`);
+      assert.ok(look.keys.length > 0 && look.keys.every((key) => /^[0-9a-f]+$/.test(key)));
+      const took = gone(scenario, "take", { id, keys: look.keys });
+      assert.deepEqual(Object.keys(took.line), ["files", "event", "ok", "code", "words"]);
+      assert.deepEqual([took.status, took.line.ok, took.line.code, took.line.words], [0, true, "deleted", FILES_WORDS.dropdelete.deleted(name)]);
+      const logged = readFileSync(join(took.temp, "brimm-fake-engine", "library-ran", "ran.jsonl"), "utf8");
+      assert.deepEqual(JSON.parse(logged), { argv: ["take"], request: { id, keys: look.keys } });
+      assert.equal(logged.includes("/"), false);
+    }
+    // The to-post line comes only where no copy is left, and is never said beside an older copy in the history.
+    assert.ok(gone("delete-none", "look", { id: VIDEO }).line.warning.startsWith(FILES_WORDS.dropdelete["to-post"]));
+    assert.ok(!gone("delete-copy", "look", { id: VIDEO }).line.warning.includes(FILES_WORDS.dropdelete["to-post"]));
+  });
+
+  it("takes delete-copy for no scenario, ends 2 under Claude or for another verb, and 1 for a line that is no request", () => {
+    assert.equal(gone(undefined, "look", { id: VIDEO }).line.stays, FILES_WORDS.dropdelete.here);
+    assert.equal(gone("trash", "look", { id: VIDEO }).line.stays, FILES_WORDS.dropdelete.here);
+    const env = { ...process.env, TMPDIR: tempWith("delete-copy") };
+    delete env.CLAUDECODE;
+    for (const [argv, input, status, over] of [[["sweep"], "", 2], [["look"], `{"id":"${VIDEO}"}\n`, 2, { CLAUDECODE: "1" }], [["look"], "not a request\n", 1], [["take"], `{"id":"${VIDEO}"}\n`, 1]]) {
+      const r = spawnSync(process.execPath, [DELETE, ...argv], { env: { ...env, ...over }, input, encoding: "utf8", timeout: 20000 });
+      assert.deepEqual([r.status, r.stdout, r.stderr], [status, "", ""], argv.join(" "));
+    }
+  });
+
+  it("answers a look the window reads", { skip: noChecker }, () => {
+    const r = gone("delete-none", "look", { id: VIDEO });
     const read = check("trash-look", [], { input: `${JSON.stringify(r.line)}\n` });
     assert.equal(read.status, 0, read.stderr);
     assert.equal(read.json.sheet.title, r.line.title);

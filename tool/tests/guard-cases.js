@@ -86,9 +86,9 @@ export const tailRefusals = (edit) => [
   `${edit} open x\ndate`, `${edit} open "a\nb"`, ` ${edit} episodes`, `${edit}  episodes`, `${edit} episodes `, `${edit} episodes\n`, `${edit} `,
   ...["nice", "env -u SANDBOX_RUNTIME", "env", "timeout 60", "nohup", "time", "stdbuf -o0", "xargs", "sudo", "command", "exec", "A=1", "cd /tmp &&"].map((before) => `${before} ${edit} episodes`)
 ];
-/** The scripts only the app runs: add.js, and the library window's three, which share app-only.js. Her chat is kept from each twice over: neither guard
+/** The scripts only the app runs: add.js, and the library window's four, which share app-only.js. Her chat is kept from each twice over: neither guard
     lets through a command that runs one, and each refuses by itself under Claude (add.test.js, app-only.test.js). */
-export const APP_ONLY = ["add.js", "cloud.js", "copyout.js", "trash.js"];
+export const APP_ONLY = ["add.js", "cloud.js", "copyout.js", "trash.js", "dropdelete.js"];
 /** A command that runs each of them, written as edit.js is run: after `start`, one of a guard's own (strictStartsOf, openStartsOf). */
 export const appOnlyRuns = (start) => APP_ONLY.map((name) => `${start} "${CHECKOUT}/tool/${name}" take`);
 /** Every spelling of edit.js, for `node` and `checkout`. */

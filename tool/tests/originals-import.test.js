@@ -8,11 +8,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs, { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import { editMain } from "../edit.js";
 import { layoutOf, readEpisode, recordFile, recordText, shownName } from "../episode.js";
-import { readPendingAt } from "../filing.js";
+import { readPendingAt, readPendingsOf } from "../filing.js";
 import { ORIGINALS_WAIT } from "../access.js";
 import { uneditedFolder } from "../unedited.js";
 import { LATE_CHECK_MS } from "../dropbox.js";
@@ -22,6 +22,7 @@ import { episodeFilesFolder, readSettings, workFolder, writeSettings } from "../
 import { noProgress } from "../progress.js";
 import { probed } from "./fixtures.js";
 import { setup, giveWord, listAll } from "./episodes.js";
+import { deleted, removalsDuring } from "./deleted-world.js";
 
 const SENTINEL = "ZZCLIENTZZ";
 const OSASCRIPT = "/usr/bin/osascript";
@@ -330,7 +331,9 @@ describe("L3's done-when on a made-up Mac", () => {
 /** The removals Studio may make in Dropbox (Global Constraints, "Removals from Dropbox"), by the code that makes the call: `cloneIn`'s own failed clone
     (dropbox.js), the move's rollback of the clone it just made (originals.js takeCopyAway), `replaceIn`'s delete (dropbox.js), and the hand-off's and the
     import's existing rollbacks (finish.js finishFinished and finishSession, :1609-1617 and :1826-1868; filing.js fileEpisode and fileLocal, :237-280 and
-    :379-431). Gives the kind, or "" for any other, a call from a function with no name among them. */
+    :379-431). Gives the kind, or "" for any other, a call from a function with no name among them.
+    The one removal of a finished file she asks for, Delete from Dropbox… (dropdelete.js unlinkRecording, one unlink of the recording's own name, and
+    posters.js dropPosterFiles), is pinned in dropdelete.test.js; no walk here meets it. */
 function allowedRemoval({ caller }) {
   const at = /^at (?:async )?(\S+) \(.*\/tool\/([\w-]+\.js):\d+:\d+\)$/.exec(caller);
   if (!at) return "";
@@ -343,24 +346,29 @@ function allowedRemoval({ caller }) {
   return "";
 }
 
-/** Run `walk` with fs's rmSync, unlinkSync and rmdirSync watched: each call, by every module (their named imports are fs's own, kept in step by
-    syncBuiltinESMExports), is written down as { fn, path, caller }, `caller` the stack's frame of the code that made it. fs is put back however the walk ends. */
-async function removalsDuring(walk) {
-  const real = { rmSync: fs.rmSync, unlinkSync: fs.unlinkSync, rmdirSync: fs.rmdirSync };
-  const calls = [];
-  for (const fn of Object.keys(real)) {
-    fs[fn] = function (...args) {
-      const caller = String(new Error().stack).split("\n")[2].trim();
-      calls.push({ fn, path: resolve(String(args[0])), caller: decodeURIComponent(caller) });
-      return real[fn].apply(this, args);
-    };
-  }
-  syncBuiltinESMExports();
-  try {
-    await walk();
-  } finally {
-    Object.assign(fs, real);
-    syncBuiltinESMExports();
-  }
-  return calls;
-}
+describe("L4c: a deleted recording whose file is dropped again", () => {
+  it("owes nothing for a deleted recording when its file is dropped again", async () => {
+    const t = world();
+    const file = "Raw talk.mov";
+    t.put(file);
+    await t.importRun();
+    const name = episodeOf(t, "Raw talk") || readdirSync(join(t.root, "Episodes")).find((n) => !n.startsWith("."));
+    const record = t.record(name);
+    const original = join(t.folder(name), "Original files", file);
+    assert.ok(existsSync(original), "the import put it in Original files");
+    deleted(t, { id: record.id, name, folder: t.folder(name), file });
+    // The import took it out of the drop folder; it is dropped again.
+    assert.equal(existsSync(join(t.drop, file)), false);
+    t.put(file);
+    const results = await t.importRun();
+    await t.importRun();
+    assert.equal(results.length, 1);
+    assert.match(results[0].held, /Already in your library|already imported/);
+    assert.equal(existsSync(original), false);
+    assert.deepEqual(readPendingsOf(t.home, "original"), []);
+    assert.equal(t.record(name).files[`Original files/${file}`], undefined);
+    assert.equal(readdirSync(join(t.root, "Episodes")).filter((n) => !n.startsWith(".")).length, 1, "no second video");
+    assert.ok([...t.lines(), ...t.notices].every((line) => !line.includes(SENTINEL)));
+    t.done();
+  });
+});

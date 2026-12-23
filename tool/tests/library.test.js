@@ -149,7 +149,7 @@ describe("the stage table", () => {
   });
 
   it("uses only words in the approval list", () => {
-    assert.equal(APPROVAL.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026; L4b-1's lines 23 Dec 2026; L4b-2's lines 23 Dec 2026");
+    assert.equal(APPROVAL.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026; L4b-1's lines 23 Dec 2026; L4b-2's lines 23 Dec 2026; L4c's lines 23 Dec 2026");
     assert.ok(Array.isArray(APPROVAL.window));
     // A line awaiting his word (plan L3, Task 0) is a line of some section, word for word, marker in place: L4b's, until he has approved them (plan L4b, Task 1).
     assert.ok(Array.isArray(APPROVAL.pending));
@@ -331,6 +331,8 @@ describe("places and roles", () => {
     // A file she moved to the Trash (plan L4b, Task 9): its line waits for Jason's word.
     assert.equal(placeOf("trash"), "In the Trash");
     assert.ok(ENGINE.has("In the Trash"), "In the Trash is in the approval list");
+    // A recording she deleted from Dropbox (plan L4c, Task 1): its line waits for Jason's word.
+    assert.equal(placeOf("deleted"), "Deleted");
     assert.throws(() => placeOf("nowhere"), /nowhere/);
   });
 
@@ -469,7 +471,7 @@ describe("the library's words", () => {
 
   it("holds every word it can emit to the approval list", () => {
     for (const role of ROLES) listed(role.words, `role ${role.id}`);
-    for (const place of ["here", "dropbox", "downloads", "missing", "arriving"]) listed(placeOf(place), `place ${place}`);
+    for (const place of ["here", "dropbox", "downloads", "missing", "arriving", "trash", "deleted"]) listed(placeOf(place), `place ${place}`);
     listed(placeOf("other").replace("another Mac", "<Mac>"), "place other");
     for (const kind of KINDS) for (const step of TRAILS[kind]) listed(step, `the ${kind} trail`);
     for (const id of Object.keys(STAGES)) {
@@ -496,6 +498,9 @@ describe("the library's words", () => {
       download: WORDS.download, keepCloud: WORDS.keepCloud, copyTo: WORDS.copyTo,
       // The foot's Move to Trash… (plan L4b, Task 12).
       moveToTrash: WORDS.moveToTrash,
+      // The foot's Delete from Dropbox… (plan L4c, Task 5).
+      deleteFromDropbox: WORDS.deleteFromDropbox,
+      recordingBack: WORDS.recordingBack(M.name), recordingDeleted: WORDS.recordingDeleted(M.name),
       // The Next box of a record that can't be read (plan L1 Task 12; Appendix A's "Ask Jason.").
       askJason: WORDS.askJason,
       // What `library fetch` replies when it could not bring a record down (plan L1 Task 13; Appendix A).
@@ -747,15 +752,16 @@ describe("a row's details", () => {
     assert.throws(() => fileRow("thumbnail", { place: "here" }));
   });
 
-  it("builds the five jobs only the app runs, with no command and no path in them (plan L4b, Tasks 6 and 12)", () => {
-    assert.deepEqual(FILES_JOBS, ["download", "online", "copy-original", "copy-final", "trash"]);
+  it("builds the six jobs only the app runs, with no command and no path in them (plan L4b, Tasks 6 and 12; plan L4c, Task 5)", () => {
+    assert.deepEqual(FILES_JOBS, ["download", "online", "copy-original", "copy-final", "trash", "dropdelete"]);
     assert.ok(Object.isFrozen(FILES_JOBS));
     assert.deepEqual(FILES_JOBS.map((job) => filesAction(job, ID, "Holiday hours")), [
       { do: "files", label: "Download", job: "download", id: ID, name: "Holiday hours" },
       { do: "files", label: "Keep in the cloud only", job: "online", id: ID, name: "Holiday hours" },
       { do: "files", label: "Copy to…", job: "copy-original", id: ID, name: "Holiday hours" },
       { do: "files", label: "Copy to…", job: "copy-final", id: ID, name: "Holiday hours" },
-      { do: "files", label: "Move to Trash…", job: "trash", id: ID, name: "Holiday hours" }
+      { do: "files", label: "Move to Trash…", job: "trash", id: ID, name: "Holiday hours" },
+      { do: "files", label: "Delete from Dropbox…", job: "dropdelete", id: ID, name: "Holiday hours" }
     ]);
     for (const job of FILES_JOBS) assert.ok(ENGINE.has(filesAction(job, ID, "X").label), job);
     // Any other job throws: a name every object has is no job.

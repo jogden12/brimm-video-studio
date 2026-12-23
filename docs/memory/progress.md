@@ -2,7 +2,15 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
-## 2026-12-23: the library window, L4b-2 built, its words approved
+## 2026-12-23: the library window, L4c built, its words approved
+
+- Plan `docs/superpowers/plans/2026-12-23-library-window-l4c.md`, Tasks 1-7, on `claude/library-l4c` (local, cut from L4b-2 as built): Delete from Dropbox…, the mark and the note, nothing puts it back, the window's button and sheet, what is said after a delete, the release refusal, the chat line and these documents. The guide's sentence is a local commit on `claude/l4c-guide` in brimm-operations (worktree `.claude/worktrees/l4c`, cut from `claude/l4b-1-guide`), to be merged together.
+- Jason accepted every default of the plan's decisions and approved the words, with pictures of the dialog, on 23 Dec 2026. He added a second guide line: a recording she deleted from Dropbox keeps its copy on this Mac.
+- Still to do, each on his yes: the merge of the two pull requests, together; the Mac Studio's pull (her folder is re-written); the By-Hand page; the release; the one real try in the real Dropbox (made-up recording only) before the promotion.
+- `tool/studio/SKILL.md` and `SKILL-open.md` change (two lines in place), so the promotion needs the lock pass or `--lock-checked`.
+- Not proved by any test: that an unlink of an online-only file downloads nothing, that macOS lets the installed app's Node unlink in Dropbox, what Dropbox does with a delete made offline, and the installed app's process chain on a laptop (see the plan's "Risks no test can cover").
+
+## 2026-12-23: the library window, L4b-2 merged (#126 fc49a432)
 
 - Plan Tasks 9-13 on `claude/library-l4b-2`, cut from L4b-1 (07c3b3b2): Move to Trash…, "In the Trash", the chat line and these documents. Nothing in brimm-operations changes.
 - Jason approved the words and saw the sheet on 23 Dec 2026. Then: the pull request merged, the Mac Studio's pull and her folder re-written, each on his yes.

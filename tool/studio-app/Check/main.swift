@@ -1405,17 +1405,18 @@ func checkFilesLimit(_ args: [String]) -> Never {
     emit(filesLimit(for: filesJobOf(exactly(1, args, "files-limit")[0])) as Any? ?? NSNull())
 }
 
-/// trash-command <app> <dev|laptop> <checkout|none>: the command line of trash.js look, { program, arguments }, or null.
+/// trash-command <app> <dev|laptop> <checkout|none> [job]: the command line of the look of the files job `job`, trash.js look without
+/// one, { program, arguments }, or null.
 func checkTrashCommand(_ args: [String]) -> Never {
-    let words = exactly(3, args, "trash-command")
-    emit(commandValue(trashLookCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2])))
+    let words = atLeast(3, args, "trash-command")
+    emit(commandValue(filesLookCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2], job: words.count > 3 ? filesJobOf(words[3]) : .trash)))
 }
 
-/// trash-look: stdin is the line trash.js look printed, or nothing when it printed none. Prints { sheet: { title, list, stays,
-/// warning, button, keys } } or { say } for the foot.
+/// trash-look: stdin is the line a look printed (trash.js, dropdelete.js), or nothing when it printed none. Prints { sheet: { title,
+/// list, stays, warning, button, keys } } or { say } for the foot.
 func checkTrashLook(_ args: [String]) -> Never {
     _ = exactly(0, args, "trash-look")
-    switch trashOutcome(inputText().first) {
+    switch sheetOutcome(inputText().first) {
     case .sheet(let look):
         emit(["sheet": ["title": look.title, "list": look.list, "stays": look.stays, "warning": look.warning as Any? ?? NSNull(), "button": look.button, "keys": look.keys]])
     case .say(let words):
@@ -1423,10 +1424,10 @@ func checkTrashLook(_ args: [String]) -> Never {
     }
 }
 
-/// trash-request <id> <key>…: the request line trash.js take is given, or null.
+/// trash-request <id> <key>…: the request line a take after a look is given, or null.
 func checkTrashRequest(_ args: [String]) -> Never {
     let words = atLeast(1, args, "trash-request")
-    emit(trashRequest(id: words[0], keys: Array(words.dropFirst())))
+    emit(takeRequest(id: words[0], keys: Array(words.dropFirst())))
 }
 
 /// files-quit <job>: "wait" when the app's quit waits for that job to end, else "end".

@@ -8,29 +8,32 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync as renameSyncSafe, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { acceptRev, layoutOf, newEpisode, newPlannedEpisode, readEpisode, recordFile, recordText } from "../episode.js";
+import { acceptRev, fileProblems, layoutOf, undone, writeEpisode, newEpisode, newPlannedEpisode, readEpisode, recordFile, recordText } from "../episode.js";
 import { LATE_CHECK_MS } from "../dropbox.js";
 import { FOLDER_GONE, LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, dueAt, fileId, pendingKeyOf, readEveryPending, readPendingAt, writePending } from "../filing.js";
 import { lockOf, releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { episodeFilesFolder, episodeWork, pendingFolder, runsFolder } from "../settings.js";
 import { footageCopyPaths, workCopyKey, workCopyLockOf } from "../workcopy.js";
 import { planProject } from "../plan-project.js";
-import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, keepOthersOnline, listsOriginal, moved, nameIn, noteUploaded, originalUploaded, originalUploading, originalsNote, oweAtImport, oweMissing, releaseOriginals, startMark, originalsOf, readOriginalsNote, releaseDue, stageOf } from "../originals.js";
+import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, keepOthersOnline, listsOriginal, moved, nameIn, noteUploaded, originalUploaded, originalUploading, originalsNote, oweAtImport, oweMissing, releaseOriginals, startMark, originalsOf, readOriginalsNote, releaseDue, stageOf, writeDeleted, writeUndeleted, settleDeleted } from "../originals.js";
 import { linksOf } from "../finish.js";
 import { posterPath } from "../posters.js";
 import * as filing from "../filing.js";
 import { logTo } from "../filing.js";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { giveWord, setup, takeWord } from "./episodes.js";
+import { giveWord, otherMac, setup, takeWord } from "./episodes.js";
 import { ORIGINALS_WAIT, readAccess, writeAccess } from "../access.js";
 import { wordFile } from "../dropbox-word.js";
 import { episodesFolder } from "../settings.js";
-import { agentRun, finishRun, localExported, makeLocal } from "./local-world.js";
+import { agentRun, finalPending, finishRun, localExported, makeLocal } from "./local-world.js";
 import { finishedWorld } from "./reels-world.js";
 import { on, seeing } from "./checking-world.js";
 import { READ as READING, guideWorld } from "./guide-world.js";
 import { exportOf, whisper } from "./exports-world.js";
+import { STAMP, deleted } from "./deleted-world.js";
+import { deletedNote, forgetDeleted, noteDeleted, readDeletedNote } from "../deleted-note.js";
+import { WORDS } from "../library.js";
 
 const STUDIO = "Mac Studio";
 const MACBOOK = "Jason's MacBook";
@@ -1241,6 +1244,31 @@ describe("L6: through L5's worlds", () => {
     w.t.done();
   });
 
+  it("owes nothing for a deleted recording at a run's start, 200 days on, through the agent's own run", async () => {
+    const w = await localExported("raw", { before: (w) => { uploadedFirst(w); deleted(w.t, { id: ID, name: FOLDER, folder: w.found.folder, file: fileOf(w) }); } });
+    assert.equal(await finishRun(w), 0, w.t.said());
+    const later = w.t.now() + 200 * 24 * 3600 * 1000;
+    giveWord(w.t.root, later);
+    const r = await agentRun(w, { at: later, over: { checks: CHECKS_ON, uploaded: () => true, onlineOnly: () => true } });
+    assert.deepEqual(filing.readPendingsOf(w.t.home, "original"), []);
+    assert.equal(existsSync(join(w.found.folder, "Original files", fileOf(w))), false);
+    assert.equal(existsSync(join(episodeFilesFolder(w.t.home, FOLDER), fileOf(w))), true);
+    assert.ok([...w.t.logs, ...r.logs, ...r.notices].every((line) => !line.includes(fileOf(w)) && !line.includes("ZZCLIENTZZ")));
+    w.t.done();
+  });
+
+  it("marks it again at the run's start, through the agent's own run", async () => {
+    const w = await localExported("raw", { before: uploadedFirst });
+    const before = reread(w.found);
+    deleted(w.t, { id: ID, name: FOLDER, folder: w.found.folder, file: fileOf(w) });
+    const rev = reread(w.found).rev + 1;
+    writeFileSync(recordFile(w.found.folder, rev), recordText({ ...before, rev, version: layoutOf(before) }));
+    await agentRun(w, { at: w.t.now() + 1000 });
+    assert.deepEqual(reread(w.found).originalDeleted, { at: STAMP });
+    assert.equal(reread(w.found).files[`Original files/${fileOf(w)}`], undefined);
+    w.t.done();
+  });
+
   it("X2: the agent's run moves it at once, and takes it off once Dropbox has it uploaded", async () => {
     const w = await localExported("raw");
     assert.equal(await finishRun(w), 0, w.t.said());
@@ -2326,5 +2354,543 @@ describe("L3b: a poster is made before the release deletes the Mac's copy (Task 
     look(u, had);
     assert.equal(textOf(posterPath(found.folder, reread(found))), "there");
     u.done();
+  });
+});
+
+describe("L4c: the record after a delete from Dropbox, and its undoing", () => {
+  const ctxOf = (t) => ({ home: t.home, machine: STUDIO, now: () => t.now(), deps: t.ctx.deps });
+  /** A video whose recording has moved: in Original files and in the Mac's folder, both listed. */
+  const movedVideo = () => {
+    const t = world();
+    const found = local(t);
+    moveIt(t, found);
+    return { t, found };
+  };
+  const write = (t, found, at = STAMP) => writeDeleted(ctxOf(t), { folder: found.folder, name: FOLDER, read: readEpisode(found.folder), at });
+  const runs = (t) => (existsSync(runsFolder(t.home)) ? readdirSync(runsFolder(t.home)) : []);
+
+  it("marks the record and takes its listing in Original files off, leaving the Mac's copy listed while it is there, and nothing then refuses", () => {
+    const { t, found } = movedVideo();
+    const read = readEpisode(found.folder);
+    const before = runs(t);
+    const next = write(t, found);
+    assert.deepEqual(next.originalDeleted, { at: STAMP });
+    assert.equal(Object.hasOwn(next.files, `Original files/${FILE}`), false);
+    assert.equal(Object.hasOwn(next.files, FILE), true);
+    assert.deepEqual([next.local, next.video, next.version, next.rev], [read.record.local, read.record.video, 6, read.record.rev + 1]);
+    assert.deepEqual(reread(found), next);
+    assert.deepEqual(runs(t), before, "its work folder is taken away");
+    assert.equal(moved(next), true, "no upload is owed again");
+    rmSync(originalOf(found));
+    assert.deepEqual(fileProblems(found.folder, next, { machine: STUDIO, localFolder: found.video }), []);
+    t.done();
+  });
+
+  it("takes the recording's own listing off too when the Mac's copy is gone, and nothing then refuses", () => {
+    const { t, found } = movedVideo();
+    rmSync(join(found.video, FILE));
+    const next = write(t, found);
+    assert.equal(Object.hasOwn(next.files, FILE), false);
+    assert.equal(Object.hasOwn(next.files, `Original files/${FILE}`), false);
+    rmSync(originalOf(found));
+    assert.deepEqual(fileProblems(found.folder, next, { machine: STUDIO, localFolder: found.video }), []);
+    t.done();
+  });
+
+  it("leaves the recording listed when it cannot tell whether the Mac's copy is there", () => {
+    const { t, found } = movedVideo();
+    chmodSync(found.video, 0o000);
+    try {
+      const next = write(t, found);
+      assert.equal(Object.hasOwn(next.files, FILE), true);
+      assert.equal(Object.hasOwn(next.files, `Original files/${FILE}`), false);
+    } finally {
+      chmodSync(found.video, 0o755);
+    }
+    t.done();
+  });
+
+  it("writes nothing, with writeEpisode's own code, over a record written since it was read", () => {
+    const { t, found } = movedVideo();
+    const read = readEpisode(found.folder);
+    writeRecord(found, read.record.rev + 1, read.record);
+    const before = runs(t);
+    assert.throws(() => writeDeleted(ctxOf(t), { folder: found.folder, name: FOLDER, read, at: STAMP }), { code: "CHANGED" });
+    assert.equal(Object.hasOwn(reread(found), "originalDeleted"), false);
+    assert.deepEqual(runs(t), before);
+    t.done();
+  });
+
+  it("puts the listings back as they were, with no mark where there was none and an earlier mark where there was one", () => {
+    const { t, found } = movedVideo();
+    const was = reread(found);
+    write(t, found);
+    const back = writeUndeleted(ctxOf(t), { folder: found.folder, name: FOLDER, read: readEpisode(found.folder), was });
+    assert.deepEqual([back.files, back.rev, Object.hasOwn(back, "originalDeleted")], [was.files, was.rev + 2, false]);
+    const earlier = { at: "2026-10-01T10:00:00-05:00" };
+    writeRecord(found, back.rev + 1, { ...back, originalDeleted: earlier });
+    const was2 = reread(found);
+    write(t, found);
+    const again = writeUndeleted(ctxOf(t), { folder: found.folder, name: FOLDER, read: readEpisode(found.folder), was: was2 });
+    assert.deepEqual([again.originalDeleted, again.files], [earlier, was2.files]);
+    assert.deepEqual(reread(found), again);
+    t.done();
+  });
+});
+
+/** The three ways a deleted video can be left (plan L4c, Task 2): as `take` leaves it; with its record as it was before (an older Studio's resolve, or
+    Dropbox taking the mark back), so that this Mac's note alone says it was deleted; and with the mark in the record and no note, as another Mac has it. */
+const STATES = ["after the delete", "by the note alone", "by the record alone"];
+/** Delete `found`'s recording and leave it as `state` says. */
+function leftDeleted(t, found, state = STATES[0]) {
+  const before = reread(found);
+  deleted(t, found);
+  if (state === "by the note alone") writeRecord(found, reread(found).rev + 1, before);
+  if (state === "by the record alone") rmSync(deletedNote(t.home));
+}
+const originalPendings = (t) => filing.readPendingsOf(t.home, "original");
+const PURPOSED = `${SHOWN}: its recording was deleted from Dropbox on purpose, so nothing is copied into Original files or taken off this Mac.`;
+const DAYS_200 = 200 * 24 * 3600 * 1000;
+
+describe("L4c: nothing puts a deleted recording back", () => {
+  for (const state of STATES) {
+    for (const stage of ["upload", "release"]) {
+      for (const already of ["before the move", "after the move"]) {
+        it(`puts a deleted recording back at neither stage, and puts its pending away: ${stage}, ${already}, ${state}`, () => {
+          // What the same look does for the video not deleted: it copies the recording in, or (the release, moved) takes the Mac's copy off.
+          const u = world();
+          const plain = local(u);
+          if (stage === "upload") oweUpload(u, plain);
+          else releaseOriginals(u.ctx2, plain);
+          if (already === "after the move") look(u, depsOf(u));
+          const cloned = u.clones.length;
+          look(u, depsOf(u));
+          if (already === "before the move") assert.equal(u.clones.length > cloned, true, "it is copied in");
+          else assert.equal(existsSync(join(plain.video, FILE)), false, "the Mac's copy is taken off");
+          u.done();
+
+          const t = world();
+          const found = local(t);
+          if (stage === "upload") oweUpload(t, found);
+          else releaseOriginals(t.ctx2, found);
+          if (already === "after the move") look(t, depsOf(t));
+          leftDeleted(t, found, state);
+          const mine = readFileSync(join(found.video, FILE));
+          const clones = t.clones.length;
+          t.logs = [];
+          look(t, depsOf(t));
+          assert.equal(t.clones.length, clones, "nothing is copied");
+          assert.equal(existsSync(originalOf(found)), false);
+          assert.equal(pendingOf(t), null);
+          assert.deepEqual(originalPendings(t), []);
+          assert.deepEqual(readFileSync(join(found.video, FILE)), mine);
+          assert.ok(t.logs.includes(PURPOSED), t.logs.join("\n"));
+          assert.deepEqual(t.notices, []);
+          t.done();
+        });
+      }
+    }
+
+    it(`owes no release at the hand-off of a deleted recording, and the Mac's copy stays: ${state}`, () => {
+      const u = world();
+      const plain = local(u);
+      assert.deepEqual(releaseOriginals(u.ctx2, plain), { owed: [ID] });
+      u.done();
+      const t = world();
+      const found = local(t);
+      leftDeleted(t, found, state);
+      assert.deepEqual(releaseOriginals(t.ctx2, { folder: found.folder, record: reread(found) }), { owed: [] });
+      assert.deepEqual(originalPendings(t), []);
+      assert.deepEqual(t.kicks, []);
+      assert.equal(readFileSync(join(found.video, FILE), "utf8"), RECORDING);
+      t.done();
+    });
+
+    it(`owes no release of a deleted part at its plan's video's hand-off, and its other parts' as ever: ${state}`, () => {
+      const t = world();
+      const one = part(t, 1);
+      const two = part(t, 2);
+      const video = planMade(t, [one, two]);
+      leftDeleted(t, one, state);
+      assert.deepEqual(releaseOriginals(t.ctx2, video), { owed: [two.record.id] });
+      t.done();
+    });
+
+    for (const handoff of [true, false]) {
+      it(`owes nothing for a deleted recording at a run's start, 200 days on, handed off or not, or when the Dropbox word is given again: ${handoff ? "handed off" : "not handed off"}, ${state}`, () => {
+        const run = (t) => {
+          startMark(t.home, Date.parse("2026-10-14T00:00:00-05:00"));
+          t.advance(DAYS_200);
+          giveWord(t.root, t.now());
+          return oweMissing({ episode: { root: t.root, machine: STUDIO, home: t.home }, clock: t.now });
+        };
+        const u = world();
+        local(u, { handoff });
+        assert.deepEqual(run(u), handoff ? { owed: [], released: [ID] } : { owed: [ID], released: [] });
+        u.done();
+        const t = world();
+        const found = local(t, { handoff });
+        leftDeleted(t, found, state);
+        assert.deepEqual(run(t), { owed: [], released: [] });
+        assert.deepEqual(originalPendings(t), []);
+        assert.equal(existsSync(originalOf(found)), false);
+        assert.equal(readFileSync(join(found.video, FILE), "utf8"), RECORDING);
+        t.done();
+      });
+    }
+  }
+
+  it("owes nothing for a recording that is back in Original files after her Delete", () => {
+    const t = world();
+    const found = local(t);
+    leftDeleted(t, found);
+    mkdirSync(dirname(originalOf(found)), { recursive: true });
+    writeFileSync(originalOf(found), "back again");
+    startMark(t.home, Date.parse("2026-10-14T00:00:00-05:00"));
+    assert.deepEqual(releaseOriginals(t.ctx2, { folder: found.folder, record: reread(found) }), { owed: [] });
+    assert.deepEqual(oweMissing({ episode: { root: t.root, machine: STUDIO, home: t.home }, clock: t.now }), { owed: [], released: [] });
+    oweUpload(t, found);
+    look(t, depsOf(t));
+    assert.deepEqual(originalPendings(t), []);
+    assert.equal(readFileSync(originalOf(found), "utf8"), "back again");
+    assert.equal(readFileSync(join(found.video, FILE), "utf8"), RECORDING);
+    t.done();
+  });
+
+  it("the other Mac owes and copies nothing for a recording deleted on this one", () => {
+    const t = world();
+    const found = local(t);
+    leftDeleted(t, found);
+    const laptop = otherMac(t);
+    const episode = { root: t.root, machine: "Sallie's laptop", home: laptop.home };
+    assert.deepEqual(oweMissing({ episode, clock: t.now }), { owed: [], released: [] });
+    assert.deepEqual(releaseOriginals({ ...t.ctx2, home: laptop.home, machine: "Sallie's laptop" }, { folder: found.folder, record: reread(found) }), { owed: [] });
+    assert.deepEqual(keepOthersOnline({ episode, isWhole: (path) => existsSync(path), onlineOnly: () => assert.fail("nothing to ask for") }), { asked: 0 });
+    assert.equal(existsSync(originalOf(found)), false);
+    t.done();
+  });
+
+  it("asks a session's recording that came back to stay online-only on the other Mac", () => {
+    const t = world();
+    const s = session(t);
+    mkdirSync(dirname(originalOf(s)), { recursive: true });
+    writeFileSync(originalOf(s), RECORDING);
+    writeRecord(s, 3, { ...reread(s), files: { ...reread(s).files, [`Original files/${s.file}`]: Buffer.byteLength(RECORDING) } });
+    deleted(t, s);
+    mkdirSync(dirname(originalOf(s)), { recursive: true });
+    writeFileSync(originalOf(s), "back again");
+    const asked = [];
+    const episode = { root: t.root, machine: "Sallie's laptop", home: otherMac(t).home };
+    assert.deepEqual(keepOthersOnline({ episode, isWhole: () => true, onlineOnly: (path) => (asked.push(path), true), log: (line) => t.logs.push(line) }), { asked: 1 });
+    assert.deepEqual(asked, [originalOf(s)]);
+    assert.ok(t.logs.every((line) => !line.includes("Jane") && !line.includes("Coaching")), t.logs.join("\n"));
+    t.done();
+  });
+});
+
+describe("L4c: the run's start marks a deleted video again (settleDeleted)", () => {
+  const settle = (t, over = {}) => settleDeleted({
+    episode: { root: t.root, machine: STUDIO, home: t.home }, clock: t.now, log: (line) => t.logs.push(line), notify: (text) => t.notices.push(text), alive: (pid) => pid === process.pid, ...over
+  });
+  const BACK = `its recording was marked as deleted from Dropbox again.`;
+  const listing = (found) => `Original files/${found.file}`;
+  const revsOf = (found) => readdirSync(join(found.folder, "record")).length;
+  const marked = (t, found) => {
+    const record = reread(found);
+    assert.deepEqual(record.originalDeleted, { at: STAMP });
+    assert.equal(record.files[listing(found)], undefined);
+    assert.equal(readDeletedNote(t.home).videos[found.id].rev, record.rev);
+    assert.deepEqual(fileProblems(found.folder, record, { machine: STUDIO, localFolder: found.video }), []);
+  };
+
+  it("does nothing, and reads nothing of Episodes, when the note names nothing", () => {
+    const t = world();
+    const found = local(t);
+    assert.deepEqual(settle(t), { settled: [] });
+    assert.equal(revsOf(found), 2);
+    t.done();
+  });
+
+  it("marks it again at the next run's start when a record came back without the mark", () => {
+    const t = world();
+    const found = local(t);
+    releaseOriginals(t.ctx2, found);
+    look(t, depsOf(t));
+    leftDeleted(t, found, "by the note alone");
+    assert.ok(listsOriginal(reread(found)));
+    t.logs = [];
+    assert.deepEqual(settle(t), { settled: [ID] });
+    marked(t, found);
+    assert.ok(t.logs.includes(`${SHOWN}: ${BACK}`), t.logs.join("\n"));
+    assert.deepEqual(t.notices, []);
+    const revs = revsOf(found);
+    assert.deepEqual(settle(t), { settled: [] });
+    assert.equal(revsOf(found), revs);
+    t.done();
+  });
+
+  it("marks it again when Dropbox took the marked record back", () => {
+    const t = world();
+    const found = local(t);
+    deleted(t, found);
+    const rev = reread(found).rev;
+    rmSync(recordFile(found.folder, rev));
+    assert.notEqual(undone(reread(found), t.home), "");
+    assert.deepEqual(settle(t), { settled: [ID] });
+    marked(t, found);
+    assert.equal(reread(found).rev, rev);
+    assert.equal(undone(reread(found), t.home), "");
+    t.done();
+  });
+
+  it("leaves a deleted recording unmarked, and undone still said, when Dropbox took back a later change with the mark", () => {
+    const t = world();
+    const found = local(t);
+    const before = reread(found);
+    deleted(t, found);
+    const at = reread(found).rev;
+    writeEpisode(found.folder, { ...reread(found), name: { text: "A later name", placeholder: false } }, { expectRev: at, writeText: (to, text) => writeFileSync(to, text), writer: WRITER, home: t.home });
+    rmSync(recordFile(found.folder, at + 1));
+    rmSync(recordFile(found.folder, at));
+    assert.equal(reread(found).rev, before.rev);
+    t.logs = [];
+    assert.deepEqual(settle(t), { settled: [] });
+    assert.equal(reread(found).originalDeleted, undefined);
+    assert.equal(reread(found).rev, before.rev);
+    assert.notEqual(undone(reread(found), t.home), "");
+    assert.ok(t.logs.some((line) => line.startsWith(`${SHOWN}: `) && line.includes("next command")), t.logs.join("\n"));
+    t.done();
+  });
+
+  it("writes nothing while the episode's lock or its late check's lock is held, and marks at the next run", () => {
+    const t = world();
+    const found = local(t);
+    leftDeleted(t, found, "by the note alone");
+    const revs = revsOf(found);
+    mkdirSync(episodeWork(t.home, FOLDER), { recursive: true });
+    const held = takeEpisodeLock(lockOf(t.home, FOLDER), "test", (pid) => pid === process.pid);
+    assert.deepEqual(settle(t), { settled: [] });
+    releaseEpisodeLock(lockOf(t.home, FOLDER), held.text);
+    const late = filing.takeLateCheckLock(t.home, FOLDER, "test", (pid) => pid === process.pid);
+    assert.deepEqual(settle(t), { settled: [] });
+    filing.releaseLateCheckLock(late);
+    assert.equal(revsOf(found), revs);
+    assert.deepEqual(settle(t), { settled: [ID] });
+    marked(t, found);
+    t.done();
+  });
+
+  it("leaves another Mac's record alone, and a note naming an id no folder holds", () => {
+    const t = world();
+    const found = local(t, { on: "Sallie's laptop" });
+    noteDeleted(t.home, ID, { at: STAMP, rev: 3 });
+    noteDeleted(t.home, "e-20261014-999999", { at: STAMP, rev: 3 });
+    const note = readDeletedNote(t.home);
+    assert.deepEqual(settle(t), { settled: [] });
+    assert.equal(revsOf(found), 2);
+    assert.deepEqual(readDeletedNote(t.home), note);
+    assert.deepEqual(t.notices, []);
+    t.done();
+  });
+
+  it("marks again a record whose mark was taken off while the note names it, and leaves it once it does not", () => {
+    const t = world();
+    const found = local(t);
+    deleted(t, found);
+    const takeMarkOff = () => {
+      const { originalDeleted: _mark, ...rest } = reread(found);
+      writeEpisode(found.folder, rest, { expectRev: rest.rev, writeText: (to, text) => writeFileSync(to, text), writer: WRITER, home: t.home });
+    };
+    takeMarkOff();
+    assert.deepEqual(settle(t), { settled: [ID] });
+    marked(t, found);
+    forgetDeleted(t.home, ID);
+    takeMarkOff();
+    const revs = revsOf(found);
+    assert.deepEqual(settle(t), { settled: [] });
+    assert.equal(reread(found).originalDeleted, undefined);
+    assert.equal(revsOf(found), revs);
+    t.done();
+  });
+
+  it("unlists this Mac's copy too once it is gone for certain, keeping the mark's moment", () => {
+    const t = world();
+    const found = local(t);
+    deleted(t, found);
+    rmSync(join(found.video, FILE));
+    assert.equal(reread(found).files[FILE] > 0, true);
+    assert.deepEqual(settle(t), { settled: [ID] });
+    marked(t, found);
+    assert.equal(reread(found).files[FILE], undefined);
+    t.done();
+  });
+
+  it("leaves the listing, and logs the code, when the Mac's video folder cannot be looked into", () => {
+    const t = world();
+    const found = local(t);
+    deleted(t, found);
+    const revs = revsOf(found);
+    chmodSync(found.video, 0o000);
+    t.logs = [];
+    try {
+      assert.deepEqual(settle(t), { settled: [] });
+    } finally {
+      chmodSync(found.video, 0o700);
+    }
+    assert.equal(revsOf(found), revs);
+    assert.ok(t.logs.some((line) => line.startsWith(`${SHOWN}: `) && line.includes("EACCES")), t.logs.join("\n"));
+    t.done();
+  });
+
+  it("notes a marked record's copy on this Mac as kept", () => {
+    const t = world();
+    const found = local(t);
+    deleted(t, found);
+    assert.equal(readOriginalsNote(t.home).kept[ID], undefined);
+    assert.deepEqual(settle(t), { settled: [] });
+    assert.deepEqual(readOriginalsNote(t.home).kept[ID], fileId(join(found.video, FILE)));
+    t.done();
+  });
+
+  it("settles a noted video whose work folder is gone, and one whose video folder is empty", () => {
+    for (const gone of ["the work folder", "the file alone"]) {
+      const t = world();
+      const found = local(t);
+      leftDeleted(t, found, "by the note alone");
+      rmSync(gone === "the work folder" ? episodeWork(t.home, FOLDER) : join(found.video, FILE), { recursive: true });
+      assert.deepEqual(settle(t), { settled: [ID] }, gone);
+      const record = reread(found);
+      assert.deepEqual([record.originalDeleted, record.files[listing(found)], record.files[FILE]], [{ at: STAMP }, undefined, undefined], gone);
+      t.done();
+    }
+  });
+
+  it("says once, by the label, that a deleted recording is in Dropbox again, and deletes nothing", () => {
+    const t = world();
+    const found = local(t);
+    deleted(t, found);
+    const back = () => {
+      mkdirSync(dirname(originalOf(found)), { recursive: true });
+      writeFileSync(originalOf(found), "back again");
+    };
+    back();
+    t.logs = [];
+    settle(t);
+    settle(t);
+    assert.deepEqual(t.notices, [WORDS.recordingBack(SHOWN)]);
+    assert.equal(WORDS.recordingBack(SHOWN), `The recording of ${SHOWN} was to be deleted from Dropbox, but a file is there. Delete it again in the library window, or ask Jason.`);
+    assert.equal(readFileSync(originalOf(found), "utf8"), "back again");
+    assert.ok(readDeletedNote(t.home).videos[ID].back);
+    rmSync(originalOf(found));
+    settle(t);
+    assert.equal(readDeletedNote(t.home).videos[ID].back, undefined);
+    back();
+    settle(t);
+    assert.deepEqual(t.notices, [WORDS.recordingBack(SHOWN), WORDS.recordingBack(SHOWN)]);
+    assert.ok([...t.logs, ...t.notices].every((line) => !line.includes(FILE)));
+    t.done();
+  });
+
+  it("says nothing of a file in Original files while the episode's lock or its late check's is held, as a Delete holds them", () => {
+    const t = world();
+    const found = local(t);
+    deleted(t, found);
+    mkdirSync(dirname(originalOf(found)), { recursive: true });
+    writeFileSync(originalOf(found), "not yet unlinked");
+    mkdirSync(episodeWork(t.home, FOLDER), { recursive: true });
+    const held = takeEpisodeLock(lockOf(t.home, FOLDER), "test", (pid) => pid === process.pid);
+    assert.deepEqual(settle(t), { settled: [] });
+    releaseEpisodeLock(lockOf(t.home, FOLDER), held.text);
+    const late = filing.takeLateCheckLock(t.home, FOLDER, "test", (pid) => pid === process.pid);
+    assert.deepEqual(settle(t), { settled: [] });
+    filing.releaseLateCheckLock(late);
+    assert.deepEqual(t.notices, []);
+    assert.equal(readDeletedNote(t.home).videos[ID].back, undefined);
+    settle(t);
+    assert.deepEqual(t.notices, [WORDS.recordingBack(SHOWN)]);
+    t.done();
+  });
+
+  it("writes no mark when the note stopped naming the video before the locks were taken, as a Delete that failed leaves it", () => {
+    const t = world();
+    const found = local(t);
+    noteDeleted(t.home, ID, { at: STAMP, rev: reread(found).rev + 1 });
+    mkdirSync(episodeWork(t.home, FOLDER), { recursive: true });
+    takeEpisodeLock(lockOf(t.home, FOLDER), "test", () => true);
+    // The lock's holder is asked after as it is taken: the Delete takes its note back just before it lets go.
+    const alive = () => {
+      forgetDeleted(t.home, ID);
+      return false;
+    };
+    assert.deepEqual(settle(t, { alive }), { settled: [] });
+    assert.equal(reread(found).originalDeleted, undefined);
+    assert.deepEqual(readDeletedNote(t.home).videos, {});
+    t.done();
+  });
+
+  it("marks a footage part the note names: its plan's hand-off puts nothing back and its join does not stop over it", () => {
+    const t = world();
+    const one = part(t, 1);
+    const two = part(t, 2);
+    const video = planMade(t, [one, two]);
+    noteDeleted(t.home, one.record.id, { at: STAMP, rev: one.record.rev + 1 });
+    assert.deepEqual(settle(t), { settled: [one.record.id] });
+    assert.deepEqual(reread(one).originalDeleted, { at: STAMP });
+    assert.deepEqual(fileProblems(one.folder, reread(one), { machine: STUDIO, localFolder: one.video }), []);
+    assert.deepEqual(releaseOriginals(t.ctx2, video), { owed: [two.record.id] });
+    t.done();
+  });
+
+  it("puts a pending with a problem away, and owes no upload when the Dropbox word is given again, once the note names the id", () => {
+    const t = world();
+    const found = local(t, { handoff: false });
+    oweUpload(t, found);
+    writePending(t.home, { ...pendingOf(t), problem: "it could not be copied into Original files (EIO)." });
+    noteDeleted(t.home, ID, { at: STAMP, rev: reread(found).rev + 1 });
+    assert.deepEqual(settle(t), { settled: [ID] });
+    look(t, depsOf(t));
+    assert.deepEqual(originalPendings(t), []);
+    startMark(t.home, Date.parse("2026-10-14T00:00:00-05:00"));
+    t.advance(DAYS_200);
+    giveWord(t.root, t.now());
+    assert.deepEqual(oweMissing({ episode: { root: t.root, machine: STUDIO, home: t.home }, clock: t.now }), { owed: [], released: [] });
+    assert.equal(existsSync(originalOf(found)), false);
+    t.done();
+  });
+
+  it("puts a hand-off's lost record back before it marks, and never takes its number", async () => {
+    const w = await localExported("raw");
+    assert.equal(await finishRun(w), 0, w.t.said());
+    const p = finalPending(w, 1);
+    assert.ok(p.record && existsSync(p.record.to));
+    const rev = p.rev;
+    rmSync(p.record.to);
+    noteDeleted(w.t.home, ID, { at: STAMP, rev: rev + 1 });
+    const lines = [];
+    const done = settleDeleted({ episode: { root: w.t.root, machine: STUDIO, home: w.t.home }, clock: () => w.t.now(), log: (line) => lines.push(line), alive: () => false });
+    assert.deepEqual(done, { settled: [ID] }, lines.join("|"));
+    const record = readEpisode(w.found.folder).record;
+    assert.equal(record.rev, rev + 1);
+    assert.equal(record.finished.revision, 1);
+    assert.deepEqual(record.originalDeleted, { at: STAMP });
+    assert.ok(finalPending(w, 1), "the hand-off's check is still owed");
+    const r = await agentRun(w, { at: finalPending(w, 1).lastCopy + LATE_CHECK_MS + 1 });
+    assert.deepEqual(r.notices, [], r.logs.join("|"));
+    assert.equal(finalPending(w, 1), null);
+    w.t.done();
+  });
+
+  it("leaves a video for the next run while a hand-off's lost record is still owed", async () => {
+    const w = await localExported("raw");
+    assert.equal(await finishRun(w), 0, w.t.said());
+    const p = finalPending(w, 1);
+    rmSync(p.record.to);
+    rmSync(p.record.from);
+    writePending(w.t.home, { ...p, copied: true });
+    noteDeleted(w.t.home, ID, { at: STAMP, rev: p.rev + 1 });
+    const done = settleDeleted({ episode: { root: w.t.root, machine: STUDIO, home: w.t.home }, clock: () => w.t.now(), alive: () => false });
+    assert.deepEqual(done, { settled: [] });
+    assert.equal(readEpisode(w.found.folder).record.originalDeleted, undefined);
+    w.t.done();
   });
 });

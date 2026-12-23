@@ -7,7 +7,8 @@
 #                               [--releases <folder>] [--vendor <folder>] [--sparkle <archive>] [--step-limit <step>=<seconds>]…
 #   --version     the release's version, like 1.0.5. The run's folder is <builds>/release-<version>.
 #   --commit      releases that commit of origin/main's history in place of origin/main itself, which is how a bad release is undone.
-#                 The commit must have a ship.sh of its own, its app must know the laptops' launch words, its
+#                 The commit must have a ship.sh of its own and a tool/deleted-note.js (code from before Delete from Dropbox… would put a
+#                 deleted recording back), its app must know the laptops' launch words, its
 #                 storyboard-opening.js every kind of page a Mac's storyboards.json may hold (ship.js PAGE_KINDS), and its Reel Kit
 #                 starting style must be in step with the design file this Mac's settings name (design-sync.js check), as every
 #                 release's commit must, unless --without-design-check is given. Whatever the commit, the copy started must be
@@ -468,6 +469,10 @@ if [[ -z $in_worktree ]]; then
     stop_at 1 "That commit is not on origin/main, so it is not released. Merge it first."
   limited 1 git -C "$repo" cat-file -e "${c}:tool/studio-app/ship.sh" 2>/dev/null ||
     stop_at 1 "That commit has no ship.sh of its own, so this one does not release it."
+  # Code from before Delete from Dropbox… reads neither the record's mark nor this Mac's note, and would copy a deleted recording back into
+  # Dropbox. So no such commit is released, a bad release's undo included: undo it with a revert that keeps deleted-note.js and its readers.
+  limited 1 git -C "$repo" cat-file -e "${c}:tool/deleted-note.js" 2>/dev/null ||
+    stop_at 1 "That commit is from before Delete from Dropbox…, and would put a deleted recording back, so it is not released."
   # sh writes git's output to the file, so that limited holds one external command and the run's own words do not go there too.
   limited 1 /bin/sh -c 'exec "$@" > "$0"' "$run/Core.swift" git -C "$repo" show "${c}:tool/studio-app/Sources/Core.swift" ||
     stop_at 1 "That commit's Core.swift could not be read, so whether its app knows the launch words is not known."

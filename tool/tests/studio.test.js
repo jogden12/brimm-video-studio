@@ -285,15 +285,15 @@ describe("her folder's settings", () => {
     }
     assert.deepEqual(rowsOf(open), rowsOf(strict));
   });
-  it("send freeing space and the Trash to the library window, in the line of what is not ready changed in place: the same line in both, and neither skill grows (plan L4b, Tasks 8 and 13)", () => {
-    const LINE = '- Checking the setup: "That isn\'t ready yet; ask Jason." Archiving a video: "Archive it in the library window: choose the video, then Archive." Freeing space: "Do it in the library window: choose the video, then Free up space." The Trash: "Do it in the library window: choose the video, then Move to Trash…."';
+  it("send freeing space and the Trash to the library window, in the line of what is not ready changed in place: the same line in both, and neither skill grows (plan L4b, Tasks 8 and 13); deleting a video is its last words (L4c, Task 7)", () => {
+    const LINE = '- Checking the setup: "That isn\'t ready yet; ask Jason." Archiving a video: "Archive it in the library window: choose the video, then Archive." Freeing space: "Do it in the library window: choose the video, then Free up space." The Trash: "Do it in the library window: choose the video, then Move to Trash…." Deleting a video: "To delete a video, use the library window: choose the video. Delete from Dropbox… takes its recording out of Dropbox; Move to Trash… takes this Mac\'s files."';
     assert.ok(LINE.length < 600, `${LINE.length} characters`);
     for (const [name, under] of [["SKILL.md", 271], ["SKILL-open.md", 270]]) {
       const text = readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8");
       const notReady = text.slice(text.indexOf("## Not ready yet"), text.indexOf("## Keeping an episode's folder on this Mac"));
       assert.equal(notReady.split("\n").filter((line) => line === LINE).length, 1, `${name}: ${notReady}`);
       assert.equal(text.split("Free up space").length, 2, `${name}: said once`);
-      assert.equal(text.split("Move to Trash").length, 2, `${name}: said once`);
+      assert.equal(text.split("Delete from Dropbox").length, 2, `${name}: said once`);
       assert.ok(text.split("\n").length < under, `${name}: ${text.split("\n").length} lines`);
     }
   });

@@ -747,6 +747,19 @@ The contract files do not change.
 - **How the file leaves Dropbox** is left to the builder, with two limits: it never downloads an online-only file just to delete it, and it never goes through Finder. The Mac's own working copy is the Trash's job, not this one.
 - A session's other files never reach Dropbox, so this covers a session in full.
 
+*Note, 23 Dec 2026 (plan `docs/superpowers/plans/2026-12-23-library-window-l4c.md`, L4c; Jason accepted every default of its decisions that day, the words still to be approved).* Where the above is wrong, as built:
+- §7's "No lock pass" is wrong for L4c too: it changes her skill (`SKILL.md`, `SKILL-open.md`, under `LOCK_FOLDER`), so the promotion needs his lock pass or `--lock-checked`.
+- The record's word alone stops nothing (:744), and its list of files must change too: the mark is kept a second time on this Mac, every path that copies a recording reads it, and the same write takes the copy off `files`.
+- The button is not offered for every video (:742): not for a plan, a footage part, a video joined from a plan, another Mac's, or one from before recordings went to `Original files`; and it takes the recording and the poster, never "the poster alone".
+- "No other copy is left" (:745) cannot always be known: a third sentence says Studio can't tell, and the only place it names is this Mac.
+- "While its upload is still under way" (:746) is any `original` pending on this Mac, and Dropbox not saying the file is uploaded.
+- The foot's list (:254) leaves the button out; it is last on the foot.
+- Undoing a bad release (§7): from L4c on, no commit with no `tool/deleted-note.js` is released again, and `main` never goes back past it.
+- "Real Dropbox behaviour is a known risk, not a step" (:847, :54): for the one job that deletes, one real try is made before the promotion.
+- "This covers a session in full" (:748) is wrong: the records and the folder's own name keep the file's name, and a session answered again after a hand-off has its earlier `final/` files in `history/`, which stay.
+- The Trash may take the last copy once she has deleted the one in Dropbox, with a line that says so (:720), and a copy that stays on the Mac is never taken or uploaded by Studio (:44, :665).
+- A poster left by a delete that stopped half way is taken at a later run (:88, :759), with no second click: it finishes her Delete.
+
 **Download** brings an original that is online only back down from Dropbox, with progress, through Studio's own reader.
 
 **Keep in the cloud only** makes it online only again, through the existing helper.

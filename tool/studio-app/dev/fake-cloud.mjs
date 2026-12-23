@@ -33,7 +33,8 @@ const NAMES = {
   "v20261212-1530-c3": "Holiday hours",
   "v20261205-1405-d4": "Pricing your first offer",
   "v20261201-1115-f6": "Winter workshop",
-  "v20261120-0900-a9": "Autumn promo"
+  "v20261120-0900-a9": "Autumn promo",
+  "v20261110-0900-l1": "Summer recap"
 };
 
 // --- cloud.js's own words, copied from library-words.json `files` ---

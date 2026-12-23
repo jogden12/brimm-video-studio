@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeAccess } from "../access.js";
@@ -19,6 +19,7 @@ import { afterAllNoted, wordsFolder } from "../held.js";
 import { PIN } from "../hyperframes.js";
 import { FILES_JOBS, LIFECYCLE, VIEWS, WORDS, dropKey, filesAction, mayRun } from "../library.js";
 import { mayUse, videoOf } from "../app-only.js";
+import { itemsOf } from "../dropdelete.js";
 import { projectName } from "../project.js";
 import { entryOf, projectFolderOf, writeState } from "../reel-kit-project.js";
 import { enqueue } from "../reel-kit-worker.js";
@@ -29,6 +30,8 @@ import { writeUpkeep } from "../upkeep-record.js";
 import { noteTrashed, trashNoteFile } from "../trash-note.js";
 import { workCopyKey, workCopyLockOf, workCopyPaths } from "../workcopy.js";
 import { setup, episodeAs, otherMac } from "./episodes.js";
+import { deletedNote, forgetDeleted, noteDeleted } from "../deleted-note.js";
+import { STAMP, deleted, kept, marked } from "./deleted-world.js";
 import { idOf, manyVideos, snapshotOf, timeGuidePass, timeLibrary } from "./library-world.js";
 import { watched } from "./watched-fs.js";
 
@@ -1122,20 +1125,22 @@ describe("library: a row's details", () => {
     assert.deepEqual([byRole(row(unlisted)).original, byRole(row(unlisted)).recording], [undefined, [SHOW(row(unlisted), "recording"), COPY(row(unlisted))]]);
     assert.deepEqual([byRole(row(unlistedGone)).original, byRole(row(unlistedGone)).recording], [undefined, []]);
     assert.deepEqual([byRole(row(lost)).original, byRole(row(lost)).recording], [[], [SHOW(row(lost), "recording")]]);
-    // Only the Original, Recording and Final rows offer a job, and the foot Move to Trash… alone (Task 12); every job is exactly its five keys, as
+    // Only the Original, Recording and Final rows offer a job, and the foot Move to Trash… (Task 12) and Delete from Dropbox… (plan L4c); every job is exactly its five keys, as
     // library.js builds it.
     let jobs = 0;
     for (const video of line.videos) {
       for (const { at, action } of actionsOf(video).filter(({ action }) => action.do === "files")) {
-        assert.ok(at === "actions" ? action.job === "trash" : ["files original", "files recording", "files final"].includes(at) && action.job !== "trash", `${video.name}, ${at}`);
+        const foot = ["trash", "dropdelete"].includes(action.job);
+        assert.ok(at === "actions" ? foot : ["files original", "files recording", "files final"].includes(at) && !foot, `${video.name}, ${at}`);
         assert.deepEqual(Object.keys(action), ["do", "label", "job", "id", "name"], `${video.name}, ${at}`);
         assert.deepEqual(action, filesAction(action.job, video.id, video.name), `${video.name}, ${at}`);
         assert.ok(FILES_JOBS.includes(action.job) && APPROVAL.has(action.label), `${video.name}, ${at}: ${action.label}`);
         jobs += 1;
       }
     }
-    // Fourteen on the files' rows, and one Move to Trash…, on the one archived video with a file here (Put away whole).
-    assert.equal(jobs, 15);
+    // Fourteen on the files' rows, one Move to Trash…, on the one archived video with a file here (Put away whole), and Delete from Dropbox… on each of
+    // the nine whose recording is listed in Original files.
+    assert.equal(jobs, 24);
     t.done();
   });
 
@@ -1207,11 +1212,13 @@ describe("library: a row's details", () => {
     const { line } = await libraryOn(t);
     const byId = rowsById(line);
     const none = [...gatedIds, there.id, unkept.id, older.id, two.record.id, half.id, undid.id, undidAway.id];
+    // Delete from Dropbox… (plan L4c) is offered on a gated row and on an older version, as dropdelete.js takes them.
+    const deletable = [...gatedIds, older.id];
     for (const id of none) {
       const video = byId[id];
       assert.ok(video, `${id} has a row`);
       assert.ok(video.files.some((file) => file.role === "original"), `${id} has an Original row`);
-      assert.deepEqual(actionsOf(video).filter(({ action }) => action.do === "files"), [], `${id} ${video.name}`);
+      assert.deepEqual(actionsOf(video).filter(({ action }) => action.do === "files").map(({ action }) => action.job), deletable.includes(id) ? ["dropdelete"] : [], `${id} ${video.name}`);
     }
     for (const id of gatedIds) assert.equal(byId[id].gated, true, id);
     assert.deepEqual([byId[there.id].here, byId[older.id].views.includes("handed"), byId[two.record.id].problem], [false, false, "conflicted"]);
@@ -1265,6 +1272,68 @@ describe("library: a row's details", () => {
     t.done();
   });
 
+  it("offers Delete from Dropbox… last on the foot of each video kept here with its recording in Dropbox, whatever else its row offers (plan L4c, Task 5)", async () => {
+    const t = setup(); manyVideos(t, 3);
+    const AWAY = { archived: { at: "2026-12-15T10:00:00-05:00" } };
+    const at = { at: "2026-12-16T10:00:00-05:00" };
+    const planned = { route: "script", title: "Spring offer", voice: null, at: at.at, on: MAC, set: at.at, cues: [], shots: [{ n: 1, kind: "talking", what: "Open to the camera." }], lines: ["One."], filmed: at.at };
+    /** A video handed off, its files there. */
+    const hand = (id, text) => { const made = handedOff(text, ["main"]); const found = keptVideo(t, id, text, { over: { finished: made.finished } }); made.write(found); return found; };
+    const handed = hand("e-20261214-c60001", "Handed over");
+    const archived = keptVideo(t, "e-20261214-c60002", "Away", { over: AWAY });
+    const session = keptVideo(t, "e-20261214-c60003", "ZZCLIENTZZ call", { over: SESSION });
+    const left = keptVideo(t, "e-20261214-c60004", "Left", { over: { kind: null, answer: { state: "not for brimm-video", guess: null, seen: "", came: null, match: null }, label: "Video of 14 Dec, 11:00 (Mac Studio)", reading: undefined } });
+    const waiting = keptVideo(t, "e-20261214-c60005", "Unanswered", { over: { kind: null, answer: { state: "needs your answer", guess: "raw", seen: "wide, 10:00", came: "camera", match: null }, label: "Video of 14 Dec, 12:00 (Mac Studio)", reading: undefined } });
+    const beforeCard = keptVideo(t, "e-20261214-c60006", "Old talk", { over: { kind: "episode", answer: null, reading: undefined } });
+    const first = handedOff("First", ["main"], 1);
+    const older = keptVideo(t, "e-20261215-c60007", "First", { over: { finished: first.finished } });
+    first.write(older);
+    const second = handedOff("Second", ["main"], 2);
+    const later = keptVideo(t, "e-20261216-c60008", "Second", { over: { versionOf: older.id, finished: { ...second.finished, at: at.at } } });
+    second.write({ ...later, id: older.id });
+    /** `video` marked as writeDeleted leaves a record, its recording still in Original files (or, with `gone`, taken from there). */
+    const mark = (video, gone = false) => {
+      const read = readEpisode(video.folder);
+      const next = marked(read.record);
+      writeFileSync(recordFile(video.folder, read.record.rev), recordText({ ...next, version: Math.max(next.version, layoutOf(next)) }));
+      if (gone) rmSync(video.original);
+    };
+    const back = keptVideo(t, "e-20261214-c60009", "Back again");
+    mark(back);
+    const gone = keptVideo(t, "e-20261214-c6000a", "Gone already");
+    mark(gone, true);
+    const joined = keptVideo(t, "e-20261214-c6000b", "Joined", { over: { planned } });
+    const elsewhere = keptVideo(t, "e-20261214-c6000c", "Kept there", { over: { local: { on: "Sallie's laptop", original: { file: "Kept there.mov", bytes: 300, mtimeMs: 1 } } } });
+    const before = keptVideo(t, "e-20261214-c6000d", "In Dropbox alone", { over: { local: undefined, version: 5 } });
+    const unlisted = keptVideo(t, "e-20261214-c6000e", "Only here", { listed: false });
+    const orphan = keptVideo(t, "e-20261214-c6000f", "Orphan", { over: { versionOf: "e-20261201-dead00" } });
+    const two = keptVideo(t, "e-20261214-c60010", "Two copies");
+    writeFileSync(join(two.folder, "record", "0001 (Mac Studio's conflicted copy 2026-10-28).json"), recordText({ ...two.record, name: { text: "Another", placeholder: false } }));
+    const before2 = both(t);
+    const { line } = await libraryOn(t);
+    assert.deepEqual(both(t), before2, "nothing is written");
+    const byId = rowsById(line);
+    const offered = [handed, archived, session, left, waiting, beforeCard, older, later, back];
+    for (const one of offered) assert.ok(byId[one.id], one.id);
+    for (const one of offered) {
+      assert.deepEqual(byId[one.id].actions.at(-1), { do: "files", label: "Delete from Dropbox…", job: "dropdelete", id: one.id, name: byId[one.id].name }, `${one.id} ${byId[one.id].name}`);
+    }
+    // After Move to Trash…, where a video has both.
+    assert.deepEqual(byId[handed.id].actions.slice(-2).map((action) => action.job), ["trash", "dropdelete"]);
+    // A gated row's button carries the label and the library's name for it, and nothing of what she calls it.
+    for (const one of [session, left, waiting]) assert.equal(byId[one.id].gated, true, one.id);
+    assert.doesNotMatch(JSON.stringify(byId[session.id]), /ZZCLIENTZZ/);
+    const none = [gone, joined, elsewhere, before, unlisted, orphan, two];
+    for (const one of none) assert.ok(!byId[one.id].actions.some((action) => action.job === "dropdelete"), `${one.id} ${byId[one.id].name}`);
+    // The rows and dropdelete.js agree: a button exactly where look has something to say of the video.
+    for (const one of [...offered, ...none]) {
+      const video = videoOf(ctxOf(t), one.id);
+      const script = mayUse(ctxOf(t), video, { gated: true }) === null && !itemsOf(ctxOf(t), video).code;
+      assert.equal(byId[one.id].actions.some((action) => action.job === "dropdelete"), script, `${one.id} ${byId[one.id].name}: the row and the script`);
+    }
+    t.done();
+  });
+
   it("offers Play only when the recording is whole here, and every action is runnable", async () => {
     const t = setup(); manyVideos(t, 10);
     const ids = clientWorld(t);
@@ -1289,10 +1358,14 @@ describe("library: a row's details", () => {
       for (const { at, action } of actionsOf(video)) {
         assert.ok(action.do === "run" || action.do === "say" || action.do === "files", `${video.name}, ${at}: ${JSON.stringify(action)}`);
         if (action.do === "files") {
-          // A job only the app runs: on a file's row, never of a gated video, with no command and no path.
-          assert.deepEqual([at.startsWith("files "), video.gated, video.id], [true, false, kept.id], `${video.name}, ${at}`);
+          // A job only the app runs: on a file's row, never of a gated video, with no command and no path. Delete from Dropbox… (plan L4c) is on the
+          // foot, a gated row's too.
+          if (action.job === "dropdelete") assert.equal(at, "actions", video.name);
+          else {
+            assert.deepEqual([at.startsWith("files "), video.gated, video.id], [true, false, kept.id], `${video.name}, ${at}`);
+            jobs += 1;
+          }
           assert.deepEqual(action, filesAction(action.job, video.id, video.name), `${video.name}, ${at}`);
-          jobs += 1;
         } else if (action.do === "run") {
           assert.ok(mayRun(action.run), `${video.name}, ${at}: ${action.run.join(" ")} is runnable`);
           // Every run carries the sentence the window copies when its reply asks her something (5.4), naming the row as the row does.
@@ -1336,7 +1409,7 @@ describe("library: a row's details", () => {
         if (["words", "exports", "record"].includes(file.role)) assert.deepEqual(file.actions, [], `${video.name}'s ${file.role}`);
       }
       // Show in Finder is a file's, never the row's own.
-      assert.ok(video.actions.every((action) => ["Play", "Free up space", "Archive"].includes(action.label)), video.name);
+      assert.ok(video.actions.every((action) => ["Play", "Free up space", "Archive", "Delete from Dropbox…"].includes(action.label)), video.name);
     }
     assert.ok(shown.includes(`${idOf(1)} recording`), shown.join(", "));
     assert.ok(shown.includes(`${idOf(4)} final`), shown.join(", "));
@@ -1973,7 +2046,8 @@ describe("library: where Move to Trash… is offered", () => {
     const row = (await libraryOn(t)).line.videos.find((video) => video.id === found.id);
     assert.deepEqual(both(t), before, "nothing is written");
     const jobs = row.actions.filter((action) => action.job === "trash");
-    if (jobs.length) assert.deepEqual(row.actions.at(-1), TRASH(row), row.name);
+    // Only Delete from Dropbox… comes after it (plan L4c).
+    if (jobs.length) assert.deepEqual(row.actions.filter((action) => action.job !== "dropdelete").at(-1), TRASH(row), row.name);
     assert.deepEqual(row.files.flatMap((file) => file.actions.filter((action) => action.job === "trash")), [], "no file's row");
     t.done();
     return jobs.length === 1;
@@ -2261,6 +2335,148 @@ describe("library: a poster on a row, the final review's fixes", () => {
     assert.equal(row.poster, join(mine.folder, "poster", `${mine.record.id}.jpg`), "and the poster itself, as it is in Dropbox");
     assert.equal(rows[gatedOne.record.id].files.some((f) => f.role === "poster"), false);
     assert.equal(rows[gatedOne.record.id].poster, null);
+    t.done();
+  });
+});
+
+describe("library: a video whose recording she deleted from Dropbox (plan L4c, Task 1)", () => {
+  const roleOfRow = (row, role) => row.files.find((file) => file.role === role);
+  const whereOf = (row, role) => roleOfRow(row, role)?.where;
+  const gone = (role) => ({ role, words: role === "original" ? "Original" : "Recording, for editing", place: "deleted", where: "Deleted", cloud: false, bytes: null, actions: [] });
+  /** A video kept by this Mac (or `machine`), each with a folder, id and recording of its own. */
+  const video = (t, n, over = {}) => kept(t, { id: `e-20261214-d0000${n}`, name: `2026-12-14 Delete ${n} (${MAC})`, file: `Take ${n}.mov`, ...over });
+  const putBack = (one, text = "back again") => writeFileSync(one.original, text);
+  const rows = async (t, over = {}) => rowsById((await libraryOn(t, ["library"], over)).line);
+  const LINE = /undefined|Missing|^ · | · $| ·  · /;
+
+  it("reads Deleted for the Original, with no button, and for the Recording once no copy is on this Mac", async () => {
+    const t = setup();
+    const here = video(t, 1);
+    const nowhere = video(t, 2);
+    deleted(t, here);
+    deleted(t, nowhere, { macCopy: false });
+    const before = both(t);
+    const byId = await rows(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    assert.deepEqual(roleOfRow(byId[here.id], "original"), gone("original"));
+    assert.deepEqual([roleOfRow(byId[here.id], "recording").place, whereOf(byId[here.id], "recording")], ["here", "This Mac"], "the Mac's copy is still there");
+    assert.equal(byId[here.id].actions[0].label, "Play");
+    assert.equal(whereOf(byId[nowhere.id], "original"), "Deleted");
+    assert.deepEqual(roleOfRow(byId[nowhere.id], "recording"), gone("recording"));
+    assert.ok(!byId[nowhere.id].actions.some((action) => action.label === "Play"), "nothing to play");
+    for (const row of Object.values(byId)) assert.doesNotMatch(row.line, LINE, row.name);
+    t.done();
+  });
+
+  it("shows a file that is in Original files again where it is, with its size and cloud, and no button of any kind", async () => {
+    const t = setup();
+    const whole = video(t, 1);
+    const online = video(t, 2);
+    for (const one of [whole, online]) {
+      deleted(t, one);
+      putBack(one);
+    }
+    const byId = await rows(t, { isWhole: (path) => path !== online.original });
+    assert.deepEqual(roleOfRow(byId[whole.id], "original"), { role: "original", words: "Original", place: "dropbox", where: "Dropbox", cloud: false, bytes: 10, actions: [] });
+    assert.deepEqual([roleOfRow(byId[online.id], "original").cloud, roleOfRow(byId[online.id], "original").actions], [true, []]);
+    t.done();
+  });
+
+  it("reads Deleted, never Missing, when the record lists it again and only this Mac's note remembers", async () => {
+    const t = setup();
+    const listed = video(t, 1);
+    noteDeleted(t.home, listed.id, { at: STAMP, rev: listed.record.rev + 1 });
+    rmSync(listed.original);
+    rmSync(listed.macCopy);
+    const unmarked = video(t, 2);
+    rmSync(unmarked.original);
+    rmSync(unmarked.macCopy);
+    const byId = await rows(t);
+    assert.deepEqual(roleOfRow(byId[listed.id], "original"), gone("original"));
+    assert.deepEqual(roleOfRow(byId[listed.id], "recording"), gone("recording"));
+    assert.deepEqual([whereOf(byId[unmarked.id], "original"), whereOf(byId[unmarked.id], "recording")], ["Missing", "Missing"], "one not deleted reads as before");
+    t.done();
+  });
+
+  it("has no Original row for a link or a folder in the file's place, or for a look that fails some other way", async () => {
+    const t = setup();
+    const linked = video(t, 1);
+    const folded = video(t, 2);
+    const unseen = video(t, 3);
+    for (const one of [linked, folded, unseen]) deleted(t, one);
+    symlinkSync(unseen.macCopy, linked.original);
+    mkdirSync(folded.original);
+    const lstat = (path) => {
+      if (path === unseen.original) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+      return lstatSync(path, { throwIfNoEntry: false });
+    };
+    const byId = await rows(t, { lstat });
+    for (const one of [linked, folded, unseen]) assert.equal(roleOfRow(byId[one.id], "original"), undefined, one.id);
+    t.done();
+  });
+
+  it("looks at Original files with lstat only for a video deleted on purpose, and reads the note once for the whole list", async () => {
+    const t = setup();
+    const plain = video(t, 1);
+    const one = video(t, 2);
+    deleted(t, one);
+    const two = video(t, 3);
+    deleted(t, two);
+    const asked = [];
+    const lstat = (path) => {
+      asked.push(path);
+      return lstatSync(path, { throwIfNoEntry: false });
+    };
+    const { result, calls } = await watched(() => rows(t, { lstat }), { names: ["readFileSync"] });
+    assert.ok(result[plain.id]);
+    assert.deepEqual(asked.filter((path) => path.includes(`${ORIGINALS_FOLDER}/`)).sort(), [one.original, two.original].sort());
+    assert.equal(calls.filter((call) => call.path === deletedNote(t.home)).length, 1);
+    t.done();
+  });
+
+  it("reads In the Trash for a Recording the Trash took, over Deleted", async () => {
+    const t = setup();
+    const one = video(t, 1);
+    deleted(t, one, { macCopy: false });
+    noteTrashed(t.home, one.id, ["recording"], "2026-12-23T10:00:00-05:00");
+    const byId = await rows(t);
+    assert.deepEqual([whereOf(byId[one.id], "recording"), whereOf(byId[one.id], "original")], ["In the Trash", "Deleted"]);
+    t.done();
+  });
+
+  it("goes by the record's mark alone for a video another Mac keeps", async () => {
+    const t = setup();
+    const laptop = "Sallie's laptop";
+    const there = video(t, 1, { machine: laptop });
+    const back = video(t, 2, { machine: laptop });
+    const unlisted = video(t, 3, { machine: laptop });
+    const noted = video(t, 4, { machine: laptop });
+    const unmarked = video(t, 5, { machine: laptop });
+    for (const one of [there, back, unlisted]) {
+      deleted(t, one, { macCopy: one !== unlisted });
+      forgetDeleted(t.home, one.id);
+    }
+    putBack(back);
+    // This Mac's own note says nothing of another Mac's video.
+    noteDeleted(t.home, noted.id, { at: STAMP, rev: noted.record.rev });
+    for (const one of [noted, unmarked]) rmSync(one.original);
+    const byId = await rows(t);
+    assert.deepEqual([whereOf(byId[there.id], "original"), whereOf(byId[there.id], "recording")], ["Deleted", `On ${laptop}`]);
+    assert.deepEqual([whereOf(byId[back.id], "original"), whereOf(byId[back.id], "recording")], ["Dropbox", `On ${laptop}`]);
+    assert.deepEqual([whereOf(byId[unlisted.id], "original"), whereOf(byId[unlisted.id], "recording")], ["Deleted", "Deleted"]);
+    for (const one of [noted, unmarked]) assert.deepEqual([whereOf(byId[one.id], "original"), whereOf(byId[one.id], "recording")], ["Dropbox", `On ${laptop}`], one.id);
+    for (const one of [there, back, unlisted]) assert.deepEqual(byId[one.id].files.flatMap((file) => file.actions), [], one.id);
+    t.done();
+  });
+
+  it("says Deleted on a gated row too, and names nothing", async () => {
+    const t = setup();
+    const call = video(t, 1, { name: `2026-12-14 ZZCLIENTZZ call (${MAC})`, file: "ZZCLIENTZZ call.mov", kind: "session", answer: { ...ANSWERED, private: "yes" }, label: "Video of 14 Oct, 11:00 (Mac Studio)", session: MARK });
+    deleted(t, call, { macCopy: false });
+    const row = (await rows(t))[call.id];
+    assert.equal(row.gated, true);
+    assert.deepEqual([roleOfRow(row, "original"), roleOfRow(row, "recording")], [gone("original"), gone("recording")]);
+    assert.equal(JSON.stringify(row).includes("ZZCLIENTZZ"), false);
     t.done();
   });
 });

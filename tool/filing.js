@@ -32,7 +32,7 @@ import { isZoomName, namesOf, withoutNames, zoomTimeOf } from "./kinds.js";
 import { gated, gatedAsOf, isLabelled, withShortId } from "./gate.js";
 import { keptOnAMac } from "./where.js";
 // originals.js imports this file, as finish.js does: checkOriginal is a function declaration, bound before any module of the cycle runs.
-import { checkOriginal, keepOthersOnline, oweMissing } from "./originals.js";
+import { checkOriginal, keepOthersOnline, oweMissing, settleDeleted } from "./originals.js";
 // posters.js is in the same cycle: checkPoster is a function declaration too.
 import { checkPoster, owePostersMissing, sweepPosters } from "./posters.js";
 // finish.js, finish-check.js and finish-ended.js each import this file, directly or through detached.js: their names are used only inside functions.
@@ -2009,6 +2009,12 @@ export async function importEpisodes(dir, deps, importOne) {
   for (const video of clearCrashes({ statusFolders: statusReadFolders(episode), machine: episode.machine, ...(deps.alive ? { alive: deps.alive } : {}) })) log(`${named(video, before)}: an import of it on this Mac stopped before it was done, so it is imported again.`);
   // What an import or a hand-off writer that stopped before it owed (or whose owe could not be written) missed is owed here (L6; L3: oweMissing), and the
   // moment L3 reached this Mac is marked at its first run.
+  // Before that, a video whose recording she deleted from Dropbox is marked again where the mark is gone (plan L4c).
+  try {
+    settleDeleted({ episode, clock, log, notify: deps.notify || (() => {}), alive, deps });
+  } catch (e) {
+    log(`Deleted recordings could not be looked at (${e.code || "an error"}).`);
+  }
   try {
     oweMissing({ episode, clock, log });
   } catch (e) {

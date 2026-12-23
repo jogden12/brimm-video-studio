@@ -5,23 +5,26 @@
 // says it is uploaded. Only the release deletes; an upload that finds the hand-off made carries on as the release. A pending written before L3 has no
 // stage and is a release. What is uploaded is noted in this Mac's originals.json, for the library and L4. A session's recording goes as any other does, and
 // only its recording: its transcript, its words and every other file made from it stay where they are. Nothing in Original files is removed because a video
-// is a session. Every notice and log line here names a video by its label (nameIn), never by its name or its file's, which may be a client's; so Dropbox's
+// is a session. A recording she deleted from Dropbox (plan L4c) is copied, listed again and taken off by nothing here, and settleDeleted marks it again at
+// a run's start. Every notice and log line here names a video by its label (nameIn), never by its name or its file's, which may be a client's; so Dropbox's
 // own lines, which name the file and its folder, are not logged from here. The upload, the move and the check are filing.js' pendings of the kind
 // `original`, made by `checkOriginal` under the episode's late-check lock. Nothing goes up into Dropbox (the clone, the put-back) unless BRIMM Video's
 // folder is there and Jason's Dropbox word is current (dropbox-word.js); until then the recording waits on this Mac, with one notice (access.js
 // postOriginalsWaitIfDue). Taking the Mac's copy off needs no word: it uploads nothing. Nothing here makes BRIMM Video's folder or Episodes.
 // This module and filing.js, finish.js and footage.js import each other: every name is used only inside a function, but `checkOriginal`, a function
 // declaration (bound before any module of the cycle runs), which filing.js' CHECKS names at its top level.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { postOriginalsWaitIfDue } from "./access.js";
 import { cloneIn, isWhole, makeOnlineOnly, replaceIn, sameBytes, textWriter, uploadedOf } from "./dropbox.js";
 import { readWordSync, wordCurrent } from "./dropbox-word.js";
-import { acceptRev, isFromPlan, isPart, lastWritten, readEpisode, recordNumbers, undone, writeEpisode } from "./episode.js";
-import { FOLDER_GONE, LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, askAgent, commitOf, thisCheckout, dueAt, fileId, judgeEntry, logTo, putOwnRecordBack, ruleOpts, readEveryPending, readPendingAt, recordHolds, removePending, sameFile, settleReading, writePending } from "./filing.js";
+import { acceptRev, isFromPlan, isPart, lastWritten, localStamp, readEpisode, recordNumbers, undone, writeEpisode } from "./episode.js";
+import { FOLDER_GONE, LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, askAgent, commitOf, thisCheckout, dueAt, fileId, judgeEntry, logTo, putOwnRecordBack, ruleOpts, readEveryPending, readPendingAt, recordHolds, releaseLateCheckLock, removePending, sameFile, settleReading, takeLateCheckLock, writePending } from "./filing.js";
 import { linksOf, matchedSession } from "./finish.js";
 import { partsOf } from "./footage.js";
 import { heldName, withShortId } from "./gate.js";
+import { deletedOnPurpose, isOriginalDeleted, noteDeleted, readDeletedNote, recordingBackWords } from "./deleted-note.js";
+import { isRunning } from "./run.js";
 import { isSessionRecord } from "./library-gate.js";
 import { releaseEpisodeLock, takeEpisodeLock, lockOf, runningRun } from "./detached.js";
 import { episodeFilesFolder, episodeWork, episodesFolder, rootGone, runsFolder, settingsFile, workFolder } from "./settings.js";
@@ -50,6 +53,197 @@ export const listsOriginal = (record) => Boolean(record) && typeof record.video 
 
 /** Whether a record's recording has moved into Original files/: it is kept on a Mac and holds `local.original`, or lists the copy. */
 export const moved = (record) => keptOnAMac(record) && ((typeof record.local.original === "object" && record.local.original !== null) || listsOriginal(record));
+
+/** Whether nothing is at `path`, for certain: a look that fails any other way is no. */
+/** Before a record of the video of `p` ({ id, root }) in `folder` is written (move()'s step 7): a stopped writer's mark is settled, and a held finish's lost
+    record is put back, its number never taken. Gives { read }, the episode read again, or { later } while nothing may be written yet: "mark" when a mark
+    cannot be settled, "record" when the record cannot be believed or a lost one is still owed. */
+function afterEarlierWrites(p, { home, machine, folder = p.folder, read, whole, opts, log }) {
+  const same = (q) => q.id === p.id && q.machine === machine && resolve(String(q.root)) === resolve(String(p.root));
+  for (const q of readEveryPending(home).filter((x) => same(x) && x.reading)) {
+    if (settleReading(q, { home, log }).later) return { later: "mark" };
+  }
+  let now = read;
+  const finals = () => readEveryPending(home).filter((x) => same(x) && x.kind === "final" && x.rev > now.record.rev && (x.copied === true || recordHolds(x, { isWhole: whole }) === true));
+  for (const q of finals()) putOwnRecordBack(q, { isWhole: whole, opts });
+  now = readEpisode(folder);
+  if (!recordReadable(folder, now) || finals().length) return { later: "record" };
+  return { read: now };
+}
+
+const nothingAt = (path) => {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (e) {
+    return e.code === "ENOENT";
+  }
+};
+
+/** Write `next` as the record after `rev` of the episode in `folder`, as move() writes its own (below): through a work folder of this process's own,
+    taken away after. Throws writeEpisode's own codes. */
+function writeMarked({ home, machine, now, deps = {} }, folder, next, rev) {
+  const work = join(runsFolder(home), `originals-${process.pid}-${now()}`);
+  try {
+    return writeEpisode(folder, next, { expectRev: rev, writeText: textWriter({ work, ...ruleOpts(deps) }), writer: { commit: deps.commit || commitOf(thisCheckout()), on: machine }, home });
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/** The record after she deleted its recording from Dropbox (plan L4c): marked `originalDeleted: { at }`, and no longer listing the copy in Original
+    files, nor the recording itself once this Mac's copy is gone for certain (fileProblems excuses that one only while the original is listed, and a
+    listed copy that is there has its size checked). `video` and `local.original` stay, so that it still counts as moved and no upload is owed again. */
+export function writeDeleted(ctx, { folder, name, read, at }) {
+  const { record } = read;
+  const files = { ...record.files };
+  delete files[`${ORIGINALS_FOLDER}/${record.video.file}`];
+  if (nothingAt(join(episodeFilesFolder(ctx.home, name), record.video.file))) delete files[record.video.file];
+  return writeMarked(ctx, folder, { ...record, files, originalDeleted: { at } }, record.rev);
+}
+
+/** Take that back, for a delete that did not happen: the record in force with the listings and the mark `was`, the record before writeDeleted, had. */
+export function writeUndeleted(ctx, { folder, read, was }) {
+  const next = { ...read.record, files: { ...was.files } };
+  if (was.originalDeleted === undefined) delete next.originalDeleted;
+  else next.originalDeleted = was.originalDeleted;
+  return writeMarked(ctx, folder, next, read.record.rev);
+}
+
+/** At a run's start, mark again each video whose recording this Mac's note says she deleted (deleted-note.js; plan L4c), when its record is kept on this
+    Mac and has no mark (Dropbox took it back, an older `resolve` kept the other side, a delete stopped half way, or the id was noted by hand), or still
+    lists this Mac's copy which is gone. A record Dropbox took a change away from is written only when what it took is the mark's own record; otherwise it
+    waits for her next command, and the note alone holds. It deletes nothing, and never throws. A marked record's copy on this Mac is noted kept
+    (noteKept); a file that is in Original files again is said once, by the label. `deps` as the run has them (`clone`, `commit`, `isWhole`). Gives
+    { settled }, the ids whose record it wrote. */
+export function settleDeleted({ episode: { root, machine, home }, clock = Date.now, log = () => {}, notify = () => {}, alive = isRunning, deps = {} }) {
+  const settled = [];
+  const HELD = Symbol("held");
+  const failed = (who, e) => log(`${who}: its deleted recording could not be settled (${(e && e.code) || "an error"}). The launch agent tries again at its next run.`);
+  try {
+    const noted = readDeletedNote(home).videos;
+    if (!Object.keys(noted).length) return { settled };
+    // Whatever is in this Mac's work folder, and only a folder that alone holds the id (as app-only.js videoOf has it).
+    const found = new Map();
+    for (const name of readdirSync(episodesFolder(root))) {
+      if (name.startsWith(".")) continue;
+      try {
+        const id = readEpisode(join(episodesFolder(root), name)).record?.id;
+        if (id !== undefined && Object.hasOwn(noted, id)) found.set(id, [...(found.get(id) || []), name]);
+      } catch (e) {
+        // One that cannot be read holds no id that can be told.
+      }
+    }
+    for (const [id, names] of found) {
+      if (names.length !== 1) continue;
+      try {
+        if (settleOne(id, names[0], noted[id] || {})) settled.push(id);
+      } catch (e) {
+        failed(`a video (${id.slice(-6)})`, e);
+      }
+    }
+  } catch (e) {
+    failed("a video", e);
+  }
+  return { settled };
+
+  /** Whether the record of `id` was written. `entry` is the note's. */
+  function settleOne(id, name, entry) {
+    const folder = join(episodesFolder(root), name);
+    let read = readEpisode(folder);
+    const usable = (r) => recordReadable(folder, r) && r.record.id === id && keptOnAMac(r.record) && r.record.local.on === machine && Boolean(r.record.video) && typeof r.record.video.file === "string" && r.record.video.file !== "";
+    if (!usable(read)) return false;
+    const who = nameIn(read.record);
+    const file = read.record.video.file;
+    const mine = join(episodeFilesFolder(home, name), file);
+    /** Why the record is to be written: it has no mark, or it still lists this Mac's copy, gone for certain. */
+    const toWrite = (record) => {
+      if (!isOriginalDeleted(record)) return true;
+      if ((record.files || {})[file] === undefined) return false;
+      try {
+        lstatSync(mine);
+      } catch (e) {
+        if (e.code === "ENOENT") return true;
+        log(`${who}: this Mac's copy of its recording could not be looked at (${e.code || "an error"}), so it stays listed.`);
+      }
+      return false;
+    };
+    let wrote = null;
+    if (toWrite(read.record)) {
+      wrote = underLocks(name, () => write(id, name, folder, read, who, (again) => usable(again) && toWrite(again.record)));
+      // A lock held is a Delete or another writer at work: nothing of this video is written or said until the next run.
+      if (wrote === HELD) return false;
+    }
+    const record = wrote || readEpisode(folder).record;
+    let next = wrote ? { at: record.originalDeleted.at, rev: wrote.rev, back: entry.back } : null;
+    if (isOriginalDeleted(record)) {
+      try {
+        const kept = readOriginalsNote(home).kept[id];
+        if (lstatSync(mine).isFile() && !stillKept(kept, mine, clock())) noteKept(home, id, mine);
+      } catch (e) {
+        if (e.code !== "ENOENT") log(`${who}: its copy on this Mac could not be noted as kept (${e.code || "an error"}).`);
+      }
+    }
+    const look = () => {
+      try {
+        return lstatSync(join(folder, ORIGINALS_FOLDER, file)).isFile();
+      } catch (e) {
+        return e.code === "ENOENT" ? false : null;
+      }
+    };
+    const base = next || { at: entry.at, rev: entry.rev, back: entry.back };
+    const there = look();
+    if (there === true && !entry.back) {
+      // Said under the locks, and asked again there: a Delete holds them while its note is written and the file is still there. One held: the next run.
+      const said = underLocks(name, () => {
+        if (look() !== true || !Object.hasOwn(readDeletedNote(home).videos, id)) return false;
+        log(`${who}: a file is in Original files again, though its recording was deleted from Dropbox.`);
+        notify(recordingBackWords(who));
+        noteDeleted(home, id, { ...base, back: localStamp(new Date(clock())) });
+        return true;
+      });
+      if (said === true) return Boolean(wrote);
+    } else if (there === false && entry.back) next = { ...base, back: undefined };
+    if (next) noteDeleted(home, id, next);
+    return Boolean(wrote);
+  }
+
+  /** What `fn` gives, under the episode's lock and the late check's; HELD when either is another's. */
+  function underLocks(name, fn) {
+    mkdirSync(episodeWork(home, name), { recursive: true });
+    const took = takeEpisodeLock(lockOf(home, name), ORIGINALS_COMMAND, alive);
+    if (!took.taken) return HELD;
+    let late = null;
+    try {
+      late = takeLateCheckLock(home, name, ORIGINALS_COMMAND, alive);
+      return late ? fn() : HELD;
+    } finally {
+      if (late) releaseLateCheckLock(late);
+      releaseEpisodeLock(lockOf(home, name), took.text);
+    }
+  }
+
+  /** The marked record written over the one read, under those locks: the record written, or null when it was not. */
+  function write(id, name, folder, read, who, wanted) {
+    // Asked again now that the locks are held: a Delete that failed has taken its note back, and marks nothing.
+    const entry = readDeletedNote(home).videos[id];
+    if (entry === undefined) return null;
+    const whole = deps.isWhole || isWhole;
+    const after = afterEarlierWrites({ id, root, folder }, { home, machine, read, whole, opts: ruleOpts({ ...deps, log }), log });
+    if (after.later) return null;
+    const { record } = after.read;
+    if (!wanted(after.read)) return null;
+    // A change Dropbox took back waits for her command, unless what it took is the mark's own record and no other.
+    if (undone(record, home) && !(lastWritten(home, id) === entry.rev && record.rev === entry.rev - 1)) {
+      log(`${who}: Dropbox undid a change to it, so it is marked as deleted again only after her next command, which says what was undone.`);
+      return null;
+    }
+    const at = isOriginalDeleted(record) ? record.originalDeleted.at : typeof entry.at === "string" ? entry.at : localStamp(new Date(clock()));
+    const wrote = writeDeleted({ home, machine, now: clock, deps: { ...deps, log } }, { folder, name, read: after.read, at });
+    log(`${who}: its recording was marked as deleted from Dropbox again.`);
+    return wrote;
+  }
+}
 
 /** How every notice and log line here names the video of `record`: by its label with its short id (gate.js heldName, withShortId), or as "a video (<short id>)" for
     want of a label. Never by its name or its file's: a session's own chosen name may be a client's. */
@@ -198,7 +392,7 @@ export function releaseOriginals(ctx, { folder, record }, { ask = true } = {}) {
   let waiting = false;
   for (const one of originalsOf(ctx, { folder, record })) {
     try {
-      if (!onThisMac(ctx.home, one)) continue;
+      if (!onThisMac(ctx.home, one) || deletedOnPurpose(ctx.home, one.record)) continue;
       const p = readPendingAt(ctx.home, pendingFile(one.record.id));
       if (p !== null) {
         if (stageOf(p) === "upload" && Number.isFinite(p.lookUntil) && p.lookUntil <= ctx.now()) waiting = true;
@@ -258,6 +452,7 @@ export function oweMissing({ episode: { root, machine, home }, clock = Date.now,
   const now = clock();
   const from = startMark(home, now);
   const kept = readOriginalsNote(home).kept;
+  const deleted = readDeletedNote(home);
   let names;
   try {
     names = readdirSync(workFolder(home));
@@ -276,7 +471,8 @@ export function oweMissing({ episode: { root, machine, home }, clock = Date.now,
       const record = read.record;
       if (!record || read.newer || !keptOnAMac(record) || record.local.on !== machine || !record.video || typeof record.video.file !== "string" || !record.video.file) continue;
       const one = { name, folder, record };
-      if (!onThisMac(home, one)) continue;
+      // A recording she deleted from Dropbox is owed neither (plan L4c).
+      if (!onThisMac(home, one) || deletedOnPurpose(home, record, deleted)) continue;
       if (readPendingAt(home, pendingFile(record.id)) !== null) continue;
       const isMoved = moved(record);
       // (b) The release, owed by the video's hand-off: for a part, its plan's video's. A video made from a plan releases its parts, never its own recording.
@@ -339,7 +535,8 @@ export function keepOthersOnline({ episode: { root, machine }, isWhole: whole = 
     try {
       const read = readEpisode(folder);
       record = read.record;
-      if (!record || read.newer || !keptOnAMac(record) || record.local.on === machine || !listsOriginal(record)) continue;
+      // One she deleted from Dropbox is listed no more (plan L4c); a file of it that is there again is still asked for.
+      if (!record || read.newer || !keptOnAMac(record) || record.local.on === machine || !(listsOriginal(record) || isOriginalDeleted(record))) continue;
       if (!(isSessionRecord(record) || linked().sessionsBeside(record, folder).length > 0 || matchedSession(linked(), record, { folder }))) continue;
       ours = true;
       const copy = join(folder, ORIGINALS_FOLDER, record.video.file);
@@ -487,6 +684,12 @@ export function checkOriginal(p, deps) {
   let read = readEpisode(p.folder);
   if (unreadable(read)) return wait(recordLater);
   shown = nameIn(read.record);
+  // A recording she deleted from Dropbox (plan L4c) is copied, listed again and taken off by nothing: asked after each read of the record.
+  const purposed = (record) => deletedOnPurpose(home, record);
+  const deletedByHer = () => {
+    if (putAway()) log(`${shown}: its recording was deleted from Dropbox on purpose, so nothing is copied into Original files or taken off this Mac.`);
+  };
+  if (purposed(read.record)) return deletedByHer();
   // 3. A session's recording goes as any other's does: the gate is not asked.
   const ours = () => {
     const mine = statSync(from, { throwIfNoEntry: false });
@@ -524,16 +727,12 @@ export function checkOriginal(p, deps) {
     const took = takeEpisodeLock(lockOf(home, p.name), ORIGINALS_COMMAND, alive);
     if (!took.taken) return putOff();
     try {
-      // 7. Earlier writes: a stopped writer's mark is settled before this one writes; a held finish's lost record is put back, and its number never taken.
-      const same = (q) => q.id === p.id && q.machine === machine && resolve(String(q.root)) === resolve(String(p.root));
-      for (const q of readEveryPending(home).filter((x) => same(x) && x.reading)) {
-        if (settleReading(q, { home, log }).later) return wait(`${who}: its check waits: a write stopped while it put its files in, and the episode's record cannot be read now. It is looked at again later.`);
-      }
-      const finals = () => readEveryPending(home).filter((x) => same(x) && x.kind === "final" && x.rev > read.record.rev && (x.copied === true || recordHolds(x, { isWhole: whole }) === true));
-      for (const q of finals()) putOwnRecordBack(q, { isWhole: whole, opts });
-      read = readEpisode(p.folder);
-      if (unreadable(read)) return wait(recordLater);
-      if (finals().length) return wait(recordLater);
+      // 7. Earlier writes are settled first (afterEarlierWrites).
+      const after = afterEarlierWrites(p, { home, machine, read, whole, opts, log });
+      if (after.later === "mark") return wait(`${who}: its check waits: a write stopped while it put its files in, and the episode's record cannot be read now. It is looked at again later.`);
+      if (after.later) return wait(recordLater);
+      read = after.read;
+      if (purposed(read.record)) return deletedByHer();
       // 8. A change Dropbox undid waits for her command, unless it is this move's own record.
       if (undone(read.record, home)) {
         if (Number.isInteger(p.rev) && lastWritten(home, p.id) === p.rev) acceptRev(home, p.id, read.record.rev);
@@ -688,6 +887,7 @@ export function checkOriginal(p, deps) {
       if (unreadable(latest)) return wait(recordLater);
       // The record in force still lists the copy at the move's bytes: if Dropbox lost the move's record meanwhile, nothing is taken off; the copy is owed again.
       const L = latest.record;
+      if (purposed(L)) return deletedByHer();
       if (L.files[rel] !== e.bytes || !(typeof L.local === "object" && L.local !== null && typeof L.local.original === "object" && L.local.original !== null)) {
         writePending(home, { ...base(p), owed: true, lastCopy: clock() });
         log(`${shown}: the record no longer lists its copy in Original files, so it is listed again.`);

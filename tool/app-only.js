@@ -72,15 +72,22 @@ export const FILES_WORDS = Object.freeze({
     these: "These go to the Trash:",
     copy: (size) => `The copy for HyperFrames, ${size}`,
     recording: (size) => `The recording, ${size}. Its original stays in Dropbox.`,
+    /** `recording` and the three `stays`, when she deleted the recording from Dropbox and no original is seen there: none is claimed (plan L4c). */
+    "recording-gone": (size) => `The recording, ${size}.`,
     rough: (size) => `The rough cut, ${size}`,
     words: (size) => `Claude's working files, ${size}`,
     stays: "The record and the original in Dropbox stay.",
     "stays-final": "The record, the final video and the original in Dropbox stay.",
     "stays-handoff": "The record, the hand-off and the original in Dropbox stay.",
+    "stays-gone": "The record stays.",
+    "stays-final-gone": "The record and the final video stay.",
+    "stays-handoff-gone": "The record and the hand-off stay.",
     projects: "Its HyperFrames projects stay too.",
     "reel-kit": "Its Reel Kit edits stay too.",
     captions: "Its captions and Claude's notes stay on this Mac.",
     warning: "To edit it again, you would need these files back from the Trash.",
+    /** Beside it, when she deleted the recording from Dropbox and this Mac's copy is the last of it (plan L4c). */
+    "last-copy": "This is the last copy of the recording.",
     done: (name, size) => `${name}: ${size} moved to the Trash. Empty the Trash to get the room back.`,
     nothing: (name) => `There is nothing of ${name} to move to the Trash on this Mac.`,
     "only-copy": (name) => `The only copy of the recording of ${name} may be on this Mac, so nothing was moved.`,
@@ -91,6 +98,29 @@ export const FILES_WORDS = Object.freeze({
     partial: (name) => `Something went wrong with the files of ${name}. Ask Jason.`,
     /** The folder the files go into, in the Trash: `n` from 2 when the names before it are taken. */
     folder: (name, n = 1) => `${name}, from BRIMM Video Studio${n === 1 ? "" : ` ${n}`}`
+  }),
+  // Delete from Dropbox…: dropdelete.js look and take. `size` as above. The first sentences of the dialog stand by the codes of what they say.
+  dropdelete: Object.freeze({
+    title: (name) => `Delete the recording of ${name} from Dropbox?`,
+    button: "Delete",
+    first: (size) => `This deletes the recording (${size}) from Dropbox.`,
+    gone: (size) => `The recording (${size}) is already gone from Dropbox. Delete keeps Studio from putting it back.`,
+    here: "A copy stays on this Mac.",
+    none: "No other copy is left.",
+    "cant-tell": "Studio can't tell whether another copy is left.",
+    history: "An older copy stays in Dropbox, in this video's history. Ask Jason about that one.",
+    rest: "Other files of this video stay in Dropbox. Ask Jason about those.",
+    "to-post": "This recording is the video you post. With no copy left, there is nothing to post.",
+    last: "Dropbox keeps deleted files for a while; after that it is gone.",
+    deleted: (name) => `The recording of ${name} is deleted from Dropbox.`,
+    uploading: (name) => `Studio hasn't finished putting the recording of ${name} into Dropbox. Try again later. If it still says this tomorrow, ask Jason.`,
+    "not-uploaded": (name) => `Dropbox hasn't said the recording of ${name} is uploaded, so nothing was deleted. Check that Dropbox is running, then try again.`,
+    changed: (name) => `The recording of ${name} changed while you were looking. Nothing was deleted. Try again.`,
+    failed: (name) => `Couldn't delete the recording of ${name}. It is still in Dropbox.`,
+    partial: (name) => `The recording of ${name} couldn't be deleted and is still in Dropbox. Try again. If it says this again, ask Jason.`,
+    /** For `failed` and `partial` of a file that was already gone at the look, which may not be said to be still in Dropbox: the window's own line. */
+    unfinished: "That didn't finish. Ask Jason.",
+    nothing: (name) => `No recording of ${name} is in Dropbox.`
   }),
   "at-work": atWorkWords,
   missing: (name) => `That file of ${name} isn't where Studio left it. Ask Jason.`,
@@ -103,14 +133,16 @@ const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 // --- appMain: the entry point ---
 
 /** Whether a script may not run: it runs under Claude, by the one rule add.js asks too (under-claude.js), or that cannot be told. The process table is
-    read once, here, and given to that rule, which lets a command through when the table cannot be read; here that refuses. In the open lock's sandbox
+    read once, here, its chain up from this process given to `saw`, and the table given to that rule, which lets a command through when the table cannot be read; here that refuses. In the open lock's sandbox
     `ps` cannot be run, and a command can take CLAUDECODE out of its own environment. A table in which this process's chain does not lead up to launchd
     tells no more: a claude above the gap would not be seen. */
-function claudeOrUntold(env, deps) {
+function claudeOrUntold(env, deps, saw = () => {}) {
   let told = true;
   const ps = () => {
     const table = (deps.ps || readProcesses)();
-    told = typeof table === "string" && chainUp(processTable(table), deps.pid !== undefined ? deps.pid : process.pid).at(-1)?.pid === 1;
+    const chain = typeof table === "string" ? chainUp(processTable(table), deps.pid !== undefined ? deps.pid : process.pid) : [];
+    told = chain.at(-1)?.pid === 1;
+    saw(chain);
     return table;
   };
   try {
@@ -164,9 +196,11 @@ function stopperOf() {
     A line {"cancel":true}, the end of stdin or an error on it, SIGTERM and SIGINT each set it, and what the script then says is the verb's. One that
     comes before any request ends the script with the code "stopped", and an update under way with "updating" and busy.js's own line, neither starting
     the verb; a verb marked `one` is answered for with {"files":1,"error":{"code","words"}}.
+    `refuses({ chain, env, home })`, when a script gives it, is asked after all of those and before stdin is read: true, or a throw, ends it 2 with nothing
+    said, so that a script may refuse more than every script does (dropdelete.js). `chain` is this process's, from itself up to launchd.
     `home` is Studio's home (home.js studioHome of `env` when not given); `deps` are a test's stand-ins: `ps`, `pid` and `signals` here, contextFor's,
     and the verb's own. A script ends as add.js does: isMain, the code to process.exitCode, and stdin destroyed. */
-export async function appMain(argv, { verbs, home, env = process.env, stdin = process.stdin, stdout = process.stdout, deps = {} } = {}) {
+export async function appMain(argv, { verbs, refuses, home, env = process.env, stdin = process.stdin, stdout = process.stdout, deps = {} } = {}) {
   // Set before anything is awaited, as add.js sets its own: a SIGTERM that comes later is a stop, not the end of the process.
   const stop = stopperOf();
   const signals = deps.signals || process;
@@ -176,10 +210,20 @@ export async function appMain(argv, { verbs, home, env = process.env, stdin = pr
   // Left on once it ends: a pipe's EPIPE comes after the write that met it, which may be the last.
   if (typeof stdout.on === "function") stdout.on("error", () => {});
   try {
-    if (claudeOrUntold(env, deps)) return 2;
+    let chain = [];
+    if (claudeOrUntold(env, deps, (seen) => (chain = seen))) return 2;
     if (home === undefined && homeRefusal(env)) return 2;
     const at = home === undefined ? studioHome(env) : home;
     if (typeof at !== "string" || !isAbsolute(at)) return 2;
+    if (refuses) {
+      let refused = true;
+      try {
+        refused = refuses({ chain, env, home: at });
+      } catch (e) {
+        // One that cannot be asked refuses.
+      }
+      if (refused !== false) return 2;
+    }
     const verb = argv.length === 1 && Object.hasOwn(verbs, argv[0]) ? verbs[argv[0]] : null;
     if (!verb) return 2;
     return await runVerb(verb, { home: at, env, stdin, stdout, deps, stop });

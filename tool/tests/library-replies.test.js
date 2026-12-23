@@ -267,6 +267,27 @@ describe("the library's replies, on the approval list", () => {
     for (const form of runnable) assert.ok(forms.has(form), `${form} was run`);
   });
 
+  it("says only lines of the list of a recording she deleted from Dropbox, gone and back (plan L4c)", async () => {
+    const t = setup();
+    const found = keptHere(t, { originalDeleted: { at: "2026-10-20T12:00:00-05:00" } });
+    rmSync(found.recording);
+    const deps = depsOf(t);
+    const said = new Set();
+    for (const back of [false, true]) {
+      if (back) {
+        mkdirSync(join(found.folder, "Original files"), { recursive: true });
+        writeFileSync(join(found.folder, "Original files", "Kept here.mov"), "v".repeat(300));
+      }
+      for (const form of [["reveal", "e-20261214-c10014", "recording"], ["reveal", "e-20261214-c10014", "original"], ["which", "e-20261214-c10014", "--copy-only"], ["app", "e-20261214-c10014"]]) {
+        const got = await reply(deps, [...form, "--json"]);
+        assert.deepEqual(offList(form, got, ["Kept here"]), []);
+        for (const line of got.words) said.add(line);
+      }
+    }
+    assert.equal(said.size, 2, [...said].join("\n"));
+    t.done();
+  });
+
   it("says only lines of the list from Free up space, whichever way it ends (plan L4b, Task 1)", async () => {
     const heard = new Set();
     const TOOK = Date.parse("2026-10-20T14:00:00-05:00");

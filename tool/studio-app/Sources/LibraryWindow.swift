@@ -298,8 +298,8 @@ final class LibraryKeys {
 /// that shows it, and the window is drawn into library-pictures/<key>-<light|dark>.png. With library/job too, download or online (a job
 /// that asks no folder), that job is started on the row, and the window is drawn into library-pictures/<job>-<light|dark>.png once it
 /// has said a step, or at once for one that says none, or once it has ended without either. The stand-in cloud.js answers it by the
-/// scenario files/scenario. With library/job trash, the look is started on the row as Move to Trash… starts it, and once the sheet is up
-/// it is drawn alone into library-pictures/<files scenario>-sheet-<light|dark>.png; its button is never chosen.
+/// scenario files/scenario. With library/job trash or dropdelete, the look is started on the row as its button starts it, and once the
+/// sheet is up it is drawn alone into library-pictures/<files scenario>-sheet-<light|dark>.png; its button is never chosen.
 final class LibraryPictures {
     private let window: NSWindow
     private let model: AppModel
@@ -396,8 +396,8 @@ final class LibraryPictures {
             drawSoon(as: "\(row.key)-\(appearance).png", after: 1.5)
             return
         }
-        if job == .trash {
-            drawTrashSheet(on: id)
+        if job.looksFirst {
+            drawFilesSheet(job, on: id)
             return
         }
         let name = "\(job.rawValue)-\(appearance).png"
@@ -410,9 +410,9 @@ final class LibraryPictures {
         model.startFiles(job, on: id)
     }
 
-    /// The Trash's sheet for the video `id`, drawn a moment after its look has given it. Nothing is moved.
-    private func drawTrashSheet(on id: String) {
-        model.$trashSheet.first(where: { $0 != nil }).sink { [weak self] _ in
+    /// The sheet of `job` for the video `id`, drawn a moment after its look has given it. Nothing is taken.
+    private func drawFilesSheet(_ job: FilesJob, on id: String) {
+        model.$filesSheet.first(where: { $0 != nil }).sink { [weak self] _ in
             guard let self else { return }
             self.watching.removeAll()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -420,7 +420,7 @@ final class LibraryPictures {
                 write(frame, as: "\(filesScenario)-sheet-\(appearance).png")
             }
         }.store(in: &watching)
-        model.startTrashLook(on: id)
+        model.startLook(job, on: id)
     }
 
     /// The sheet the window holds, alone; then, for progress and failed, the Add that makes their rows.

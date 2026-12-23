@@ -356,7 +356,8 @@ describe("what Studio doesn't do", () => {
     assert.equal(notHereLine("session-out"), "A session stays off HeyGen and Higgsfield to keep clients private.");
     assert.equal(notHereLine("opusclip"), 'OpusClip isn\'t used anymore. Reels are made here: say "Show me the Reels".');
     assert.equal(notHereLine("change-studio"), "That's Jason's to change. Tell him what you'd like.");
-    assert.equal(notHereLine("delete"), "That isn't ready yet. Ask Jason.");
+    // Deleting a video is the window's (plan L4c, Task 7): her guide lists each line bare, so this one names what it is about.
+    assert.equal(notHereLine("delete"), "To delete a video, use the library window: choose the video. Delete from Dropbox… takes its recording out of Dropbox; Move to Trash… takes this Mac's files.");
     assert.deepEqual(NOT_HERE.find((n) => n.key === "delete").asks, ["delete a video"]);
     // Archiving is the library window's (plan L4a): the chat never does it.
     assert.equal(notHereLine("archive"), "Archive it in the library window: choose the video, then Archive.");
@@ -364,7 +365,7 @@ describe("what Studio doesn't do", () => {
     // Freeing space is the library window's too (plan L4b, Task 8): the chat never runs `free`.
     assert.equal(notHereLine("free"), "Do it in the library window: choose the video, then Free up space.");
     assert.deepEqual(NOT_HERE.find((n) => n.key === "free").asks, ["free up space"]);
-    // And so is the Trash (plan L4b, Task 13): the chat never runs trash.js, and deleting a video stays not ready.
+    // And so is the Trash (plan L4b, Task 13): the chat never runs trash.js.
     assert.equal(notHereLine("trash"), "Do it in the library window: choose the video, then Move to Trash….");
     assert.deepEqual(NOT_HERE.find((n) => n.key === "trash").asks, ["put a video in the Trash"]);
     assert.equal(notHereLine("nope"), null);

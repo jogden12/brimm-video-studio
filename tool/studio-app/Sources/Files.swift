@@ -1,12 +1,12 @@
-// The jobs a row offers that only the app runs: Download, Keep in the cloud only, Copy to… and Move to Trash… (library window design
-// 5.11, plan L4b Tasks 7 and 12). Here are the command and the request of each, the lines their scripts print, the look that makes the
-// Trash's sheet, and what the foot says while one is under way. It imports only Foundation, so studio-check is compiled from it and
-// node's tests drive it.
+// The jobs a row offers that only the app runs: Download, Keep in the cloud only, Copy to…, Move to Trash… and Delete from Dropbox…
+// (library window design 5.11, plan L4b Tasks 7 and 12, plan L4c Task 5). Here are the command and the request of each, the lines
+// their scripts print, the look that makes the sheet the last two ask with, and what the foot says while one is under way. It imports
+// only Foundation, so studio-check is compiled from it and node's tests drive it.
 import Foundation
 
 /// One job a row offers, named as library.js FILES_JOBS names it. This is the only place a job's script and verb are written.
 enum FilesJob: String {
-    case download, online, copyOriginal = "copy-original", copyFinal = "copy-final", trash
+    case download, online, copyOriginal = "copy-original", copyFinal = "copy-final", trash, dropdelete
 
     /// The script of Studio's tool folder that does it.
     var script: String {
@@ -14,6 +14,7 @@ enum FilesJob: String {
         case .download, .online: return "cloud.js"
         case .copyOriginal, .copyFinal: return "copyout.js"
         case .trash: return "trash.js"
+        case .dropdelete: return "dropdelete.js"
         }
     }
 
@@ -23,7 +24,7 @@ enum FilesJob: String {
         case .download: return "down"
         case .online: return "online"
         case .copyOriginal, .copyFinal: return "copy"
-        case .trash: return "take"
+        case .trash, .dropdelete: return "take"
         }
     }
 
@@ -32,7 +33,7 @@ enum FilesJob: String {
         switch self {
         case .copyOriginal: return "original"
         case .copyFinal: return "final"
-        case .download, .online, .trash: return nil
+        case .download, .online, .trash, .dropdelete: return nil
         }
     }
 
@@ -40,19 +41,23 @@ enum FilesJob: String {
     var needsFolder: Bool { what != nil }
 
     /// Whether its script hears a Stop. Keep in the cloud only does not: it waits on Dropbox in one call, and hears nothing meanwhile.
-    /// Nor does a move to the Trash once it has begun: it is a handful of renames, so no Stop is offered for it.
-    var hearsStop: Bool { self != .online && self != .trash }
+    /// Nor does a move to the Trash or a delete once it has begun: each is soon over, so no Stop is offered for it.
+    var hearsStop: Bool { self != .online && !looksFirst }
+
+    /// Whether the window asks its script what it would do first, shows that in the sheet, and runs it only on the sheet's button: Move
+    /// to Trash… and Delete from Dropbox….
+    var looksFirst: Bool { self == .trash || self == .dropdelete }
 }
 
-/// Whether the app's quit waits for `job` to end rather than asks it to stop: a move to the Trash, which is soon over.
-func quitWaits(for job: FilesJob) -> Bool { job == .trash }
+/// Whether the app's quit waits for `job` to end rather than asks it to stop: a move to the Trash or a delete, which is soon over.
+func quitWaits(for job: FilesJob) -> Bool { job.looksFirst }
 
-/// The longest `job` may be waited for, in seconds: a look of the Trash, a take, and the quit that waits for a take. A look or a take
-/// that never answers, on a drive that slept or Dropbox not answering, would else hold the button, the drops and the quit for good.
-/// Nil for every other job, which may rightly take long.
-func filesLimit(for job: FilesJob) -> Double? { job == .trash ? 120 : nil }
+/// The longest `job` may be waited for, in seconds: the look of a move to the Trash or a delete, and the quit that waits for its take. A look
+/// that never answers, on a drive that slept or Dropbox not answering, would else hold the button and the drops for good, and a take the
+/// quit. A take that never answers while the app stays open is not given up. Nil for every other job, which may rightly take long.
+func filesLimit(for job: FilesJob) -> Double? { job.looksFirst ? 120 : nil }
 
-/// Whether a files job, or Move to Trash…'s look, may start: only while no job runs, no look runs and no sheet is up, so that no sheet
+/// Whether a files job, or a look, may start: only while no job runs, no look runs and no sheet is up, so that no sheet
 /// ever opens over a job.
 func filesMayStart(running: Bool, looking: Bool, sheet: Bool) -> Bool { !running && !looking && !sheet }
 
@@ -63,7 +68,7 @@ func filesCommand(app: String, dev: Bool, checkout: String?, job: FilesJob) -> C
 }
 
 /// The one line `job`'s script reads: the video's id, and for a copy what to copy and the folder `to` she chose. Nil for an id that is
-/// not one, or for a copy with no whole path of a folder. For the Trash it is what `look` reads; `take` reads trashRequest's.
+/// not one, or for a copy with no whole path of a folder. For a job that looks first it is what `look` reads; `take` reads takeRequest's.
 func filesRequest(job: FilesJob, id: String, to: String?) -> String? {
     guard isWord(id) else { return nil }
     var request = ["id": id]
@@ -99,34 +104,38 @@ func readFilesLine(_ line: String) -> FilesLine? {
     }
 }
 
-// MARK: Move to Trash…
+// MARK: The look and its sheet: Move to Trash… and Delete from Dropbox…
 
-/// The command line of trash.js look, which says what of a video would go to the Trash, routed as the jobs are (filesCommand).
-func trashLookCommand(app: String, dev: Bool, checkout: String?) -> Command? {
-    studioScript(app: app, dev: dev, checkout: checkout, script: FilesJob.trash.script, arguments: ["look"])
+/// The command line of `job`'s look, which says what of a video the job would take, routed as the jobs are (filesCommand). Nil for a
+/// job with no look.
+func filesLookCommand(app: String, dev: Bool, checkout: String?, job: FilesJob) -> Command? {
+    guard job.looksFirst else { return nil }
+    return studioScript(app: app, dev: dev, checkout: checkout, script: job.script, arguments: ["look"])
 }
 
-/// What trash.js look said: the sheet's words, and the keys of what would go, which the window never shows and sends back to take.
-struct TrashLook: Equatable {
+/// What a look said (trash.js look, dropdelete.js look): the sheet's words, and the keys of what would go, which the window never shows
+/// and sends back to take.
+struct SheetLook: Equatable {
     let title: String
-    /// What goes to the Trash, the line that says so first, and then one line for each kind of file.
+    /// What the job would take, a line each.
     let list: [String]
     let stays: String
-    /// Said only of an archived video.
+    /// What she should know before she chooses the button, when there is something.
     let warning: String?
     let button: String
     let keys: [String]
 }
 
-/// The sheet of one video's look: the video's id, and what was said of it.
-struct TrashSheet: Equatable {
+/// The sheet of one video's look: the video's id, the job that asked, and what was said of it.
+struct FilesSheet: Equatable {
     let id: String
-    let look: TrashLook
+    let job: FilesJob
+    let look: SheetLook
 }
 
-/// The sheet `line`, trash.js look's answer, makes; nil for one of another version or that lacks any of the words the sheet shows or
-/// the keys take needs.
-func readTrashLook(_ line: String) -> TrashLook? {
+/// The sheet `line`, a look's answer, makes; nil for one of another version or that lacks any of the words the sheet shows or the keys
+/// take needs.
+func readSheetLook(_ line: String) -> SheetLook? {
     guard let object = objectOf(line) else { return nil }
     let f = LineFields(object: object)
     guard f.int("files") == 1,
@@ -136,19 +145,19 @@ func readTrashLook(_ line: String) -> TrashLook? {
         let button = f.string("button"), !button.isEmpty,
         let keys = object["keys"] as? [String], !keys.isEmpty, keys.allSatisfy(isWord)
     else { return nil }
-    return TrashLook(title: title, list: list, stays: stays, warning: f.string("warning"), button: button, keys: keys)
+    return SheetLook(title: title, list: list, stays: stays, warning: f.string("warning"), button: button, keys: keys)
 }
 
 /// What follows a look: its sheet, or the words for the foot.
-enum TrashOutcome: Equatable {
-    case sheet(TrashLook)
+enum SheetOutcome: Equatable {
+    case sheet(SheetLook)
     case say(String)
 }
 
 /// The sheet of `line`, the look's one line, or its refusal's words; that it didn't finish when the script said nothing it can read.
-func trashOutcome(_ line: String?) -> TrashOutcome {
+func sheetOutcome(_ line: String?) -> SheetOutcome {
     guard let line else { return .say(LibraryWords.filesFailed) }
-    if let look = readTrashLook(line) { return .sheet(look) }
+    if let look = readSheetLook(line) { return .sheet(look) }
     if let object = objectOf(line), LineFields(object: object).int("files") == 1,
         let error = object["error"] as? [String: Any], let words = LineFields(object: error).string("words"), !words.isEmpty {
         return .say(words)
@@ -156,9 +165,8 @@ func trashOutcome(_ line: String?) -> TrashOutcome {
     return .say(LibraryWords.filesFailed)
 }
 
-/// The one line trash.js take reads: the video's id and the keys its look gave. Nil for an id or a key that is not a plain word, or no
-/// keys.
-func trashRequest(id: String, keys: [String]) -> String? {
+/// The one line a take reads: the video's id and the keys its look gave. Nil for an id or a key that is not a plain word, or no keys.
+func takeRequest(id: String, keys: [String]) -> String? {
     guard isWord(id), !keys.isEmpty, keys.allSatisfy(isWord) else { return nil }
     let request: [String: Any] = ["id": id, "keys": keys]
     guard let data = try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys, .withoutEscapingSlashes]) else { return nil }
