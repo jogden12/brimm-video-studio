@@ -55,23 +55,18 @@ const WELL = new Set(["done", "here", "cloud"]);
     verb's own line in FILES_WORDS, or the line any verb says ("at-work", "missing", "not-now"). */
 const answerOf = (verb, code, name) => ({ ok: WELL.has(code), code, words: (FILES_WORDS[verb][code] ?? FILES_WORDS[code])(name) });
 
-/** `node cloud.js down`: bring the original of the video `request.id` down from Dropbox. Answers { ok, code, words }: "done", or "here" when it is on
-    this Mac already, else "not-now" (app-only.js mayUse: a private video, another Mac's, …), "missing" (originalOf), "room", "failed" or "stopped".
-    A stop sends the reader SIGTERM. It says how far it has got at 0 bytes, at the end, and in between at most every PROGRESS_BYTES. */
-async function down({ ctx, request, tell, stop, deps }) {
-  const answer = (code, name) => answerOf("down", code, name);
-  const video = videoOf(ctx, request.id);
-  if (mayUse(ctx, video)) return answer("not-now", video.name);
-  const original = originalOf(ctx, video);
-  if (original.code) return answer(original.code, video.name);
-  const { path, bytes } = original;
-  if (ctx.isWhole(path)) return answer("here", video.name);
+/** Bring down from Dropbox the file at `path`, `bytes` long, that is not whole on this Mac: down, and Copy to… (copyout.js) before it copies such a
+    file. It asks first for room on the file's disk, what it takes and ROOM_SPARE, then says how far it has got at 0 bytes, at the end, and in between
+    at most every PROGRESS_BYTES, and a stop sends the reader SIGTERM. It gives "room", "failed" (the disk would not say), "stopped" (a stop before a
+    reader started), "read" (the reader read it to the end) or "unread" (it did not). Nothing is written or deleted: Dropbox brings the data down as
+    the file is read, so one that fails or is stopped leaves the file in the cloud as it was. */
+export async function bringDown(ctx, { path, bytes }, { tell, stop, deps }) {
   // Room, before a reader starts: what the file takes and ROOM_SPARE, on its own disk.
   try {
     const s = ctx.statfs(path);
-    if (!(s.bavail * s.bsize >= bytes + ROOM_SPARE)) return answer("room", video.name);
+    if (!(s.bavail * s.bsize >= bytes + ROOM_SPARE)) return "room";
   } catch (e) {
-    return answer("failed", video.name);
+    return "failed";
   }
 
   const every = deps.progressBytes || PROGRESS_BYTES;
@@ -84,7 +79,7 @@ async function down({ ctx, request, tell, stop, deps }) {
     tell({ done: at, total: bytes, words: FILES_WORDS.down.bringing(partWords(at, bytes)) });
   };
   progress(0);
-  if (stop.stopping) return answer("stopped", video.name);
+  if (stop.stopping) return "stopped";
 
   // The reader has no progress of its own to give (dropbox.js readThrough), so its stdout is read on the way, as add.js addOne reads it.
   let reader = null;
@@ -105,21 +100,36 @@ async function down({ ctx, request, tell, stop, deps }) {
       // A reader that cannot be signalled has ended already.
     }
   });
-  let read = true;
   try {
     await readThrough(path, { spawn: tapped, quietMs: deps.quietMs, bin: deps.bin, xcodeTools: deps.xcodeTools });
+    return "read";
   } catch (e) {
     // What the reader says may name the file: none of it is said.
-    read = false;
+    return "unread";
   } finally {
     off();
   }
+}
+
+/** `node cloud.js down`: bring the original of the video `request.id` down from Dropbox. Answers { ok, code, words }: "done", or "here" when it is on
+    this Mac already, else "not-now" (app-only.js mayUse: a private video, another Mac's, …), "missing" (originalOf), "room", "failed" or "stopped"
+    (bringDown). */
+async function down({ ctx, request, tell, stop, deps }) {
+  const answer = (code, name) => answerOf("down", code, name);
+  const video = videoOf(ctx, request.id);
+  if (mayUse(ctx, video)) return answer("not-now", video.name);
+  const original = originalOf(ctx, video);
+  if (original.code) return answer(original.code, video.name);
+  const { path } = original;
+  if (ctx.isWhole(path)) return answer("here", video.name);
+  const brought = await bringDown(ctx, original, { tell, stop, deps });
+  if (brought !== "read" && brought !== "unread") return answer(brought, video.name);
 
   // The video is looked at again for its name, since the read may have taken long: one answered a session meanwhile is said by its label.
   const { name } = videoOf(ctx, request.id);
   if (!name) return answer("not-now", "");
   if (stop.stopping) return answer("stopped", name);
-  return read && !originalOf(ctx, video).code && ctx.isWhole(path) ? answer("done", name) : answer("failed", name);
+  return brought === "read" && !originalOf(ctx, video).code && ctx.isWhole(path) ? answer("done", name) : answer("failed", name);
 }
 
 /** Dropbox's two helpers, as originals.js asks them, unless a test gives others (`deps.uploaded`, `deps.onlineOnly`): brimm-uploaded and
