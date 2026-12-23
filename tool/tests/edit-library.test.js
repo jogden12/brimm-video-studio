@@ -11,7 +11,7 @@ import { writeAccess } from "../access.js";
 import { UPDATING, markUpdating } from "../busy.js";
 import { lockOf, takeEpisodeLock } from "../detached.js";
 import { HELP, contextFor, editMain, episodeAtForTest, guidePass } from "../edit.js";
-import { layoutOf, localStamp, readEpisode, recordFile, recordText } from "../episode.js";
+import { acceptRev, layoutOf, localStamp, readEpisode, recordFile, recordText } from "../episode.js";
 import { fixedZone } from "../exports.js";
 import { nextFor } from "../guide.js";
 import { readGuideNotes, writeGuideNotes } from "../guide-note.js";
@@ -1564,6 +1564,23 @@ describe("library: where Archive is offered", () => {
       t.done();
     }
     assert.deepEqual(got, Object.fromEntries(states.map(([what, taken]) => [what, [taken, taken]])));
+  });
+
+  // The one state in which the button stays though the press is refused (edit.js takesArchive): the press is how she is told, and the next one is taken.
+  it("keeps it on a video whose last change Dropbox undid: that press says so, once, and the next is taken", async () => {
+    const t = setup();
+    const found = video(t);
+    acceptRev(t.home, ID, found.record.rev + 1);
+    const offered = async () => (await libraryOn(t, ["library"])).line.videos.filter((row) => row.id === ID && row.actions.some(({ label }) => label === "Archive")).length;
+    assert.equal(await offered(), 1);
+    const first = await libraryOn(t, ["archive", ID, "--json"]);
+    const reply = JSON.parse(first.said.at(-1));
+    assert.deepEqual([first.code, reply.ok], [1, false]);
+    assert.ok(JSON.stringify(reply).includes("Dropbox undid this Mac's last change to Offer. Say it again."), first.said.at(-1));
+    assert.ok(!readEpisode(found.folder).record.archived);
+    assert.deepEqual(await pressed(t), [true, true]);
+    assert.equal(typeof readEpisode(found.folder).record.archived.at, "string");
+    t.done();
   });
 });
 
