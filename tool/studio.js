@@ -374,6 +374,29 @@ export function quotingFault({ checkout, node }) {
 /** Her skill, the one the guard lets her session use. */
 const SKILL = "brimm-edit";
 
+/** Her skill as her chat in the app has it, from a plugin folder made for the run (chat-lock.js writeSkill), and the three files
+    beside one another in it, which are all the chat may read there. */
+const PLUGIN_SKILL = `studio:${SKILL}`;
+const PLUGIN_FILES = ["SKILL.md", "script.md", "prompts.md"];
+
+/** For a Read of a path in the chat's skill folder, `skill`: whether it is one of the three skill files, the path asked taken from the
+    session's folder with .. resolved, and still that very file with its links followed, so that neither a file nor a folder on the way
+    made a link leads anywhere else (a file that is not there is not one). Null for a path that is not in the skill folder, or with no
+    skill folder: the folder's own rules (readable) answer those. */
+function skillRead(input, folder, skill) {
+  const given = input.tool_input && input.tool_input.file_path;
+  if (typeof given !== "string" || !given || typeof skill !== "string" || !isAbsolute(skill)) return null;
+  const path = resolve(input.cwd || folder || "/", given);
+  if (path !== join(skill) && !path.startsWith(join(skill, sep))) return null;
+  const name = PLUGIN_FILES.find((file) => path === join(skill, "skills", SKILL, file));
+  if (!name) return false;
+  try {
+    return realpathSync(path) === join(realpathSync(skill), "skills", SKILL, name);
+  } catch (e) {
+    return false;
+  }
+}
+
 /** A text as a regular expression matches it, letter for letter. */
 export const literally = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -411,15 +434,18 @@ export function editStart({ checkout, node }, { quotedOnly = false } = {}) {
     and for her skill. The node may be spelled three ways (editStart): this Mac's node in double quotes, the word node, or a plain
     path to node bare. Artifact and ArtifactComments are the narrow opening's (storyboard-opening.js openingDecision), asked first, its
     answer taken. "pass" for a tool left to Claude Code's own rules, which gives no answer, and for a read inside her
-    folder, `folder`; and "deny" for everything else, any other read, any other skill and any tool added later among them. */
-export function guardDecision(input, { checkout, node, folder = "", home, tmp = process.env.CLAUDE_CODE_TMPDIR || "/tmp", uid = process.getuid() }) {
+    folder, `folder`; and "deny" for everything else, any other read, any other skill and any tool added later among them. Her chat in
+    the app also names `skill`, the folder its skill is in: "pass" for a read of the three skill files there (skillRead), and "allow"
+    for that skill. */
+export function guardDecision(input, { checkout, node, folder = "", home, tmp = process.env.CLAUDE_CODE_TMPDIR || "/tmp", uid = process.getuid(), skill = "" }) {
   const name = input && input.tool_name;
   // The narrow opening answers first for its two tools (storyboard-opening.js): a storyboard Studio staged in her folder, its page and its
   // comments, and nothing else. The home is the folder above hers, as for the open guard (R25).
   if (NARROW.includes(name)) return openingDecision(input, { home: home ?? (folder ? dirname(folder) : ""), folder });
   if (LEFT_TO_CLAUDE_CODE.has(name)) return { decision: "pass", reason: "" };
-  if (name === "Read") return readable(input, folder, tmp, uid) ? { decision: "pass", reason: "" } : { decision: "deny", reason: REFUSED };
-  if (name === "Skill" && input.tool_input && input.tool_input.skill === SKILL) return { decision: "allow", reason: "her skill" };
+  if (name === "Read") return (skillRead(input, folder, skill) ?? readable(input, folder, tmp, uid)) ? { decision: "pass", reason: "" } : { decision: "deny", reason: REFUSED };
+  const asked = name === "Skill" && input.tool_input ? input.tool_input.skill : null;
+  if (asked === SKILL || (asked === PLUGIN_SKILL && typeof skill === "string" && isAbsolute(skill))) return { decision: "allow", reason: "her skill" };
   if (name === "Bash") {
     const command = input.tool_input && input.tool_input.command;
     const start = editStart({ checkout, node });

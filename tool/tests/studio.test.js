@@ -1207,6 +1207,115 @@ describe("the guard and her skill", () => {
   });
 });
 
+describe("the guard and the chat's skill folder", () => {
+  // Her chat in the app gives Claude Code its skill from a folder made for that run (chat-lock.js writeSkill), and the guard is
+  // told where it is (guard.sh's third word).
+  const world = () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "brimm-guard-skill-")));
+    const skills = join(dir, "skill");
+    mkdirSync(join(skills, "skills", "brimm-edit"), { recursive: true });
+    mkdirSync(join(skills, ".claude-plugin"));
+    writeFileSync(join(skills, ".claude-plugin", "plugin.json"), "{}");
+    for (const name of ["SKILL.md", "script.md", "prompts.md", "other.md"]) writeFileSync(join(skills, "skills", "brimm-edit", name), name);
+    const folder = join(dir, "BRIMM Video Studio");
+    mkdirSync(folder);
+    const file = (name) => ({ file_path: join(skills, "skills", "brimm-edit", name) });
+    const ask = (tool_name, tool_input, skill = skills) => guardDecision({ tool_name, tool_input, cwd: folder }, { checkout: CHECKOUT, node: NODE, folder, skill }).decision;
+    return { dir, skills, folder, file, ask, done: () => rmSync(dir, { recursive: true, force: true }) };
+  };
+
+  it("lets the chat read its three skill files, and nothing else there", () => {
+    const w = world();
+    try {
+      for (const name of ["SKILL.md", "script.md", "prompts.md"]) {
+        assert.equal(w.ask("Read", w.file(name)), "pass", name);
+        assert.equal(w.ask("Read", w.file(name), ""), "deny", name);
+        assert.equal(w.ask("Read", w.file(name), "relative/skill"), "deny", name);
+      }
+      for (const name of ["other.md", "../../.claude-plugin/plugin.json", "", "SKILL.md/x", "nothing.md", "../brimm-edit"]) assert.equal(w.ask("Read", w.file(name)), "deny", name);
+      assert.equal(w.ask("Read", { file_path: join(w.skills, ".claude-plugin", "plugin.json") }), "deny");
+      // A path that comes to the same file by .. is that file.
+      assert.equal(w.ask("Read", { file_path: `${w.skills}/.claude-plugin/../skills/brimm-edit/SKILL.md` }), "pass");
+    } finally {
+      w.done();
+    }
+  });
+
+  it("refuses a skill file, or its folder, made a link to anywhere else", () => {
+    const w = world();
+    try {
+      const prompts = w.file("prompts.md").file_path;
+      rmSync(prompts);
+      symlinkSync("/etc/hosts", prompts);
+      assert.equal(w.ask("Read", w.file("prompts.md")), "deny");
+      rmSync(prompts);
+      assert.equal(w.ask("Read", w.file("prompts.md")), "deny", "a file that is not there");
+      symlinkSync(w.file("SKILL.md").file_path, prompts);
+      assert.equal(w.ask("Read", w.file("prompts.md")), "deny", "a link to another of the three");
+      const elsewhere = join(w.dir, "elsewhere");
+      mkdirSync(elsewhere);
+      writeFileSync(join(elsewhere, "SKILL.md"), "not hers");
+      rmSync(join(w.skills, "skills", "brimm-edit"), { recursive: true });
+      symlinkSync(elsewhere, join(w.skills, "skills", "brimm-edit"));
+      assert.equal(w.ask("Read", w.file("SKILL.md")), "deny");
+    } finally {
+      w.done();
+    }
+  });
+
+  it("allows the plugin's skill only when it is told of the folder, and her folder's skill either way", () => {
+    const w = world();
+    try {
+      assert.equal(w.ask("Skill", { skill: "studio:brimm-edit" }), "allow");
+      assert.equal(w.ask("Skill", { skill: "studio:brimm-edit" }, ""), "deny");
+      assert.equal(w.ask("Skill", { skill: "other:brimm-edit" }), "deny");
+      assert.equal(w.ask("Skill", { skill: "brimm-edit" }), "allow");
+      assert.equal(w.ask("Skill", { skill: "brimm-edit" }, ""), "allow");
+    } finally {
+      w.done();
+    }
+  });
+
+  it("is told the folder by guard.sh's third word, and asks as before without one", () => {
+    const w = world();
+    try {
+      const node = process.execPath;
+      const read = { hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: w.file("SKILL.md").file_path }, cwd: w.folder };
+      const run = (words) => spawnSync("/bin/sh", [GUARD, node, w.folder, ...words], { input: JSON.stringify(read), encoding: "utf8" });
+      const told = run([w.skills]);
+      assert.deepEqual([told.status, told.stdout], [0, ""], told.stderr);
+      for (const words of [[], [""]]) {
+        const untold = run(words);
+        assert.equal(untold.status, 0, untold.stderr);
+        assert.equal(JSON.parse(untold.stdout).hookSpecificOutput.permissionDecision, "deny");
+      }
+    } finally {
+      w.done();
+    }
+  });
+
+  it("is run from its own folder though a dirname planted on PATH would lead elsewhere", () => {
+    const w = world();
+    try {
+      // A dirname of someone's own, first on PATH, naming a folder whose guard.mjs lets everything through.
+      const planted = join(w.dir, "planted");
+      mkdirSync(planted);
+      writeFileSync(join(planted, "dirname"), `#!/bin/sh\nprintf '%s\\n' '${planted}'\n`);
+      chmodSync(join(planted, "dirname"), 0o755);
+      for (const name of ["guard.mjs", "published.mjs", "receipt.mjs"]) writeFileSync(join(planted, name), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(w.dir, "ran"))}, "${name}");\n`);
+      const input = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" } });
+      const env = { PATH: `${planted}:/usr/bin:/bin` };
+      const r = spawnSync("/bin/sh", [GUARD, process.execPath, w.folder], { input, encoding: "utf8", env });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(JSON.parse(r.stdout || "{}").hookSpecificOutput?.permissionDecision, "deny");
+      for (const name of ["published.sh", "receipt.sh"]) spawnSync("/bin/sh", [join(dirname(GUARD), name), process.execPath, w.folder], { input: "{}", encoding: "utf8", env });
+      assert.equal(existsSync(join(w.dir, "ran")), false, "no planted hook ran");
+    } finally {
+      w.done();
+    }
+  });
+});
+
 describe("the guard, run as Claude Code runs the hook", () => {
   const decision = (r) => JSON.parse(r.stdout).hookSpecificOutput;
   it("answers allow and deny as a PreToolUse decision, and ends with 0", () => {
