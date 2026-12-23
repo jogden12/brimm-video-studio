@@ -106,7 +106,7 @@ const macView = (mac) => `mac:${mac.toLowerCase().replace(/[^a-z0-9]+/g, "-").re
 
 /** A file's place in words (placeOf). */
 function placeWords(place, mac) {
-  return { here: "This Mac", dropbox: "Dropbox", downloads: "Downloads", other: `On ${spoken(mac)}`, missing: "Missing", trash: "In the Trash", arriving: "Arriving from Dropbox…" }[place];
+  return { here: "This Mac", dropbox: "Dropbox", downloads: "Downloads", other: `On ${spoken(mac)}`, missing: "Missing", trash: "In the Trash", deleted: "Deleted", arriving: "Arriving from Dropbox…" }[place];
 }
 
 /** A length in seconds as the tile says it (lengthWords): "" for no length. */

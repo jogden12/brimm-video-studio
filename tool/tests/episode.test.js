@@ -683,3 +683,15 @@ describe("what the final review found in the record", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("a record marked as deleted from Dropbox (plan L4c)", () => {
+  it("reads without a fault, and a write that changes only its name keeps the mark", () => {
+    const t = setup();
+    t.store({ ...RECORD, originalDeleted: { at: AT } });
+    const read = readEpisode(t.folder);
+    assert.deepEqual([read.newer ?? false, read.record.originalDeleted, episodeFault(read.record)], [false, { at: AT }, ""]);
+    const written = writeEpisode(t.folder, { ...read.record, name: { text: "Another name", placeholder: false } }, { expectRev: read.record.rev, writeText: t.writeText, writer: WRITER, home: t.home });
+    assert.deepEqual([written.originalDeleted, readEpisode(t.folder).record.originalDeleted], [{ at: AT }, { at: AT }]);
+    t.done();
+  });
+});

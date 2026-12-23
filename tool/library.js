@@ -353,7 +353,8 @@ export function lineDetail(stageId, files) {
 // --- Places and roles (5.1 FILES) ---
 
 /** The place words of a file, by its place: here, dropbox (the window draws the cloud mark for a file online only: `cloud` adds no word),
-    downloads, other (another Mac, as Studio speaks it: "On the Mac Studio"), missing, trash (she moved it to the Trash), arriving. */
+    downloads, other (another Mac, as Studio speaks it: "On the Mac Studio"), missing, trash (she moved it to the Trash), deleted (she deleted it from
+    Dropbox), arriving. */
 export function placeOf(place, { mac = "" } = {}) {
   switch (place) {
     case "here": return "This Mac";
@@ -362,6 +363,7 @@ export function placeOf(place, { mac = "" } = {}) {
     case "other": return `On ${mac ? spokenMac(mac) : "another Mac"}`;
     case "missing": return "Missing";
     case "trash": return "In the Trash";
+    case "deleted": return "Deleted";
     case "arriving": return "Arriving from Dropbox…";
     default: throw new Error(`The library has no place "${place}".`);
   }

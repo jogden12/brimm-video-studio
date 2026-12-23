@@ -12,7 +12,7 @@
 // postOriginalsWaitIfDue). Taking the Mac's copy off needs no word: it uploads nothing. Nothing here makes BRIMM Video's folder or Episodes.
 // This module and filing.js, finish.js and footage.js import each other: every name is used only inside a function, but `checkOriginal`, a function
 // declaration (bound before any module of the cycle runs), which filing.js' CHECKS names at its top level.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { postOriginalsWaitIfDue } from "./access.js";
 import { cloneIn, isWhole, makeOnlineOnly, replaceIn, sameBytes, textWriter, uploadedOf } from "./dropbox.js";
@@ -50,6 +50,46 @@ export const listsOriginal = (record) => Boolean(record) && typeof record.video 
 
 /** Whether a record's recording has moved into Original files/: it is kept on a Mac and holds `local.original`, or lists the copy. */
 export const moved = (record) => keptOnAMac(record) && ((typeof record.local.original === "object" && record.local.original !== null) || listsOriginal(record));
+
+/** Whether nothing is at `path`, for certain: a look that fails any other way is no. */
+const nothingAt = (path) => {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (e) {
+    return e.code === "ENOENT";
+  }
+};
+
+/** Write `next` as the record after `rev` of the episode in `folder`, as move() writes its own (below): through a work folder of this process's own,
+    taken away after. Throws writeEpisode's own codes. */
+function writeMarked({ home, machine, now, deps = {} }, folder, next, rev) {
+  const work = join(runsFolder(home), `originals-${process.pid}-${now()}`);
+  try {
+    return writeEpisode(folder, next, { expectRev: rev, writeText: textWriter({ work, ...ruleOpts(deps) }), writer: { commit: deps.commit || commitOf(thisCheckout()), on: machine }, home });
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/** The record after she deleted its recording from Dropbox (plan L4c): marked `originalDeleted: { at }`, and no longer listing the copy in Original
+    files, nor the recording itself once this Mac's copy is gone for certain (fileProblems excuses that one only while the original is listed, and a
+    listed copy that is there has its size checked). `video` and `local.original` stay, so that it still counts as moved and no upload is owed again. */
+export function writeDeleted(ctx, { folder, name, read, at }) {
+  const { record } = read;
+  const files = { ...record.files };
+  delete files[`${ORIGINALS_FOLDER}/${record.video.file}`];
+  if (nothingAt(join(episodeFilesFolder(ctx.home, name), record.video.file))) delete files[record.video.file];
+  return writeMarked(ctx, folder, { ...record, files, originalDeleted: { at } }, record.rev);
+}
+
+/** Take that back, for a delete that did not happen: the record in force with the listings and the mark `was`, the record before writeDeleted, had. */
+export function writeUndeleted(ctx, { folder, read, was }) {
+  const next = { ...read.record, files: { ...was.files } };
+  if (was.originalDeleted === undefined) delete next.originalDeleted;
+  else next.originalDeleted = was.originalDeleted;
+  return writeMarked(ctx, folder, next, read.record.rev);
+}
 
 /** How every notice and log line here names the video of `record`: by its label with its short id (gate.js heldName, withShortId), or as "a video (<short id>)" for
     want of a label. Never by its name or its file's: a session's own chosen name may be a client's. */

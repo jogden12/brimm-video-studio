@@ -331,6 +331,8 @@ describe("places and roles", () => {
     // A file she moved to the Trash (plan L4b, Task 9): its line waits for Jason's word.
     assert.equal(placeOf("trash"), "In the Trash");
     assert.ok(ENGINE.has("In the Trash"), "In the Trash is in the approval list");
+    // A recording she deleted from Dropbox (plan L4c, Task 1): its line waits for Jason's word.
+    assert.equal(placeOf("deleted"), "Deleted");
     assert.throws(() => placeOf("nowhere"), /nowhere/);
   });
 
@@ -469,7 +471,7 @@ describe("the library's words", () => {
 
   it("holds every word it can emit to the approval list", () => {
     for (const role of ROLES) listed(role.words, `role ${role.id}`);
-    for (const place of ["here", "dropbox", "downloads", "missing", "arriving"]) listed(placeOf(place), `place ${place}`);
+    for (const place of ["here", "dropbox", "downloads", "missing", "arriving", "trash", "deleted"]) listed(placeOf(place), `place ${place}`);
     listed(placeOf("other").replace("another Mac", "<Mac>"), "place other");
     for (const kind of KINDS) for (const step of TRAILS[kind]) listed(step, `the ${kind} trail`);
     for (const id of Object.keys(STAGES)) {

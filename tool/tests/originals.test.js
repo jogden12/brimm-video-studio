@@ -8,14 +8,14 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync as renameSyncSafe, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { acceptRev, layoutOf, newEpisode, newPlannedEpisode, readEpisode, recordFile, recordText } from "../episode.js";
+import { acceptRev, fileProblems, layoutOf, newEpisode, newPlannedEpisode, readEpisode, recordFile, recordText } from "../episode.js";
 import { LATE_CHECK_MS } from "../dropbox.js";
 import { FOLDER_GONE, LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, dueAt, fileId, pendingKeyOf, readEveryPending, readPendingAt, writePending } from "../filing.js";
 import { lockOf, releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { episodeFilesFolder, episodeWork, pendingFolder, runsFolder } from "../settings.js";
 import { footageCopyPaths, workCopyKey, workCopyLockOf } from "../workcopy.js";
 import { planProject } from "../plan-project.js";
-import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, keepOthersOnline, listsOriginal, moved, nameIn, noteUploaded, originalUploaded, originalUploading, originalsNote, oweAtImport, oweMissing, releaseOriginals, startMark, originalsOf, readOriginalsNote, releaseDue, stageOf } from "../originals.js";
+import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, UPLOAD_LOOK_MS, checkOriginal, keepOthersOnline, listsOriginal, moved, nameIn, noteUploaded, originalUploaded, originalUploading, originalsNote, oweAtImport, oweMissing, releaseOriginals, startMark, originalsOf, readOriginalsNote, releaseDue, stageOf, writeDeleted, writeUndeleted } from "../originals.js";
 import { linksOf } from "../finish.js";
 import { posterPath } from "../posters.js";
 import * as filing from "../filing.js";
@@ -31,6 +31,7 @@ import { finishedWorld } from "./reels-world.js";
 import { on, seeing } from "./checking-world.js";
 import { READ as READING, guideWorld } from "./guide-world.js";
 import { exportOf, whisper } from "./exports-world.js";
+import { STAMP } from "./deleted-world.js";
 
 const STUDIO = "Mac Studio";
 const MACBOOK = "Jason's MacBook";
@@ -2326,5 +2327,86 @@ describe("L3b: a poster is made before the release deletes the Mac's copy (Task 
     look(u, had);
     assert.equal(textOf(posterPath(found.folder, reread(found))), "there");
     u.done();
+  });
+});
+
+describe("L4c: the record after a delete from Dropbox, and its undoing", () => {
+  const ctxOf = (t) => ({ home: t.home, machine: STUDIO, now: () => t.now(), deps: t.ctx.deps });
+  /** A video whose recording has moved: in Original files and in the Mac's folder, both listed. */
+  const movedVideo = () => {
+    const t = world();
+    const found = local(t);
+    moveIt(t, found);
+    return { t, found };
+  };
+  const write = (t, found, at = STAMP) => writeDeleted(ctxOf(t), { folder: found.folder, name: FOLDER, read: readEpisode(found.folder), at });
+  const runs = (t) => (existsSync(runsFolder(t.home)) ? readdirSync(runsFolder(t.home)) : []);
+
+  it("marks the record and takes its listing in Original files off, leaving the Mac's copy listed while it is there, and nothing then refuses", () => {
+    const { t, found } = movedVideo();
+    const read = readEpisode(found.folder);
+    const before = runs(t);
+    const next = write(t, found);
+    assert.deepEqual(next.originalDeleted, { at: STAMP });
+    assert.equal(Object.hasOwn(next.files, `Original files/${FILE}`), false);
+    assert.equal(Object.hasOwn(next.files, FILE), true);
+    assert.deepEqual([next.local, next.video, next.version, next.rev], [read.record.local, read.record.video, 6, read.record.rev + 1]);
+    assert.deepEqual(reread(found), next);
+    assert.deepEqual(runs(t), before, "its work folder is taken away");
+    assert.equal(moved(next), true, "no upload is owed again");
+    rmSync(originalOf(found));
+    assert.deepEqual(fileProblems(found.folder, next, { machine: STUDIO, localFolder: found.video }), []);
+    t.done();
+  });
+
+  it("takes the recording's own listing off too when the Mac's copy is gone, and nothing then refuses", () => {
+    const { t, found } = movedVideo();
+    rmSync(join(found.video, FILE));
+    const next = write(t, found);
+    assert.equal(Object.hasOwn(next.files, FILE), false);
+    assert.equal(Object.hasOwn(next.files, `Original files/${FILE}`), false);
+    rmSync(originalOf(found));
+    assert.deepEqual(fileProblems(found.folder, next, { machine: STUDIO, localFolder: found.video }), []);
+    t.done();
+  });
+
+  it("leaves the recording listed when it cannot tell whether the Mac's copy is there", () => {
+    const { t, found } = movedVideo();
+    chmodSync(found.video, 0o000);
+    try {
+      const next = write(t, found);
+      assert.equal(Object.hasOwn(next.files, FILE), true);
+      assert.equal(Object.hasOwn(next.files, `Original files/${FILE}`), false);
+    } finally {
+      chmodSync(found.video, 0o755);
+    }
+    t.done();
+  });
+
+  it("writes nothing, with writeEpisode's own code, over a record written since it was read", () => {
+    const { t, found } = movedVideo();
+    const read = readEpisode(found.folder);
+    writeRecord(found, read.record.rev + 1, read.record);
+    const before = runs(t);
+    assert.throws(() => writeDeleted(ctxOf(t), { folder: found.folder, name: FOLDER, read, at: STAMP }), { code: "CHANGED" });
+    assert.equal(Object.hasOwn(reread(found), "originalDeleted"), false);
+    assert.deepEqual(runs(t), before);
+    t.done();
+  });
+
+  it("puts the listings back as they were, with no mark where there was none and an earlier mark where there was one", () => {
+    const { t, found } = movedVideo();
+    const was = reread(found);
+    write(t, found);
+    const back = writeUndeleted(ctxOf(t), { folder: found.folder, name: FOLDER, read: readEpisode(found.folder), was });
+    assert.deepEqual([back.files, back.rev, Object.hasOwn(back, "originalDeleted")], [was.files, was.rev + 2, false]);
+    const earlier = { at: "2026-10-01T10:00:00-05:00" };
+    writeRecord(found, back.rev + 1, { ...back, originalDeleted: earlier });
+    const was2 = reread(found);
+    write(t, found);
+    const again = writeUndeleted(ctxOf(t), { folder: found.folder, name: FOLDER, read: readEpisode(found.folder), was: was2 });
+    assert.deepEqual([again.originalDeleted, again.files], [earlier, was2.files]);
+    assert.deepEqual(reread(found), again);
+    t.done();
   });
 });

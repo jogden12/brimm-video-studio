@@ -135,6 +135,7 @@
     "Downloads",
     "Missing",
     "In the Trash",
+    "Deleted",
     "Move to Trash…",
     "Open “<name>” in HyperFrames",
     "recorded <day>",
@@ -518,6 +519,7 @@
     "The Trash wouldn't take the files of <name>. They are where they were.",
     "Something went wrong with the files of <name>. Ask Jason.",
     "<name>, from BRIMM Video Studio",
-    "<name>, from BRIMM Video Studio <n>"
+    "<name>, from BRIMM Video Studio <n>",
+    "Deleted"
   ]
 }
