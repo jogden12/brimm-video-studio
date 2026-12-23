@@ -214,6 +214,15 @@ describe("dropdelete.js look", () => {
     });
   }
 
+  it("looks at an older version of a hand-off as any other", async () => {
+    const t = world();
+    kept(t, { finished: HANDOFF });
+    kept(t, { id: OTHER, name: "2026-10-14 Talk again (Mac Studio)", file: "Again.mov", text: "the next recording", versionOf: ID });
+    const r = await look(t);
+    assert.deepEqual([r.error, r.list, r.stays], [undefined, [`This deletes the recording (${SIZE}) from Dropbox.`], HERE]);
+    t.done();
+  });
+
   it("names a session, and a video held beside one, by its label alone, and says nothing of the client", async () => {
     const t = world();
     const session = kept(t, { id: ID, name: `2026-10-14 ${MARKER} (Mac Studio)`, file: `${MARKER} call.mov`, ...SESSION });
@@ -861,6 +870,26 @@ describe("dropdelete.js take", () => {
     asBefore(t, found);
     t.done();
   });
+
+  // With no copy on this Mac, the sentences she read are the same after a rename: the keys are what tell.
+  for (const [what, arrange] of [["with its recording there", () => {}], ["with its recording gone", (f) => rmSync(f.original)]]) {
+    it(`deletes nothing after the episode's folder is renamed between look and take, ${what}`, async () => {
+      const t = world();
+      const found = kept(t);
+      rmSync(found.macCopy);
+      arrange(found);
+      const keys = await keysFor(t);
+      renameSync(found.folder, `${found.folder} renamed`);
+      let last;
+      const removed = await removedIn(t, async () => {
+        last = await take(t, ID, keys);
+      });
+      assert.deepEqual(answered(last), [false, "changed"]);
+      assert.deepEqual(removed, []);
+      assert.equal(noteOf(t), undefined);
+      t.done();
+    });
+  }
 
   it("marks a recording that was already gone, and one that goes while it is being deleted", async () => {
     for (const [when, arrange] of [

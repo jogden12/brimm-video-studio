@@ -250,11 +250,12 @@ function sentences({ recording, copy, history, rest, toPost }) {
 /** A key of what `parts` say: it names nothing. */
 const keyOf = (...parts) => createHash("sha256").update(parts.join(":")).digest("hex").slice(0, 12);
 
-/** The keys of what was seen and of the sentences she read: take is given them back, and deletes only while they are the same. */
-function keysOf({ recording, poster }, { list, stays, warning }) {
+/** The keys of what was seen and of the sentences she read: take is given them back, and deletes only while they are the same. `name` is the episode's
+    folder, which a rename changes and the ids of what is in it do not. */
+function keysOf(name, { recording, poster }, { list, stays, warning }) {
   const { folder, dev, ino, bytes, whole, gone } = recording;
   return [
-    gone ? keyOf(folder, "gone") : keyOf(folder, dev, ino, bytes, whole ? "whole" : "online"),
+    gone ? keyOf(name, folder, "gone") : keyOf(name, folder, dev, ino, bytes, whole ? "whole" : "online"),
     ...(poster ? [keyOf(poster.dev, poster.ino)] : []),
     keyOf(...list, stays, warning ?? "")
   ];
@@ -266,7 +267,7 @@ async function look({ ctx, request, deps }) {
   const judged = judge(ctx, video, dropboxHelpers(deps));
   if (judged.code) return { error: refusal(judged.code, video.name) };
   const said = sentences(judged.items);
-  return { title: W.title(video.name), ...said, button: W.button, keys: keysOf(judged.items, said) };
+  return { title: W.title(video.name), ...said, button: W.button, keys: keysOf(video.found.name, judged.items, said) };
 }
 look.one = true;
 
@@ -409,7 +410,7 @@ async function take({ ctx, request, stop, deps }) {
       if (elsewhere(held)) return done("not-now", held.name);
       const again = judge(ctx, held, doors, { locked: true });
       if (again.code) return done(again.code, held.name);
-      const now = keysOf(again.items, sentences(again.items)).sort();
+      const now = keysOf(held.found.name, again.items, sentences(again.items)).sort();
       if (now.length !== keys.length || [...keys].sort().some((key, i) => key !== now[i])) return done("changed", held.name);
       // A stop that came meanwhile is heard once this yields. None is heeded from here on.
       await new Promise((resolve) => setImmediate(resolve));
