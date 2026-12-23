@@ -396,7 +396,11 @@ describe("the gate and an archived video (library window L4a)", () => {
   it("refuses an archived video every command but its own list, in words that name nothing", () => {
     assert.deepEqual(ARCHIVED, ["archive", "unarchive", "which", "show", "reveal", "resolve"]);
     assert.equal(ARCHIVED_WHY, "This video is archived. Unarchive it first, in the library's Archived view.");
-    for (const name of COMMAND_NAMES) assert.equal(gateFor(name, { ...finished, archived }, ON), UNSCOPED.includes(name) || ARCHIVED.includes(name) ? "" : name === "reelkit" ? gateFor("reelkit", { ...finished, archived }, ON) : ARCHIVED_WHY, name);
+    for (const name of COMMAND_NAMES) assert.equal(gateFor(name, { ...finished, archived }, ON), UNSCOPED.includes(name) || ARCHIVED.includes(name) ? "" : ARCHIVED_WHY, name);
+    // `reelkit` is refused with every word of it that names the video (reel-kit-commands.js episodeWords, all eleven), and never with those that name none
+    // (REELKIT_UNSCOPED).
+    for (const words of [...["start", "status", "folder", "note", "go", "revise", "resume", "render", "storyboard", "app", "wait"].map((word) => [word, "Talk"]), ["--now", "2026-10-20 Talk (Mac Studio)", "start"]]) assert.equal(gateFor("reelkit", { ...finished, archived }, ON, words), ARCHIVED_WHY, words.join(" "));
+    for (const words of [["install", "/a"], ["--now", "install", "/a"], ["status"], ["style"]]) assert.equal(gateFor("reelkit", { ...finished, archived }, ON, words), "", words.join(" "));
     for (const record of [unanswered, left, session()]) for (const name of ["kind", "name", "finish", "app"]) assert.equal(gateFor(name, { ...record, archived }, ON), ARCHIVED_WHY, name);
   });
   it("still refuses an archived session what a session is refused, and lets `plan` say that a dropped plan was dropped", () => {
