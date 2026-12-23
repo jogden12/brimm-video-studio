@@ -161,7 +161,14 @@ describe("dropdelete.js look", () => {
     const found = kept(t);
     const first = await look(t);
     rmSync(found.macCopy);
-    const second = await look(t);
+    let second;
+    // Another video of the library and an older captions file are looked for by their records and their names alone.
+    kept(t, { id: OTHER, name: "2026-10-14 Other (Mac Studio)", file: "Other.mov", text: "another recording" });
+    write(join(historyOf(found), "2026-10-20T15-00-00-05-00 Talk.srt"));
+    const opened = await openedDuring(async () => {
+      second = await look(t);
+    });
+    assert.deepEqual(ofDropboxFiles(opened), []);
     assert.equal(second.stays, NONE);
     assert.equal(second.keys[0], first.keys[0], "the recording is the same");
     assert.notEqual(second.keys[2], first.keys[2], "the sentences she read are not");
