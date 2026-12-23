@@ -16,7 +16,7 @@ import { FILES_WORDS, appMain, mayUse, pendingState, videoOf } from "../app-only
 import { UPDATING, UPDATING_HOLD_MS, UPDATING_UNTOLD, markUpdating } from "../busy.js";
 import { lockOf, takeEpisodeLock } from "../detached.js";
 import { atWorkOn, editMain, episodeAt, episodeAtForTest, takeAnswerLock, unsureNow } from "../edit.js";
-import { layoutOf, readEpisode, recordFile, recordText } from "../episode.js";
+import { acceptRev, layoutOf, readEpisode, recordFile, recordText, writeEpisode } from "../episode.js";
 import { PENDING_KINDS, removePending, writePending } from "../filing.js";
 import { enqueue } from "../reel-kit-worker.js";
 import { episodeWork, pendingFolder, settingsFile } from "../settings.js";
@@ -527,6 +527,12 @@ function changed(found, over) {
   const next = { ...record, ...over, rev: record.rev + 1 };
   writeFileSync(recordFile(found.folder, next.rev), recordText({ ...next, version: Math.max(next.version, layoutOf(next)) }));
 }
+/** `found`'s next revision written over it by this Mac, as a command here writes one (episode.js writeEpisode): this Mac notes the rev in
+    written.json, so that it can tell should Dropbox take it away. */
+function changedHere(t, found, over) {
+  const { record } = readEpisode(found.folder);
+  writeEpisode(found.folder, { ...record, ...over }, { expectRev: record.rev, writeText: (to, text) => writeFileSync(to, text, { flag: "wx" }), writer: { commit: "c709b57", on: MAC }, home: t.home });
+}
 /** The record file numbered `rev` of `found`, holding `record` cut in half, as while Dropbox brings it over. */
 const cutInHalf = (found, rev, record) => {
   const text = recordText({ ...record, rev });
@@ -639,6 +645,27 @@ describe("videoOf: the one video a request names", () => {
       assert.deepEqual([got.found.folder, got.record.id, got.name, got.gated], [folder, id, "", true], why);
       assert.deepEqual(mayUse(t.ctx, got, { gated: true }), NOT_NOW, why);
     }
+    t.done();
+  });
+
+  it("believes no video whose newest record Dropbox has taken away, though the one before it reads whole and says nothing of a session", () => {
+    const t = setup();
+    const title = `Talk with ${MARKER}`;
+    const one = video(t, 1, { name: { text: title, placeholder: false } });
+    // Looked at while it was a video of her own, before anything was written here.
+    const before = videoOf(t.ctx, one.id);
+    assert.deepEqual([before.name, before.gated, mayUse(t.ctx, before)], [title, false, null]);
+    // Answered a client session here, as `kind` writes it, and then Dropbox takes that record away (a restore, a rewind, a deletion elsewhere).
+    changedHere(t, one, SESSION);
+    rmSync(recordFile(one.folder, 2));
+    const got = videoOf(t.ctx, one.id);
+    assert.deepEqual([got.found.folder, got.record.rev, got.name, got.gated], [one.folder, 1, "", true], "neither named by its old title nor said not to be private");
+    // Refused for every caller, and one looked at before the answer was written too.
+    for (const video of [got, before]) assert.deepEqual([mayUse(t.ctx, video), mayUse(t.ctx, video, { gated: true })], [NOT_NOW, NOT_NOW]);
+    // A command that writes says so once and takes the record as it is (episode.js acceptRev): then it may be used again.
+    acceptRev(t.home, one.id, 1);
+    const again = videoOf(t.ctx, one.id);
+    assert.deepEqual([again.name, again.gated, mayUse(t.ctx, again)], [title, false, null]);
     t.done();
   });
 
@@ -809,6 +836,102 @@ describe("mayUse: when the video may be used", () => {
     const { gated, ...got } = videoOf(t.ctx, video(t, 1).id);
     assert.equal(gated, false);
     assert.deepEqual(mayUse(t.ctx, got), NOT_NOW);
+    t.done();
+  });
+});
+
+describe("a version of a client session whose other record cannot be believed", () => {
+  /** The first video of a world is a raw video of her own, and the second a new version of it, also her own. `state` is then done to the first:
+      a session, told of by a record that cannot be believed. */
+  function beside(state) {
+    const t = setup();
+    const first = video(t, 1);
+    const later = video(t, 2, { versionOf: first.id, name: { text: `Talk with ${MARKER}`, placeholder: false } });
+    // Looked at before anything was said of a session: its own title, and it may be used.
+    const before = videoOf(t.ctx, later.id);
+    assert.deepEqual([before.name, before.gated, mayUse(t.ctx, before)], [`Talk with ${MARKER}`, false, null]);
+    state(t, first);
+    return { t, first, later, before };
+  }
+  const sessionNow = (t, one) => changedHere(t, one, SESSION);
+  const held = (one) => [one.record.label, true];
+  const halfOf = (text) => text.slice(0, Math.floor(text.length / 2));
+  const copyOf = (one, text) => writeFileSync(join(one.folder, "record", `0001 (${LAPTOP}'s conflicted copy 2026-10-15).json`), text);
+
+  // Each of these could be told before: the session is read, and the version is held by it.
+  for (const [why, state] of Object.entries({
+    "its record reads whole": sessionNow,
+    "a newer Studio wrote it": (t, one) => writeFileSync(recordFile(one.folder, 2), JSON.stringify({ ...one.record, ...SESSION, rev: 2, version: 99 })),
+    "a conflicted copy of its record says it": (t, one) => copyOf(one, recordText({ ...one.record, ...SESSION }))
+  })) {
+    it(`is held by the session, for a caller that does not ask for private videos alone, when ${why}`, () => {
+      const { t, later } = beside(state);
+      const got = videoOf(t.ctx, later.id);
+      assert.deepEqual([got.found.held, got.name, got.gated], [true, ...held(later)]);
+      assert.deepEqual([mayUse(t.ctx, got), mayUse(t.ctx, got, { gated: true })], [NOT_NOW, null]);
+      t.done();
+    });
+  }
+
+  // And each of these cannot: nothing that reads says a session, so it may be one. It is refused for every caller, as one still arriving is.
+  for (const [why, state, more = {}] of [
+    ["its newest record is cut in half", (t, one) => { sessionNow(t, one); writeFileSync(recordFile(one.folder, 2), halfOf(readFileSync(recordFile(one.folder, 2), "utf8"))); }],
+    ["its newest record is empty", (t, one) => { sessionNow(t, one); writeFileSync(recordFile(one.folder, 2), ""); }],
+    ["its newest record cannot be opened", (t, one) => { sessionNow(t, one); chmodSync(recordFile(one.folder, 2), 0o000); }, { skip: process.getuid?.() === 0 && "root reads a file that is shut" }],
+    ["its only record does not read", (t, one) => writeFileSync(recordFile(one.folder, 1), halfOf(recordText({ ...one.record, ...SESSION })))],
+    ["a conflicted copy of its record, which says a session, is cut in half", (t, one) => copyOf(one, halfOf(recordText({ ...one.record, ...SESSION })))],
+    ["its folder is not in Episodes", (t, one) => { sessionNow(t, one); rmSync(one.folder, { recursive: true }); }],
+    ["Dropbox took away the record that says it", (t, one) => { sessionNow(t, one); rmSync(recordFile(one.folder, 2)); }]
+  ]) {
+    it(`is named by its label, gated, and not to be used when ${why}`, more, () => {
+      const { t, later, before } = beside(state);
+      const got = videoOf(t.ctx, later.id);
+      assert.deepEqual([got.name, got.gated], held(later));
+      assert.deepEqual([mayUse(t.ctx, got), mayUse(t.ctx, got, { gated: true })], [NOT_NOW, NOT_NOW]);
+      // Asked again of one looked at before: it is refused too.
+      assert.deepEqual([mayUse(t.ctx, before), mayUse(t.ctx, before, { gated: true })], [NOT_NOW, NOT_NOW]);
+      t.done();
+    });
+  }
+
+  for (const [why, state] of Object.entries({
+    "the only record of a later version does not read": (t, one) => {
+      const later = video(t, 3, { ...SESSION, versionOf: one.id });
+      writeFileSync(recordFile(later.folder, 1), halfOf(recordText(later.record)));
+    },
+    "Dropbox took away the record that says a later version is a session": (t, one) => {
+      const later = video(t, 3, { versionOf: one.id });
+      changedHere(t, later, SESSION);
+      rmSync(recordFile(later.folder, 2));
+    }
+  })) {
+    it(`holds the earlier version the same way when ${why}`, () => {
+      const t = setup();
+      const one = video(t, 1, { name: { text: `Talk with ${MARKER}`, placeholder: false } });
+      state(t, one);
+      const got = videoOf(t.ctx, one.id);
+      assert.deepEqual([got.name, got.gated], held(one));
+      assert.deepEqual([mayUse(t.ctx, got), mayUse(t.ctx, got, { gated: true })], [NOT_NOW, NOT_NOW]);
+      t.done();
+    });
+  }
+
+  it("holds every answered video, not a private one, while any folder of Episodes holds a record that cannot be believed", () => {
+    const t = setup();
+    const own = video(t, 1);
+    const session = video(t, 2, SESSION);
+    const other = video(t, 3);
+    writeFileSync(recordFile(other.folder, 2), "{");
+    // A folder with no link to either: it may be the version that links them, so nothing here can be told of the first.
+    const got = videoOf(t.ctx, own.id);
+    assert.deepEqual([got.name, got.gated, mayUse(t.ctx, got), mayUse(t.ctx, got, { gated: true })], [own.record.label, true, NOT_NOW, NOT_NOW]);
+    // A session is private already, and named by its label: a caller that asks for private videos is not held up.
+    const private_ = videoOf(t.ctx, session.id);
+    assert.deepEqual([private_.gated, mayUse(t.ctx, private_), mayUse(t.ctx, private_, { gated: true })], [true, NOT_NOW, null]);
+    // Put right, it may be used again.
+    rmSync(recordFile(other.folder, 2));
+    const after = videoOf(t.ctx, own.id);
+    assert.deepEqual([after.name, after.gated, mayUse(t.ctx, after)], ["Talk 1", false, null]);
     t.done();
   });
 });
