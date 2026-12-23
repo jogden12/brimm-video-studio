@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { KEPT } from "../app.js";
 import { UPDATING, UPDATING_UNTOLD, updatingFile } from "../busy.js";
 import { editMain } from "../edit.js";
 import { lockOf } from "../detached.js";
@@ -270,14 +271,14 @@ describe("the library's replies, on the approval list", () => {
     const heard = new Set();
     const TOOK = Date.parse("2026-10-20T14:00:00-05:00");
     /** Free asked of a kept video with a project, its video, a draft from before the hand-off's export and a working copy; `make` changes the
-        world first, and `over` the deps. Its exit code, and its first line. */
-    const ends = async (make = () => {}, { over = {}, handed = true, twice = false, main = true } = {}) => {
+        world first, and `over` the deps; `unused` is the key of a project kept for an earlier kind. Its exit code, and its first line. */
+    const ends = async (make = () => {}, { over = {}, handed = true, twice = false, main = true, unused = null } = {}) => {
       const t = setup();
       const name = "Kept here main c10014";
       const reel = "Kept here reel 2 c10014";
       const work = episodeWork(t.home, "2026-12-14 Kept here (Mac Studio)");
       const recorded = new Date("2026-10-14T09:00:00-05:00");
-      const project = (key, called) => ({ key, name: called, madeAt: "2026-10-20T10:00:00-05:00", on: "Mac Studio", from: { file: "Kept here.mov", bytes: 300, modified: localStamp(recorded) }, workingCopy: { bytes: 16, seconds: 60, fps: 30 }, opened: [], handover: false, fromSuggestion: null, state: "opened" });
+      const project = (key, called) => ({ key, name: called, madeAt: "2026-10-20T10:00:00-05:00", on: "Mac Studio", from: { file: "Kept here.mov", bytes: 300, modified: localStamp(recorded) }, workingCopy: { bytes: 16, seconds: 60, fps: 30 }, opened: [], handover: false, fromSuggestion: null, state: key === unused ? KEPT : "opened" });
       const part = (called) => ({ v: 0, file: "final/Kept here.mp4", bytes: 9, seconds: 60, source: { bytes: 9, mtimeMs: TOOK }, project: called });
       const found = keptHere(t, { app: { toolchain: "0.8.208", projects: [...(main ? [project("main", name)] : []), project("reel 2", reel)] }, ...(handed ? { finished: { revision: 1, at: "2026-10-20T14:05:00-05:00", on: "Mac Studio", handoff: "final/Kept here.brimm-ops.json", parts: { main: part(name), "reel 2": part(reel) } } } : {}) });
       utimesSync(found.recording, recorded, recorded);
@@ -308,12 +309,17 @@ describe("the library's replies, on the approval list", () => {
       return () => chmodSync(path, 0o755);
     };
     const alive = { alive: () => true };
+    const newer = (which) => (world) => writeFileSync(join(world[which], "renders", "new.mp4"), "since the hand-off");
     assert.deepEqual(await ends(), [0, "Took away the video made"]);
     assert.deepEqual(await ends(({ project, reel }) => [project, reel].forEach((at) => away(join(at, "renders")))), [0, "Took away the video made"]);
     assert.deepEqual(await ends(() => {}, { main: false }), [0, "Took away what HyperFram"]);
     assert.deepEqual(await ends(() => {}, { twice: true }), [0, "There is nothing to take"]);
-    assert.deepEqual(await ends(() => {}, { handed: false }), [1, "HyperFrames made a video"]);
-    assert.deepEqual(await ends(({ reel }) => writeFileSync(join(reel, "renders", "new.mp4"), "since the hand-off")), [1, "HyperFrames made a video"]);
+    // A video HyperFrames rendered, of the main video and of a Reel: before the hand-off, since it, and in a project no longer in use.
+    for (const main of [true, false]) assert.deepEqual(await ends(() => {}, { handed: false, main }), [1, "HyperFrames made a video"]);
+    for (const [which, key] of [["project", "main"], ["reel", "reel 2"]]) {
+      assert.deepEqual(await ends(newer(which)), [1, "HyperFrames made a video"], key);
+      assert.deepEqual(await ends(newer(which), { unused: key }), [1, "HyperFrames made a video"], key);
+    }
     assert.deepEqual(await ends(() => {}, { over: { running: () => true } }), [1, "Quit HyperFrames first, "]);
     assert.deepEqual(await ends(() => {}, { over: { running: () => null } }), [1, "Studio can't tell whethe"]);
     assert.deepEqual(await ends(({ t, found }) => lockAt(workCopyLockOf(t.home, found.name)), { over: alive }), [1, "The video for HyperFrame"]);
@@ -324,6 +330,6 @@ describe("the library's replies, on the approval list", () => {
     assert.deepEqual(await ends(({ project }) => shut(join(project, "media"))), [1, "Part of it could not be "]);
     assert.deepEqual(await ends(({ project }) => shut(project)), [1, "Took away 9 bytes, but p"]);
     // Every line free.js can say to the window was said, but the one of another Mac's video, which offers no Free up space.
-    assert.equal(heard.size, 19, [...heard].join("\n"));
+    assert.equal(heard.size, 23, [...heard].join("\n"));
   });
 });

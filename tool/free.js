@@ -42,7 +42,7 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
-import { byReelKit, changedSince, isMain, mediaOf, plainName } from "./app.js";
+import { KEPT, byReelKit, changedSince, isMain, mediaOf, plainName } from "./app.js";
 import { runningCommand } from "./detached.js";
 import { heldText, shownName } from "./episode.js";
 import { isExportRecord } from "./exports.js";
@@ -64,8 +64,12 @@ const CANT_TELL = "Studio can't tell whether HyperFrames is open. Quit it if it 
 const beingMade = (name) => `The video for HyperFrames is being made for ${name}. Try again when it is done. Nothing was taken away.`;
 const stillAtWork = (name) => `Studio is still at work on ${name}. Try again when that is done. Nothing was taken away.`;
 const notAsMade = (name) => `The folder for ${name} on this Mac is not as it was made, so nothing was taken away. Ask Jason.`;
-const renderKept = (name) => `HyperFrames made a video for ${name} that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or keep that video somewhere else, then try again.`;
-const renderSince = (name) => `HyperFrames made a video for ${name} that may not be the one handed off, and may be kept nowhere else. Nothing was taken away. Hand it off again, or keep that video somewhere else, then try again.`;
+/** A video HyperFrames rendered that may be the only copy, of `what`: the video by its name, or "Reel 2 of" it. Each line says only what clears it. A
+    hand-off takes an export, and a render only when she names its file, so handing the same export off again would not clear it; a copy of the render kept
+    somewhere else would not either; and in a project no hand-off takes from any more (inUse), only moving the video out does. */
+const renderKept = (what) => `HyperFrames made a video for ${what} that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or move that video out of its project, then try again.`;
+const renderSince = (what) => `HyperFrames made a video for ${what} that may not be the one handed off, and may be kept nowhere else. Nothing was taken away. Export it from HyperFrames and hand it off again, or move that video out of its project, then try again.`;
+const renderUnused = (what) => `HyperFrames made a video for ${what} that may be kept nowhere else, in a project that is no longer in use. Nothing was taken away. Move that video out of that project, then try again.`;
 const notThere = (name) => `The recording of ${name} is not in its folder, so the video made from it could not be made again. Nothing was taken away.`;
 const changed = (name) => `The recording of ${name} has changed since its HyperFrames project was made, so the video made from it could not be made again as it was. Nothing was taken away.`;
 const nothing = (name) => `There is nothing to take away for ${name} on this Mac.`;
@@ -273,6 +277,15 @@ function holdsLaterVideo(target, record, list, look) {
   });
 }
 
+/** Whether the next hand-off can take an export of the project `target` is of (lookAt's), as exports.js exportsFound has it: the main project in use, or a
+    Reel's that is not kept for an earlier kind, of a Reel not dropped since. */
+function inUse(target, record) {
+  const listed = record.app.projects;
+  if (target.key === "main") return listed.find((project) => Boolean(project) && isMain(project))?.name === target.project;
+  const dropped = Array.isArray(record.reels) && record.reels.some((reel) => reel?.status === "dropped" && `reel ${reel.n}` === target.key);
+  return !dropped && listed.some((project) => project?.key === target.key && project.name === target.project && project.state !== KEPT);
+}
+
 /** What goes of a project's renders (`target`, lookAt's), as targets: the folder itself; or, when the app's note of an export is straight in it
     (exports.js isExportRecord, and a file: a folder or a link of such a name is no note), each other thing in it by itself, so that the notes
     stay, and the folder with them. Each of those is as `target` but for its `path` and its `type`: "file", "folder", or "other" for a link and
@@ -364,10 +377,13 @@ export async function freeEpisode(ctx, { found, record }, deps = {}) {
 
   // A render the app's agent made lands in a project's renders/, and may be the only copy of it until the episode is handed off.
   // Once it is, a render made since the export the hand-off took may be too: she can edit a video again after its hand-off.
-  const renders = targets.filter((target) => target.what === "renders");
-  if (!handedOffForSure(found.folder, record)) {
-    if (renders.some((target) => holdsVideo(target.path, list))) return stop(renderKept(name));
-  } else if (renders.some((target) => holdsLaterVideo(target, record, list, look))) return stop(renderSince(name));
+  // The first project that holds one is the one it names.
+  const handedOff = handedOffForSure(found.folder, record);
+  const only = targets.find((target) => target.what === "renders" && (handedOff ? holdsLaterVideo(target, record, list, look) : holdsVideo(target.path, list)));
+  if (only) {
+    const what = only.key === "main" ? name : `Reel ${only.key.slice(5)} of ${name}`;
+    return stop(!inUse(only, record) ? renderUnused(what) : handedOff ? renderSince(what) : renderKept(what));
+  }
 
   // Only renders can be taken without the recording: the video is made again from it, and from nothing else.
   if (targets.some((target) => target.what !== "renders")) {

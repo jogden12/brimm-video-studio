@@ -28,6 +28,14 @@ const STAYS = "The video of a Reel, or of a project kept for an earlier kind, st
     Studio finds an export she saved under a name of her own, or in a folder of her own, by it alone (exports.js). */
 const NOTE = "draft_2026-10-28_11-00.meta.json";
 const META = "{\"exportedTo\":\"somewhere\"}";
+/** What it says of a video HyperFrames rendered that may be the only copy, which it leaves with everything else. `what` is the video, or a Reel
+    of it: before it is handed off, once it is, and in a project no hand-off takes from any more. Each says only what would clear it
+    (edit-free.test.js does each to the letter). */
+const notYet = (what) => `HyperFrames made a video for ${what} that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or move that video out of its project, then try again.`;
+const since = (what) => `HyperFrames made a video for ${what} that may not be the one handed off, and may be kept nowhere else. Nothing was taken away. Export it from HyperFrames and hand it off again, or move that video out of its project, then try again.`;
+const unused = (what) => `HyperFrames made a video for ${what} that may be kept nowhere else, in a project that is no longer in use. Nothing was taken away. Move that video out of that project, then try again.`;
+/** What each project of world() is of, as she reads it. */
+const OF = { [MAIN]: "Pricing talk", [KEPT]: "Pricing talk", [REEL]: "Reel 2 of Pricing talk" };
 /** Nothing she reads holds a path, a flag or the name of a command. */
 const PLAIN = /\/|--|\bnode\b|\bnpx\b|edit\.js|workcopy|hyperframes\.mjs/;
 
@@ -430,7 +438,9 @@ describe("free: the room it gives back, in words", () => {
     const missing = world(c);
     await missing.run({}, { ...missing.record, app: { ...missing.record.app, projects: missing.record.app.projects.map((p) => ({ ...p, from: undefined })) } });
     lines.push(...missing.said);
-    assert.ok(lines.length >= 11, lines.join("\n"));
+    // The lines of a video HyperFrames rendered, each said word for word in the tests below.
+    for (const say of [notYet, since, unused]) lines.push(...Object.values(OF).map(say));
+    assert.ok(lines.length >= 20, lines.join("\n"));
     for (const line of lines) assert.doesNotMatch(line, PLAIN, line);
   });
 });
@@ -843,7 +853,8 @@ describe("free: what makes it refuse, before it takes anything", () => {
 });
 
 describe("free: a video HyperFrames rendered, before the episode is handed off", () => {
-  const KEPT_RENDER = "HyperFrames made a video for Pricing talk that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or keep that video somewhere else, then try again.";
+  /** The one line said of a video in the renders of `project`. */
+  const says = (project) => (project === KEPT ? unused : notYet)(OF[project]);
   /** The renders of the projects `free` takes from, with every video taken out (the kept one's hold none). */
   const noVideos = (w) => {
     for (const name of [MAIN, REEL]) rmSync(join(w.work, name, "renders", "draft.mp4"));
@@ -852,7 +863,7 @@ describe("free: a video HyperFrames rendered, before the episode is handed off",
     const w = world(c, { handedOff: false });
     const before = [treeOf(w.work), treeOf(w.episode)];
     assert.equal(await w.run(), 1);
-    assert.deepEqual([w.said, w.removed, treeOf(w.work), treeOf(w.episode)], [[KEPT_RENDER], [], ...before]);
+    assert.deepEqual([w.said, w.removed, treeOf(w.work), treeOf(w.episode)], [[says(MAIN)], [], ...before]);
   });
   it("finds the video of any of the four kinds, in any case, at any depth, in the renders of a main project, a kept one or a Reel's", async (c) => {
     for (const where of [MAIN, KEPT, REEL]) {
@@ -862,7 +873,7 @@ describe("free: a video HyperFrames rendered, before the episode is handed off",
         put(join(w.work, where, "renders", file), "a render");
         const before = treeOf(w.work);
         assert.equal(await w.run(), 1, `${where} ${file}`);
-        assert.deepEqual([w.said, w.removed, treeOf(w.work)], [[KEPT_RENDER], [], before], `${where} ${file}`);
+        assert.deepEqual([w.said, w.removed, treeOf(w.work)], [[says(where)], [], before], `${where} ${file}`);
       }
     }
   });
@@ -904,7 +915,7 @@ describe("free: a video HyperFrames rendered, before the episode is handed off",
     noVideos(w);
     const before = treeOf(w.work);
     assert.equal(await w.run({ list: unreadable }), 1);
-    assert.deepEqual([w.said, w.removed, treeOf(w.work)], [[KEPT_RENDER], [], before]);
+    assert.deepEqual([w.said, w.removed, treeOf(w.work)], [[says(KEPT)], [], before], "the kept project's is the first it looks in");
   });
   it("goes on once the episode is handed off: its record says it was finished, or a hand-off is in its final/ or set aside in its history/", async (c) => {
     for (const how of ["record", "final", "history"]) {
@@ -924,23 +935,25 @@ describe("free: a video HyperFrames rendered, before the episode is handed off",
     rmSync(join(w.episode, "final"), { recursive: true });
     put(join(w.episode, "final"), "a file where the folder should be");
     assert.equal(await w.run(), 1);
-    assert.deepEqual(w.said, [KEPT_RENDER]);
+    assert.deepEqual(w.said, [says(MAIN)]);
   });
 });
 
 describe("free: a video HyperFrames rendered since the hand-off, which may be kept nowhere else (plan L4b, Task 1)", () => {
-  const LATER = "HyperFrames made a video for Pricing talk that may not be the one handed off, and may be kept nowhere else. Nothing was taken away. Hand it off again, or keep that video somewhere else, then try again.";
+  /** The one line said of a video in the renders of `project`. */
+  const says = (project) => (project === KEPT ? unused : since)(OF[project]);
   /** A video written into the renders of a project, last changed `ms` after the export the hand-off took. */
   const render = (w, project, file, ms) => {
     const path = join(w.work, project, "renders", file);
     put(path, "a render");
     utimesSync(path, new Date(TOOK + ms), new Date(TOOK + ms));
   };
-  /** Free is asked, with `over` and `record`: it ends with 1, says the one line, and every file is where it was. */
-  const refuses = async (w, what, { over = {}, record = w.record } = {}) => {
+  /** Free is asked, with `over` and `record`: it ends with 1, says the one line, of the video in the renders of `project` (`line`, when it is not
+      the one says() gives), and every file is where it was. */
+  const refuses = async (w, project, what, { over = {}, record = w.record, line = says(project) } = {}) => {
     const before = [treeOf(w.work), treeOf(w.episode)];
     assert.equal(await w.run({ running: () => false, ...over }, record), 1, what);
-    assert.deepEqual([w.said, w.removed, treeOf(w.work), treeOf(w.episode)], [[LATER], [], ...before], what);
+    assert.deepEqual([w.said, w.removed, treeOf(w.work), treeOf(w.episode)], [[line], [], ...before], what);
   };
   const withParts = (w, parts) => ({ ...w.record, finished: { ...FINISHED, parts } });
 
@@ -949,7 +962,7 @@ describe("free: a video HyperFrames rendered since the hand-off, which may be ke
       for (const file of ["take 2.mp4", "Take 2.MOV", "take.m4v", "frames/deep/take.webm"]) {
         const w = world(c);
         render(w, project, file, 1000);
-        await refuses(w, `${project} ${file}`);
+        await refuses(w, project, `${project} ${file}`);
       }
     }
   });
@@ -965,7 +978,7 @@ describe("free: a video HyperFrames rendered since the hand-off, which may be ke
     for (const ms of [-86400000, -1000, 0]) {
       const w = world(c);
       render(w, KEPT, "draft.mp4", ms);
-      await refuses(w, String(ms));
+      await refuses(w, KEPT, String(ms));
       assert.equal(readFileSync(join(w.work, KEPT, "renders", "draft.mp4"), "utf8"), "a render", String(ms));
     }
   });
@@ -977,37 +990,40 @@ describe("free: a video HyperFrames rendered since the hand-off, which may be ke
       ["a part whose project is nothing", "reel 2", null]
     ]) {
       const w = world(c);
-      await refuses(w, what, { record: withParts(w, { ...FINISHED.parts, [key]: { ...FINISHED.parts[key], project } }) });
+      await refuses(w, key === "main" ? MAIN : REEL, what, { record: withParts(w, { ...FINISHED.parts, [key]: { ...FINISHED.parts[key], project } }) });
     }
   });
   it("measures by the export the part was made from, never by the finish's own time, which a corrected spelling moves on", async (c) => {
     const w = world(c);
     render(w, MAIN, "take 2.mp4", 60000);
-    await refuses(w, "finished since", { record: { ...w.record, finished: { ...FINISHED, revision: 2, at: "2026-10-30T09:00:00-04:00" } } });
+    await refuses(w, MAIN, "finished since", { record: { ...w.record, finished: { ...FINISHED, revision: 2, at: "2026-10-30T09:00:00-04:00" } } });
   });
   it("measures each project by its own part: a Reel's later export says nothing of the main video's render", async (c) => {
     const w = world(c);
     render(w, MAIN, "take 2.mp4", 1000);
-    await refuses(w, "the Reel's part is later", { record: withParts(w, { ...FINISHED.parts, "reel 2": { source: { bytes: 9, mtimeMs: TOOK + 60000 }, project: REEL } }) });
+    await refuses(w, MAIN, "the Reel's part is later", { record: withParts(w, { ...FINISHED.parts, "reel 2": { source: { bytes: 9, mtimeMs: TOOK + 60000 }, project: REEL } }) });
   });
   it("refuses for any render in a project whose part the hand-off does not hold, or holds with no time", async (c) => {
     for (const [what, parts] of Object.entries({
       "no part of the Reel": { main: FINISHED.parts.main },
-      "no parts": {}, "parts not there": undefined, "parts that are nothing": null,
       "a part with no source": { ...FINISHED.parts, "reel 2": { file: "final/Pricing talk reel 2.mp4", project: REEL } },
       "a part that is nothing": { ...FINISHED.parts, "reel 2": null },
       "a source with no time": { ...FINISHED.parts, "reel 2": { source: { bytes: 9 }, project: REEL } },
       "a time that is no number": { ...FINISHED.parts, "reel 2": { source: { bytes: 9, mtimeMs: String(TOOK) }, project: REEL } }
     })) {
       const w = world(c);
-      await refuses(w, what, { record: withParts(w, parts) });
+      await refuses(w, REEL, what, { record: withParts(w, parts) });
+    }
+    for (const [what, parts] of Object.entries({ "no parts": {}, "parts not there": undefined, "parts that are nothing": null })) {
+      const w = world(c);
+      await refuses(w, MAIN, what, { record: withParts(w, parts) });
     }
   });
   it("refuses for any render when the hand-off is known only by its file, in final/ or set aside in history/, which gives no time", async (c) => {
     for (const at of ["final", join("history", "2026-10-28 14.00")]) {
       const w = world(c, { handedOff: false });
       put(join(w.episode, at, "Pricing talk.brimm-ops.json"), "{}");
-      await refuses(w, at);
+      await refuses(w, MAIN, at);
     }
   });
   it("refuses when a render, or a folder of renders, cannot be looked at", async (c) => {
@@ -1015,11 +1031,43 @@ describe("free: a video HyperFrames rendered since the hand-off, which may be ke
       throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
     };
     const w = world(c);
-    await refuses(w, "a render whose stat throws", { over: { look: denied } });
+    await refuses(w, MAIN, "a render whose stat throws", { over: { look: denied } });
     const folder = world(c);
-    await refuses(folder, "a folder that cannot be read", { over: { list: denied } });
+    await refuses(folder, KEPT, "a folder that cannot be read: the kept project's is the first it looks in", { over: { list: denied } });
     const none = world(c);
-    await refuses(none, "a stat with no time", { over: { look: () => ({}) } });
+    await refuses(none, MAIN, "a stat with no time", { over: { look: () => ({}) } });
+  });
+  it("says the project is no longer in use when no hand-off can take its export any more, before a hand-off and after one: a Reel dropped since, a Reel's project kept for an earlier kind, and a second project of the main video", async (c) => {
+    const states = [
+      ["a dropped Reel", REEL, (record) => ({ ...record, reels: [{ n: 1, status: "picked" }, { n: 2, status: "dropped" }] })],
+      ["a Reel's project kept for an earlier kind", REEL, (record) => ({ ...record, app: { ...record.app, projects: record.app.projects.map((p) => (p.name === REEL ? { ...p, state: "kept for an earlier kind" } : p)) } })],
+      ["a second project of the main video, which app never opens", UNLISTED, (record) => record]
+    ];
+    for (const handedOff of [true, false]) {
+      for (const [what, project, change] of states) {
+        const w = world(c, { handedOff, listed: [MAIN, REEL, UNLISTED], names: [MAIN, REEL, UNLISTED] });
+        for (const name of [MAIN, REEL, UNLISTED]) rmSync(join(w.work, name, "renders", "draft.mp4"));
+        render(w, project, "take 2.mp4", 1000);
+        await refuses(w, project, `${what}, ${handedOff ? "handed off" : "not yet"}`, { record: change(w.record), line: unused(project === REEL ? "Reel 2 of Pricing talk" : "Pricing talk") });
+      }
+    }
+  });
+  it("says to export it and hand it off again for a Reel the record says nothing of, or that is not dropped", async (c) => {
+    for (const reels of [undefined, null, [], [null], [{ n: 3, status: "dropped" }], [{ n: 2, status: "picked" }], [{ n: 2, status: "finished" }]]) {
+      const w = world(c);
+      render(w, REEL, "take 2.mp4", 1000);
+      await refuses(w, REEL, JSON.stringify(reels), { record: { ...w.record, reels } });
+    }
+  });
+  it("names the first project that holds such a video, so that each is said in turn as she clears the one before", async (c) => {
+    const w = world(c);
+    for (const project of [REEL, MAIN]) render(w, project, "take 2.mp4", 1000);
+    await refuses(w, MAIN, "both hold one");
+    w.said.length = 0;
+    renameSync(join(w.work, MAIN, "renders", "take 2.mp4"), join(w.dir, "take 2.mp4"));
+    await refuses(w, REEL, "the Reel's still does");
+    renameSync(join(w.work, REEL, "renders", "take 2.mp4"), join(w.dir, "take 2 of the Reel.mp4"));
+    assert.equal(await w.run({ running: () => false }), 0);
   });
   it("passes over a link, a file that is no video, and a render of a session clip's project or of one the record does not list", async (c) => {
     const w = world(c);

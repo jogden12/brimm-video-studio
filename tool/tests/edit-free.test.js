@@ -6,10 +6,11 @@
 // video back (app.js). Nothing here touches the real home, Dropbox or Downloads, and no test runs HyperFrames, the app or ffmpeg.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { COMMAND_NAMES, HELP, editMain, finishEpisode } from "../edit.js";
+import { KEPT } from "../app.js";
+import { COMMAND_NAMES, HELP, dropReels, editMain, finishEpisode } from "../edit.js";
 import { lockOf, takeEpisodeLock } from "../detached.js";
 import { finishNow } from "../finish.js";
 import { HELD } from "../gate.js";
@@ -17,7 +18,7 @@ import { NEWEST_VERSION, recordFile, recordText } from "../episode.js";
 import { episodeFilesFolder, episodeWork, writeSettings } from "../settings.js";
 import { workCopyKey, workCopyLockOf, workCopyPaths } from "../workcopy.js";
 import { FOLDER, NAME, episodeAs, listAll, reread } from "./episodes.js";
-import { exportOf, whisper } from "./exports-world.js";
+import { exportOf, ms, whisper } from "./exports-world.js";
 import { depsOf, guideWorld } from "./guide-world.js";
 import { makeLocal } from "./local-world.js";
 import { episode } from "./phase4.js";
@@ -322,7 +323,7 @@ describe("free: an episode HyperFrames was opened on", () => {
     const w = await worked({ handedOff: false });
     const before = [treeOf(w.work), listAll(w.found.folder), reread(w.found).rev];
     const r = await plain(w.t.ctx.deps, "free", FOLDER);
-    assert.deepEqual([r.code, r.said], [1, [`HyperFrames made a video for ${NAME} that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or keep that video somewhere else, then try again.`]]);
+    assert.deepEqual([r.code, r.said], [1, [`HyperFrames made a video for ${NAME} that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or move that video out of its project, then try again.`]]);
     assert.deepEqual([treeOf(w.work), listAll(w.found.folder), reread(w.found).rev], before);
     w.t.done();
   });
@@ -333,7 +334,7 @@ describe("free: an episode HyperFrames was opened on", () => {
     utimesSync(join(w.at, "renders", "again.mp4"), new Date(took + 60000), new Date(took + 60000));
     const before = [treeOf(w.work), listAll(w.found.folder), reread(w.found).rev];
     const r = await plain(w.t.ctx.deps, "free", FOLDER);
-    assert.deepEqual([r.code, r.said], [1, [`HyperFrames made a video for ${NAME} that may not be the one handed off, and may be kept nowhere else. Nothing was taken away. Hand it off again, or keep that video somewhere else, then try again.`]]);
+    assert.deepEqual([r.code, r.said], [1, [`HyperFrames made a video for ${NAME} that may not be the one handed off, and may be kept nowhere else. Nothing was taken away. Export it from HyperFrames and hand it off again, or move that video out of its project, then try again.`]]);
     assert.deepEqual([treeOf(w.work), listAll(w.found.folder), reread(w.found).rev], before);
     w.t.done();
   });
@@ -392,15 +393,16 @@ async function rowOf(w) {
   return { stage: row.stage.id, button: row.button?.label, exports: row.files.some((file) => file.role === "exports") };
 }
 /** The video handed off, as she says yes to it, with every check passed; and yes again when it first shows her the words on a new export's
-    picture. Gives what the hand-off said of its parts. */
-async function handOff(w) {
+    picture. `without` are the Reels she leaves out. Gives what the hand-off said of its parts. */
+async function handOff(w, without = []) {
   let said = "";
   for (let yes = 0; yes < 2 && !said.includes("Started."); yes += 1) {
     const from = w.t.said().length;
-    const code = await finishEpisode(w.t.ctx, { ...w.found, record: reread(w.found) }, { yes: true });
+    const code = await finishEpisode(w.t.ctx, { ...w.found, record: reread(w.found) }, { yes: true, without });
     said = w.t.said().slice(from);
     assert.equal(code, 0, said);
   }
+  assert.ok(said.includes("Started."), said);
   const result = await finishNow(w.t.ctx, { ...w.found, record: reread(w.found) });
   assert.equal(result.ok, true, result.failed.join(" "));
   return said;
@@ -436,6 +438,116 @@ describe("free: an export she saved under a name of her own, or in a folder of h
     assert.equal(r.code, 0, r.text);
     assert.ok((await handOff(w)).includes("The main video: Pricing final.mp4, from Downloads, exported 2026-10-20 14:30."), w.t.said());
     assert.equal(reread(w.found).finished.revision, 2);
+    w.t.done();
+  });
+});
+
+describe("free: what a refusal over a video HyperFrames rendered tells her to do gives the space back (the review of Task 1)", () => {
+  const OLD = "Pricing- what to charge- 0 3fa9c1";
+  /** A video HyperFrames rendered into the renders of the project `dir`, at `at` (ms), by its path. */
+  const rendered = (dir, at) => {
+    const path = join(dir, "renders", "again.mp4");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "a video HyperFrames rendered");
+    utimesSync(path, new Date(at), new Date(at));
+    return path;
+  };
+  /** The main video exported and handed off, and each Reel of `reels` with it; `without` are the Reels left out. */
+  const handedOff = async (w, reels = [], without = []) => {
+    for (const key of ["main", ...reels]) exportOf(w, key);
+    await handOff(w, without);
+  };
+  /** A project of the main video beside the one in use, kept for an earlier kind. */
+  const keptToo = (w) => {
+    const record = reread(w.found);
+    const [main] = record.app.projects;
+    writeFileSync(recordFile(w.found.folder, record.rev), recordText({ ...record, app: { ...record.app, projects: [{ ...main, name: OLD, state: KEPT }, ...record.app.projects] } }));
+    mkdirSync(join(w.work, OLD, "media"), { recursive: true });
+  };
+  /** Each thing a refusal tells her to do, by its words, done to the letter: `w` is her Mac, `key` the part the video is of, `path` the video. */
+  const DOES = {
+    "Hand it off first": (w) => handedOff(w, reread(w.found).app.projects.filter((p) => p.key !== "main").map((p) => p.key)),
+    "Export it from HyperFrames and hand it off again": async (w, key) => {
+      exportOf(w, key, { start: [14, 30, 5] });
+      await handOff(w);
+    },
+    "move that video out of its project": (w, key, path) => renameSync(path, join(w.t.home, "again.mp4")),
+    "Move that video out of that project": (w, key, path) => renameSync(path, join(w.t.home, "again.mp4"))
+  };
+  /** Where the video is, and how her Mac got there: the part it is of, and the world, whose video's path `make` gives. */
+  const STATES = [
+    ["the main video's, before it is handed off", "main", ["main"], async (w) => rendered(w.dirOf("main"), ms(13, 50))],
+    ["a Reel's, before it is handed off", "reel 2", ["main", "reel 2"], async (w) => rendered(w.dirOf("reel 2"), ms(13, 50))],
+    ["the main video's, since it was handed off", "main", ["main"], async (w) => {
+      await handedOff(w);
+      return rendered(w.dirOf("main"), ms(14, 20));
+    }],
+    ["a Reel's, since it was handed off", "reel 2", ["main", "reel 2"], async (w) => {
+      await handedOff(w, ["reel 2"]);
+      return rendered(w.dirOf("reel 2"), ms(14, 20));
+    }],
+    ["a Reel's, and the Reel was left out of the hand-off", "reel 2", ["main", "reel 2"], async (w) => {
+      const path = rendered(w.dirOf("reel 2"), ms(13, 50));
+      await handedOff(w, [], ["reel 2"]);
+      return path;
+    }],
+    ["a Reel's, dropped before the hand-off", "reel 2", ["main", "reel 2"], async (w) => {
+      assert.equal(await dropReels(w.t.ctx, { ...w.found, record: reread(w.found) }, [2]), 0);
+      return rendered(w.dirOf("reel 2"), ms(13, 50));
+    }],
+    ["a dropped Reel's, once the video is handed off", "reel 2", ["main", "reel 2"], async (w) => {
+      assert.equal(await dropReels(w.t.ctx, { ...w.found, record: reread(w.found) }, [2]), 0);
+      await handedOff(w);
+      return rendered(w.dirOf("reel 2"), ms(13, 50));
+    }],
+    ["in a project kept for an earlier kind, before the hand-off", "main", ["main"], async (w) => {
+      keptToo(w);
+      return rendered(join(w.work, OLD), ms(13, 50));
+    }],
+    ["in a project kept for an earlier kind, once the video is handed off", "main", ["main"], async (w) => {
+      keptToo(w);
+      await handedOff(w);
+      return rendered(join(w.work, OLD), ms(13, 50));
+    }]
+  ];
+  for (const [where, key, projects, make] of STATES) {
+    it(`each thing it says to do, done to the letter, and Free up space again: ${where}`, async () => {
+      const refused = async () => {
+        const w = keptHere(projects);
+        const path = await make(w);
+        const r = await plain(depsOf(w), "free", FOLDER);
+        assert.deepEqual([r.code, r.said.length], [1, 1], r.text);
+        return { w, path, line: r.said[0] };
+      };
+      const first = await refused();
+      first.w.t.done();
+      const told = first.line.match(/ Nothing was taken away\. (.+), then try again\.$/);
+      assert.ok(told, first.line);
+      for (const thing of told[1].split(", or ")) {
+        assert.ok(thing in DOES, `it says to do something this test knows how to do: ${thing}`);
+        const { w, path, line } = await refused();
+        assert.equal(line, first.line);
+        await DOES[thing](w, key, path);
+        const again = await plain(depsOf(w), "free", FOLDER);
+        assert.equal(again.code, 0, `"${thing}" was done, and it said again: ${again.text}`);
+        assert.equal(existsSync(path), false, thing);
+        w.t.done();
+      }
+    });
+  }
+  it("never sends her round: a video rendered after the export, once that export is handed off, is refused with the line that says to export it again, and that clears it", async () => {
+    const w = keptHere(["main"]);
+    exportOf(w, "main");
+    const path = rendered(w.dirOf("main"), ms(14, 20));
+    const first = await plain(depsOf(w), "free", FOLDER);
+    assert.ok(first.text.includes(" Hand it off first, or "), first.text);
+    await handOff(w);
+    const second = await plain(depsOf(w), "free", FOLDER);
+    assert.ok(second.text.includes(" Export it from HyperFrames and hand it off again, or "), second.text);
+    assert.equal(existsSync(path), true);
+    await DOES["Export it from HyperFrames and hand it off again"](w, "main", path);
+    assert.equal((await plain(depsOf(w), "free", FOLDER)).code, 0);
+    assert.equal(existsSync(path), false);
     w.t.done();
   });
 });
