@@ -24,6 +24,7 @@ import { OPS, nextFor, noteKindOf, ordered } from "./guide.js";
 import { spokenMac, unlabelled } from "./kinds.js";
 import { isLibraryGated, isSessionRecord } from "./library-gate.js";
 import { statusFileName } from "./settings.js";
+import { recordingBackWords } from "./deleted-note.js";
 
 /** The sidebar's videos views, in its order (5.1; Archived from L4a). */
 export const VIEWS = Object.freeze([
@@ -656,6 +657,8 @@ export const WORDS = Object.freeze({
   keepCloud: "Keep in the cloud only",
   copyTo: "Copy to…",
   moveToTrash: "Move to Trash…",
+  // A recording she deleted from Dropbox is there again (plan L4c): the launch agent's notice.
+  recordingBack: recordingBackWords,
   opsNote: (done, of) => `Steps done, as you told the guide: ${done} of ${of}`,
   askJason: "Ask Jason.",
   // What `library fetch` replies when it could not bring a record still arriving down from Dropbox (5.2 "Online-only"; plan L1 Task 13). The

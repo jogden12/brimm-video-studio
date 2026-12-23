@@ -22,6 +22,8 @@ import { lockOf, releaseEpisodeLock, takeEpisodeLock } from "../detached.js";
 import { LATE_CHECK_MS } from "../dropbox.js";
 import { setup, episodeAs, episodeFor, giveWord, takeWord } from "./episodes.js";
 import { manyVideos } from "./library-world.js";
+import { deleted } from "./deleted-world.js";
+import { deletedNote, noteDeleted } from "../deleted-note.js";
 
 const ANSWERED = { state: "answered", guess: null, seen: "", came: "camera", by: "Mac Studio", on: "Mac Studio", at: "2026-10-20T08:00:00-05:00", private: "no" };
 const MARK = { marked: "2026-10-20T08:00:00-05:00", on: "Mac Studio", teachings: null, cleared: null };
@@ -54,7 +56,7 @@ describe("posterArgs: the one frame ffmpeg takes", () => {
 });
 
 describe("posterAllowed: whether a video may have a poster", () => {
-  const allowed = (t, found, { skip = new Set(), links = null } = {}) => posterAllowed({ folder: found.folder, record: found.record, links: links || linksOf(t.root, { skip }) });
+  const allowed = (t, found, { skip = new Set(), links = null } = {}) => posterAllowed({ folder: found.folder, record: found.record, links: links || linksOf(t.root, { skip }), home: t.home });
   const make = (t, id, record) => episodeAs(t, { id, name: `2026-10-21 ${id.slice(-6)} (Mac Studio)`, record });
 
   it("is false for a video not answered, one left alone, a part, a session, a cleared session, a video held beside a session, and a plan with no video", () => {
@@ -123,7 +125,7 @@ describe("posterAllowed: whether a video may have a poster", () => {
         const hold = sessionHoldOf({ records: [record], newer: null, folder: one.folder, linked: () => links });
         const row = !isLibraryGated(record, { held: hold.held || hold.unsure, part: isPart(record) });
         const matched = Boolean(record.answer && record.answer.match === session.record.id);
-        assert.equal(posterAllowed({ folder: one.folder, record, links }), matched ? false : row, `${one.name}, skipping ${skip.size}`);
+        assert.equal(posterAllowed({ folder: one.folder, record, links, home: t.home }), matched ? false : row, `${one.name}, skipping ${skip.size}`);
         compared += 1;
       }
       assert.ok(compared >= ids.length, "every video of the world was compared");
@@ -755,9 +757,9 @@ describe("I-2: the gate fails closed on what it cannot see of other episodes", (
     const guess = video(t, "e-20261021-b2b2b2", { record: { answer: { ...ANSWERED, match: "e-20261021-fbfbfb" } } });
     const plain = video(t, "e-20261021-b3b3b3");
     const links = linksOf(t.root);
-    assert.equal(posterAllowed({ folder: gap.folder, record: gap.record, links }), false, "its first version is not here");
-    assert.equal(posterAllowed({ folder: guess.folder, record: guess.record, links }), false, "the session it matched is not here");
-    assert.equal(posterAllowed({ folder: plain.folder, record: plain.record, links }), true);
+    assert.equal(posterAllowed({ folder: gap.folder, record: gap.record, links, home: t.home }), false, "its first version is not here");
+    assert.equal(posterAllowed({ folder: guess.folder, record: guess.record, links, home: t.home }), false, "the session it matched is not here");
+    assert.equal(posterAllowed({ folder: plain.folder, record: plain.record, links, home: t.home }), true);
     t.done();
   });
 });
@@ -906,4 +908,80 @@ describe("a poster that could not be made says it is owed again only while it st
     assert.ok(t.logs.some((l) => l.includes("owed again")), "a video that is still allowed says it");
     t.done();
   });
+});
+
+/** The three ways a deleted video can be left (plan L4c, Task 2), as originals.test.js has them. */
+const LEFT = ["after the delete", "by the note alone", "by the record alone"];
+function leftDeleted(t, found, state) {
+  const before = readEpisode(found.folder).record;
+  deleted(t, { id: before.id, name: found.name, folder: found.folder, file: before.video.file });
+  if (state === "by the note alone") {
+    const rev = readEpisode(found.folder).record.rev + 1;
+    writeFileSync(recordFile(found.folder, rev), recordText({ ...before, rev, version: layoutOf(before) }));
+  }
+  if (state === "by the record alone") rmSync(deletedNote(t.home));
+}
+
+describe("L4c: no poster is made or put back for a recording deleted from Dropbox", () => {
+  for (const state of LEFT) {
+    it(`makes and puts back no poster for a deleted recording: at an answer, a run's start, its late check and before a release: ${state}`, () => {
+      /** Each moment at which a poster is made or put back, as { before(t, found), run(t, found) }: `run` gives whether the video got, or was owed, one. */
+      const moments = {
+        "at an answer": { run: (t, found) => owe(t, { ...found, record: readEpisode(found.folder).record }).owed },
+        "at a run's start": { run: (t) => owePostersMissing({ episode: { root: t.root, machine: STUDIO, home: t.home }, clock: t.at, isWhole: () => true }).owed.length > 0 },
+        "made now": {
+          run: (t, found) => {
+            const made = makePosterNow({ p: { root: t.root, folder: found.folder, name: found.name }, record: readEpisode(found.folder).record, deps: depsOf(t) });
+            return made !== "no" || existsSync(posterOf(found));
+          }
+        },
+        "a check of one owed": {
+          before: (t, found) => assert.equal(owe(t, found).owed, true),
+          run: (t, found) => {
+            look(t, found);
+            return existsSync(posterOf(found));
+          }
+        },
+        "a late check": {
+          before: (t, found) => {
+            owe(t, found);
+            look(t, found);
+          },
+          after: (t, found) => rmSync(posterOf(found), { force: true }),
+          run: (t, found) => {
+            look(t, found);
+            return existsSync(posterOf(found));
+          }
+        },
+        "before a release": {
+          run: (t, found) => posterBeforeRelease({ p: { root: t.root, folder: found.folder, name: found.name }, record: readEpisode(found.folder).record, deps: depsOf(t) }) !== "skipped"
+        }
+      };
+      for (const [what, moment] of Object.entries(moments)) {
+        for (const gone of [false, true]) {
+          const t = world();
+          const found = video(t, ID1);
+          moment.before?.(t, found);
+          if (gone) leftDeleted(t, found, state);
+          moment.after?.(t, found);
+          assert.equal(moment.run(t, found), !gone, `${what}, ${gone ? "deleted" : "not deleted"}`);
+          if (gone) {
+            assert.equal(existsSync(posterOf(found)), false, what);
+            assert.equal(pendingOf(t, found), null, what);
+          }
+          t.done();
+        }
+      }
+    });
+
+    it(`posterAllowed is false for a deleted recording: ${state}`, () => {
+      const t = world();
+      const found = video(t, ID1);
+      const allowed = () => posterAllowed({ folder: found.folder, record: readEpisode(found.folder).record, links: linksOf(t.root), home: t.home });
+      assert.equal(allowed(), true);
+      leftDeleted(t, found, state);
+      assert.equal(allowed(), false);
+      t.done();
+    });
+  }
 });

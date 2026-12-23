@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import { editMain } from "../edit.js";
 import { layoutOf, readEpisode, recordFile, recordText, shownName } from "../episode.js";
-import { readPendingAt } from "../filing.js";
+import { readPendingAt, readPendingsOf } from "../filing.js";
 import { ORIGINALS_WAIT } from "../access.js";
 import { uneditedFolder } from "../unedited.js";
 import { LATE_CHECK_MS } from "../dropbox.js";
@@ -22,6 +22,7 @@ import { episodeFilesFolder, readSettings, workFolder, writeSettings } from "../
 import { noProgress } from "../progress.js";
 import { probed } from "./fixtures.js";
 import { setup, giveWord, listAll } from "./episodes.js";
+import { deleted } from "./deleted-world.js";
 
 const SENTINEL = "ZZCLIENTZZ";
 const OSASCRIPT = "/usr/bin/osascript";
@@ -364,3 +365,30 @@ async function removalsDuring(walk) {
   }
   return calls;
 }
+
+describe("L4c: a deleted recording whose file is dropped again", () => {
+  it("owes nothing for a deleted recording when its file is dropped again", async () => {
+    const t = world();
+    const file = "Raw talk.mov";
+    t.put(file);
+    await t.importRun();
+    const name = episodeOf(t, "Raw talk") || readdirSync(join(t.root, "Episodes")).find((n) => !n.startsWith("."));
+    const record = t.record(name);
+    const original = join(t.folder(name), "Original files", file);
+    assert.ok(existsSync(original), "the import put it in Original files");
+    deleted(t, { id: record.id, name, folder: t.folder(name), file });
+    // The import took it out of the drop folder; it is dropped again.
+    assert.equal(existsSync(join(t.drop, file)), false);
+    t.put(file);
+    const results = await t.importRun();
+    await t.importRun();
+    assert.equal(results.length, 1);
+    assert.match(results[0].held, /Already in your library|already imported/);
+    assert.equal(existsSync(original), false);
+    assert.deepEqual(readPendingsOf(t.home, "original"), []);
+    assert.equal(t.record(name).files[`Original files/${file}`], undefined);
+    assert.equal(readdirSync(join(t.root, "Episodes")).filter((n) => !n.startsWith(".")).length, 1, "no second video");
+    assert.ok([...t.lines(), ...t.notices].every((line) => !line.includes(SENTINEL)));
+    t.done();
+  });
+});

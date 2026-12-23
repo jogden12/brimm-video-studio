@@ -3448,9 +3448,11 @@ const NEEDS_JASON = "A conflict needs Jason: tell him the episode's name.";
 /** Why the side `kept` of a record's conflict may not be kept over the side `other`, in plain words, or "": `other` marks the video a
     client or group session not cleared (gate.js sessionNotCleared: kind session, or a mark not cleared by her click) and `kept` is
     not one, which would clear the mark with no dialog; or `other` holds her answer and `kept` is a video waiting for its answer,
-    which would take the answer back. Each names the video as edit.js names it (shownName). */
+    which would take the answer back; or `other` says she deleted the recording from Dropbox and `kept` does not (plan L4c), which would list it again and
+    have it copied back. Each names the video as edit.js names it (shownName). */
 function keptOverWhy(kept, other) {
   if (sessionNotCleared(other) && !sessionNotCleared(kept)) return `One side marks ${shownName(other)} a client or group session: keep that side; the mark is cleared only by her click (say "clear the session mark").`;
+  if (isOriginalDeleted(other) && !isOriginalDeleted(kept)) return `One side says the recording of ${shownName(other)} was deleted from Dropbox: keep that side; a deleted recording is not put back.`;
   // A plan (the final review, fix 2) that one side has made into its video by the join: the other side is the plan as it was, and keeping it would unmake the video.
   if (recordKind(other) !== null && recordKind(kept) === null && isPlannedRecord(kept)) return `One side has "${shownName(kept)}" made from its footage: keep that side; a plan is made from its footage once.`;
   if (recordKind(other) !== null && recordKind(kept) === null) return `One side has ${shownName(kept)} answered: keep that side; an answer is changed only by saying what it is again.`;
@@ -3507,6 +3509,10 @@ async function resolveIn(ctx, found, keep) {
       // A keep whose record was written, and whose copy could not be deleted, left its side in force already.
       if (!sameRecord(record, copyRecord)) blocked = `Records were written after it: ${listed(later.map((r) => `record ${r.k}, on ${r.on}`))}. Keeping either side here could lose a change. ${NEEDS_JASON}`;
     }
+  }
+  // A second copy of a recording she deleted from Dropbox is kept by neither side (plan L4c): either would put it in Original files again.
+  else if (record.video && of.toLowerCase() === `${ORIGINALS_FOLDER}/${record.video.file}`.toLowerCase() && deletedOnPurpose(ctx.home, record)) {
+    blocked = `The recording of ${name} was deleted from Dropbox, and a second copy of it is there. Nothing was changed. ${NEEDS_JASON}`;
   }
   const aStat = !isRecord ? here(of) : null;
   const bStat = here(copy);

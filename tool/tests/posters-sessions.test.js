@@ -5,12 +5,14 @@
 // rmdirSync).
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import fs, { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join, sep } from "node:path";
 import { LOCAL_VERSION, layoutOf, readEpisode, recordFile, recordText } from "../episode.js";
 import { linksOf } from "../finish.js";
 import { checkPoster, dropPosters, owePoster, posterPath, sweepPosters } from "../posters.js";
+import { noteDeleted } from "../deleted-note.js";
+import { nameIn } from "../originals.js";
 import { editMain } from "../edit.js";
 import { readPendingAt } from "../filing.js";
 import { episodeFilesFolder, runsFolder } from "../settings.js";
@@ -305,6 +307,51 @@ describe("what the sweep and the mark take out of Dropbox", () => {
     assert.equal(existsSync(posterOf(kept)), true, "a poster of a video that is no session is kept");
     assert.equal(readFileSync(recordFileOf, "utf8"), recordBefore);
     for (const one of [marked, swept, kept]) assert.equal(readFileSync(join(one.folder, "poster", "notes.txt"), "utf8"), "mine");
+    done(t);
+  });
+});
+
+describe("L4c: the sweep and a poster a stopped delete left", () => {
+  const AT_DELETE = "2026-10-22T10:00:00-05:00";
+  /** The ways the delete is known: by the record's mark, by this Mac's note, and, on another Mac, by the mark alone. */
+  const MARKS = {
+    "by the record": (t, found) => rewrite(found, { originalDeleted: { at: AT_DELETE } }),
+    "by the note": (t) => noteDeleted(t.home, ID1, { at: AT_DELETE, rev: 2 })
+  };
+  const originalOf = (found) => join(found.folder, "Original files", "Talk.mp4");
+
+  it("the sweep takes the poster a stopped delete left, leaves it while the recording is in Original files, and says nothing of a session", () => {
+    for (const [how, mark] of Object.entries(MARKS)) {
+      const t = world();
+      const found = video(t, ID1);
+      posterMade(t, found);
+      mkdirSync(join(found.folder, "Original files"), { recursive: true });
+      writeFileSync(originalOf(found), "the video");
+      mark(t, found);
+      t.logs = [];
+      assert.deepEqual(sweep(t), { dropped: 0 }, how);
+      assert.ok(existsSync(posterOf(found)), how);
+      // Not one of Studio's removals, so the spy is put down for it.
+      watching = false;
+      rmSync(originalOf(found));
+      watching = true;
+      assert.deepEqual(sweep(t), { dropped: 1 }, how);
+      assert.equal(existsSync(posterOf(found)), false, how);
+      assert.deepEqual(t.logs, [`${nameIn(found.record)}: its poster is taken away from Dropbox: its recording was deleted from Dropbox.`], how);
+      done(t);
+    }
+  });
+
+  it("leaves a poster whose recording was not deleted, or whose place cannot be looked into", () => {
+    const t = world();
+    const found = video(t, ID1);
+    posterMade(t, found);
+    assert.deepEqual(sweep(t), { dropped: 0 }, "no file there, and nothing deleted");
+    rewrite(found, { originalDeleted: { at: AT_DELETE } });
+    // A file where Original files should be: its look fails otherwise than as not there.
+    writeFileSync(join(found.folder, "Original files"), "not a folder");
+    assert.deepEqual(sweep(t), { dropped: 0 });
+    assert.ok(existsSync(posterOf(found)));
     done(t);
   });
 });

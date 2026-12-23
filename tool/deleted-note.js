@@ -68,6 +68,10 @@ export function forgetDeleted(home, id) {
   }
 }
 
+/** What is said once when a recording she deleted is in Original files again: the run's notice, and library.js WORDS.recordingBack. Here, and not in
+    library.js, so that originals.js needs no import of it. */
+export const recordingBackWords = (name) => `The recording of ${name} was to be deleted from Dropbox, but a file is there. Delete it again in the library window, or ask Jason.`;
+
 /** Whether a record holds the mark. */
 export const isOriginalDeleted = (record) => Boolean(record) && isMap(record.originalDeleted) && typeof record.originalDeleted.at === "string";
 

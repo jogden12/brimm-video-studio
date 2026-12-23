@@ -5,7 +5,7 @@
 // 15 minutes on (checkPoster).
 //   posterRel(record), posterPath(folder, record)   poster/<id>.jpg, named by the video's id and never by a file's name (which may be a client's)
 //   posterArgs(video, out, seconds)                  the one frame, scaled to 288 wide, with none of the video's metadata
-//   posterAllowed({ folder, record, links })         whether a poster may be made and shown: the library's own hold rule, and a little wider
+//   posterAllowed({ folder, record, links, home })   whether a poster may be made and shown: the library's own hold rule, and a little wider
 //   posterGated({ folder, record, links })           whether the video is certainly gated: the only reason a poster already made is deleted (ruling F6)
 //   arrivingFolders(root, { whole })                 the folders of Episodes with a record file not yet whole on this Mac, as linksOf's `skip`
 //   owePoster, owePostersMissing, makePosterNow, checkPoster, dropPosterFiles, posterBeforeRelease
@@ -23,6 +23,7 @@ import { postOriginalsWaitIfDue } from "./access.js";
 import { runningCommand } from "./detached.js";
 import { cloneIn, isWhole, replaceIn } from "./dropbox.js";
 import { readWordSync, wordCurrent } from "./dropbox-word.js";
+import { deletedOnPurpose } from "./deleted-note.js";
 import { RECORD_DIR, conflictedOf, isPart, readEpisode, recordCopies, recordNumbers } from "./episode.js";
 import { LOCK_AGAIN_MS, WAIT_LOOK_FOR_MS, WAIT_LOOK_MS, logTo, readPendingAt, removePending, ruleOpts, writePending } from "./filing.js";
 import { recordFilesIn, sessionHoldOf } from "./duplicates.js";
@@ -31,7 +32,7 @@ import { isLibraryGated, isSessionRecord } from "./library-gate.js";
 import { linksOf, matchedSession } from "./finish.js";
 import { nameIn, recordReadable } from "./originals.js";
 import { episodeFilesFolder, episodesFolder, rootGone, runsFolder, workFolder } from "./settings.js";
-import { POSTER_FOLDER, keptOnAMac } from "./where.js";
+import { ORIGINALS_FOLDER, POSTER_FOLDER, keptOnAMac } from "./where.js";
 
 /** The poster's path from its episode's folder: named by its video's id, never by a file's name, which may be a client's. */
 export const posterRel = (record) => `${POSTER_FOLDER}/${record.id}.jpg`;
@@ -51,10 +52,11 @@ export function posterArgs(video, out, seconds) {
     arriving set aside (arrivingFolders) as its `skip`. It asks the library's own rule (library-gate.js isLibraryGated, with the hold sessionHoldOf gives it,
     as edit.js episodeAt gives the library's row), so that the poster and the row cannot disagree; `unsure` (a folder arriving) fails closed. And it is wider
     than the row: a video whose import found a session's words in it (finish.js matchedSession) gets none, though the window shows its title. Only a
-    video kept on a Mac, with a file and a picture, has one: a plan has no video, and a recording of sound alone has no frame. */
-export function posterAllowed({ folder, record, links }) {
+    video kept on a Mac, with a file and a picture, has one: a plan has no video, and a recording of sound alone has no frame. Nor one whose recording
+    she deleted from Dropbox (plan L4c), which is asked of the Mac of `home` too (deleted-note.js deletedOnPurpose). */
+export function posterAllowed({ folder, record, links, home }) {
   if (record === null || typeof record !== "object" || !record.video || !record.video.file) return false;
-  if (!keptOnAMac(record)) return false;
+  if (!keptOnAMac(record) || deletedOnPurpose(home, record)) return false;
   if (record.answer && record.answer.came === "sound") return false;
   const hold = sessionHoldOf({ records: [record], newer: null, folder, linked: () => links });
   if (isLibraryGated(record, { held: hold.held || hold.unsure, part: isPart(record) })) return false;
@@ -155,13 +157,13 @@ const owedPoster = ({ root, machine, now }, { folder, name, record }) => ({ vers
 /** Where the record of the episode in `folder` stands now, and what its poster may be: { record, allowed, gated }, with a fresh look at every other version
     (finish.js linksOf, the folders arriving set aside: arrivingFolders with `whole`, as edit.js recordsWhole has it). null when the record cannot be believed now
     (it cannot be read, a newer record is half-written or not whole here yet, or Episodes cannot be listed): nothing is then made, and nothing deleted. */
-function askNow(root, folder, whole) {
+function askNow(root, folder, whole, home) {
   try {
     const read = readEpisode(folder);
     if (!believed(folder, read, whole)) return null;
     const links = linksOf(root, { skip: arrivingFolders(root, { whole }) });
     const record = read.record;
-    return { record, allowed: posterAllowed({ folder, record, links }), gated: posterGated({ folder, record, links }) };
+    return { record, allowed: posterAllowed({ folder, record, links, home }), gated: posterGated({ folder, record, links }) };
   } catch (e) {
     return null;
   }
@@ -198,7 +200,7 @@ export function owePoster(ctx, { folder, name, record }) {
     if (!(keptOnAMac(record) && record.local.on === ctx.machine && record.video && typeof record.video.file === "string" && record.video.file)) return { owed: false };
     if (readPendingAt(ctx.home, pendingKey(record.id)) !== null || lstatOf(posterPath(folder, record))) return { owed: false };
     const links = linksOf(ctx.root, { skip: arrivingFolders(ctx.root, { whole: ctx.isWhole || isWhole }) });
-    if (!posterAllowed({ folder, record, links })) return { owed: false };
+    if (!posterAllowed({ folder, record, links, home: ctx.home })) return { owed: false };
     writePending(ctx.home, owedPoster(ctx, { folder, name, record }));
     return { owed: true };
   } catch (e) {
@@ -246,7 +248,7 @@ export function owePostersMissing({ episode: { root, machine, home }, clock = Da
           return { owed };
         }
       }
-      if (!posterAllowed({ folder, record, links })) {
+      if (!posterAllowed({ folder, record, links, home })) {
         // One folder whose record cannot be seen refuses every video's poster, so it is said: once a run, by a count alone, since a folder's name may be a client's.
         if (aside.size > 0 && !waits) log(`Posters wait: the records of ${aside.size} ${aside.size === 1 ? "episode" : "episodes"} cannot be read whole on this Mac.`);
         waits = waits || aside.size > 0;
@@ -300,7 +302,7 @@ export function makePosterNow({ p, record, deps }) {
       const ran = (deps.spawnSync || spawnSync)(deps.tools.ffmpeg, posterArgs(source, out, record.video.seconds), { timeout: POSTER_FFMPEG_MS, stdio: "ignore" });
       if (!ran || ran.error || ran.status !== 0 || !statSync(out, { throwIfNoEntry: false })?.size) return fail("ffmpeg did not make a picture");
       // Asked again with the picture made, before anything goes into Dropbox: a mark of a session may have come while ffmpeg ran.
-      const again = askNow(p.root, p.folder, whole);
+      const again = askNow(p.root, p.folder, whole, home);
       if (!again || !again.allowed) return fail("");
       holds = heldNow(p.root, deps);
       if (holds) {
@@ -373,8 +375,9 @@ function dropConflictedPosters(folder, log) {
 
 /** Take away what Studio made of the poster of the video of `record` in the episode's folder `folder` (spec 5.10, question 11): `poster/<id>.jpg` when it is a plain
     file (never a link), each conflicted copy Dropbox kept of that poster (isPosterCopy) in a real `poster/` folder, and this Mac's pending of it with its work folder. Never the `poster/` folder itself
-    (another Mac's poster check may be making it: ruling F7), and nothing else in Dropbox. `home` is this Mac's. It logs by the label alone, and never throws. */
-export function dropPosterFiles(folder, record, { home, log = noop }) {
+    (another Mac's poster check may be making it: ruling F7), and nothing else in Dropbox. `home` is this Mac's. It logs by the label alone, with `why` it
+    was taken, and never throws. */
+export function dropPosterFiles(folder, record, { home, log = noop, why = "the video is held as a session" }) {
   let dropped = 0;
   try {
     const shown = nameIn(record);
@@ -409,7 +412,7 @@ export function dropPosterFiles(folder, record, { home, log = noop }) {
       removeWork(home, pending.work);
       removePending(home, pending);
     }
-    if (dropped) log(`${shown}: its poster is taken away from Dropbox: the video is held as a session.`);
+    if (dropped) log(`${shown}: its poster is taken away from Dropbox: ${why}.`);
   } catch (e) {
     try {
       log(`${record && record.id ? nameIn(record) : "a video"}: its poster could not be taken away (${code(e)}).`);
@@ -443,11 +446,23 @@ export function dropPosters(ctx, links, { folder, record }) {
   return dropped;
 }
 
+/** Whether she deleted the recording of `record`, the episode in `folder`, from Dropbox, and nothing is in Original files under its name, for certain. */
+function recordingDeleted(home, folder, record) {
+  if (!record.video || typeof record.video.file !== "string" || !record.video.file || !deletedOnPurpose(home, record)) return false;
+  try {
+    lstatSync(join(folder, ORIGINALS_FOLDER, record.video.file));
+    return false;
+  } catch (e) {
+    return e.code === "ENOENT";
+  }
+}
+
 /** At the start of every Mac's run: the catch-all for a session mark that dropPosters missed (a Mac that was off, a write that stopped, a mark made by another
     path). For each folder of Episodes with a `poster/`, whose record files are all whole on this Mac (`isWhole`; a folder still arriving is skipped and looked at next run,
     its poster already hidden by the library's gate), its poster is taken away when the video is certainly gated (posterGated, ruling F6: never while unsure), and every
-    conflicted copy in `poster/` is taken away whatever the video is, so that writeEpisode's CONFLICTED never holds for longer than one run. It removes nothing but poster
-    files (dropPosterFiles). `episode` is { root, home }. Gives { dropped }: the files taken away. Never throws. */
+    conflicted copy in `poster/` is taken away whatever the video is, so that writeEpisode's CONFLICTED never holds for longer than one run. The poster a stopped
+    delete from Dropbox left (plan L4c) goes too, once nothing is in Original files under the recording's name; while something is, or that cannot be told, it
+    stays. It removes nothing but poster files (dropPosterFiles). `episode` is { root, home }. Gives { dropped }: the files taken away. Never throws. */
 export function sweepPosters({ episode: { root, home }, log = noop, isWhole: whole = isWhole, rootGone: gone = rootGone }) {
   let dropped = 0;
   try {
@@ -476,6 +491,7 @@ export function sweepPosters({ episode: { root, home }, log = noop, isWhole: who
         // Deleted only on a record that can be believed: a newest record half-written or not whole here, which readEpisode passes over for an older one, deletes nothing.
         if (!believed(folder, read, whole)) continue;
         if (posterGated({ folder, record: read.record, links })) dropped += dropPosterFiles(folder, read.record, { home, log });
+        else if (recordingDeleted(home, folder, read.record)) dropped += dropPosterFiles(folder, read.record, { home, log, why: "its recording was deleted from Dropbox" });
       } catch (e) {
         log(`an episode's poster could not be looked at (${code(e)}). The next run looks at it again.`);
       }
@@ -549,7 +565,7 @@ export function checkPoster(p, deps) {
     once(`${who}: its poster waits for the run at work on it to end.`);
     return;
   }
-  const asked = askNow(p.root, p.folder, whole);
+  const asked = askNow(p.root, p.folder, whole, home);
   if (!asked) return later(recordLater);
   shown = nameIn(asked.record);
   if (p.owed === true) make(asked);
@@ -566,13 +582,13 @@ export function checkPoster(p, deps) {
     if (made === "no") {
       // Said only while the video may still have a poster: one that became a session meanwhile is owed none again.
       if (putAway()) {
-        const still = askNow(p.root, p.folder, whole);
+        const still = askNow(p.root, p.folder, whole, home);
         if (still && still.allowed) once(`${shown}: its poster could not be made now, so none is kept. It is owed again at the next run.`);
       }
       return;
     }
     // The poster is in Dropbox. A session's mark may have come while it was made (spec 5.10): asked again with a fresh look, and deleted when the video is certainly gated.
-    const after = askNow(p.root, p.folder, whole);
+    const after = askNow(p.root, p.folder, whole, home);
     if (after && after.gated) {
       dropPosterFiles(p.folder, record, { home, log });
       removeWork(home, made.made);
@@ -649,7 +665,7 @@ export function posterBeforeRelease({ p, record, deps }) {
   const log = deps.log || noop;
   try {
     if (!record || !record.video || !keptOnAMac(record) || lstatOf(posterPath(p.folder, record))) return "skipped";
-    const asked = askNow(p.root, p.folder, deps.isWhole || isWhole);
+    const asked = askNow(p.root, p.folder, deps.isWhole || isWhole, home);
     if (!asked || !asked.allowed) return "skipped";
     const made = makePosterNow({ p, record: asked.record, deps: { ...deps, onWait: undefined } });
     if (made === "wait") {
@@ -668,7 +684,7 @@ export function posterBeforeRelease({ p, record, deps }) {
       removeWork(home, made.made);
     }
     if (bytes !== null) writePending(home, { ...owedPoster({ root: p.root, machine: deps.episode.machine, now: deps.clock || Date.now }, { folder: p.folder, name: p.name, record }), owed: false, work: made.made, entries: [{ from, to, bytes }] });
-    const after = askNow(p.root, p.folder, deps.isWhole || isWhole);
+    const after = askNow(p.root, p.folder, deps.isWhole || isWhole, home);
     if (after && after.gated) dropPosterFiles(p.folder, record, { home, log });
     return "made";
   } catch (e) {

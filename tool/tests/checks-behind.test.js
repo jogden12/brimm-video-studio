@@ -6,6 +6,10 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { watched } from "./watched-fs.js";
+import { agentRun, finalPending, finishRun, localExported } from "./local-world.js";
+import { deleted } from "./deleted-world.js";
+import { FOLDER, ID as LOCAL_ID, reread } from "./episodes.js";
+import { checkOriginal } from "../originals.js";
 import { readAccess } from "../access.js";
 import { flagProblem, markChecking, problemFlagged } from "../finish-check.js";
 import { lockOf, takeEpisodeLock } from "../detached.js";
@@ -1826,4 +1830,33 @@ describe("a writer and the check, in each order (L5)", () => {
     assert.equal(filing.readPendingAt(w.home, h.key), null);
     assert.equal(existsSync(join(episodeWork(w.home, NAME), "late-check.lock")), false);
   }));
+});
+
+describe("L4c: the late checks and a recording deleted from Dropbox", () => {
+  it("the late checks of a hand-off's files leave a deleted recording and its poster alone", async () => {
+    const w = await localExported("raw");
+    assert.equal(await finishRun(w), 0, w.t.said());
+    const original = () => filing.readPendingAt(w.t.home, `original/${LOCAL_ID}.json`);
+    const file = reread(w.found).video.file;
+    const inDropbox = join(w.found.folder, "Original files", file);
+    let waiting = null;
+    // The hand-off's release moves the recording into Original files; she deletes it from Dropbox before either set of files has had its late check.
+    const thenDelete = (...args) => {
+      const out = checkOriginal(...args);
+      if (!waiting && existsSync(inDropbox)) {
+        waiting = [Boolean(original()), Boolean(finalPending(w, 1))];
+        deleted(w.t, { id: LOCAL_ID, name: FOLDER, folder: w.found.folder, file });
+      }
+      return out;
+    };
+    const r = await agentRun(w, { at: original().lastCopy, over: { checks: { original: thenDelete }, uploaded: () => true, onlineOnly: () => true } });
+    assert.deepEqual(waiting, [true, true], "moved, and both late checks owed");
+    assert.equal(original(), null, r.logs.join("|"));
+    assert.equal(finalPending(w, 1), null, r.logs.join("|"));
+    assert.equal(existsSync(inDropbox), false);
+    assert.equal(existsSync(join(w.found.folder, "poster", `${LOCAL_ID}.jpg`)), false);
+    assert.deepEqual(reread(w.found).originalDeleted !== undefined, true);
+    assert.deepEqual(r.notices, []);
+    w.t.done();
+  });
 });

@@ -498,6 +498,7 @@ describe("the library's words", () => {
       download: WORDS.download, keepCloud: WORDS.keepCloud, copyTo: WORDS.copyTo,
       // The foot's Move to Trash… (plan L4b, Task 12).
       moveToTrash: WORDS.moveToTrash,
+      recordingBack: WORDS.recordingBack(M.name),
       // The Next box of a record that can't be read (plan L1 Task 12; Appendix A's "Ask Jason.").
       askJason: WORDS.askJason,
       // What `library fetch` replies when it could not bring a record down (plan L1 Task 13; Appendix A).
