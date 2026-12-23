@@ -9,13 +9,17 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { COMMAND_NAMES, HELP, editMain } from "../edit.js";
+import { COMMAND_NAMES, HELP, editMain, finishEpisode } from "../edit.js";
 import { lockOf, takeEpisodeLock } from "../detached.js";
+import { finishNow } from "../finish.js";
 import { HELD } from "../gate.js";
 import { NEWEST_VERSION, recordFile, recordText } from "../episode.js";
-import { episodeWork, writeSettings } from "../settings.js";
+import { episodeFilesFolder, episodeWork, writeSettings } from "../settings.js";
 import { workCopyKey, workCopyLockOf, workCopyPaths } from "../workcopy.js";
 import { FOLDER, NAME, episodeAs, listAll, reread } from "./episodes.js";
+import { exportOf, whisper } from "./exports-world.js";
+import { depsOf, guideWorld } from "./guide-world.js";
+import { makeLocal } from "./local-world.js";
 import { episode } from "./phase4.js";
 /** A request for the main video's copy from `app` carries a token (--asked <n>, F3): what is asked for is compared without it (the token is open-once.test.js's). */
 const noAsked = (args) => {
@@ -212,7 +216,7 @@ describe("free: the gate asks first, in its own words", () => {
 });
 
 describe("free: an episode HyperFrames was opened on", () => {
-  it("takes the video and the renders of the project app made, and the folder of copies, and nothing else; says so in her words", async () => {
+  it("takes the video and the renders of the project app made, all but the note of its export, and the folder of copies, and nothing else; says so in her words", async () => {
     const w = await worked();
     const before = treeOf(w.work);
     const around = [treeOf(w.downloads), listAll(w.found.folder), reread(w.found)];
@@ -223,8 +227,7 @@ describe("free: an episode HyperFrames was opened on", () => {
     const after = treeOf(w.work);
     const gone = Object.keys(before).filter((rel) => !(rel in after)).sort();
     assert.deepEqual(gone, [
-      `${w.project.name}/media/recording.mp4`, `${w.project.name}/renders`, `${w.project.name}/renders/draft.mp4`, `${w.project.name}/renders/draft_2026-10-20_16-00.meta.json`,
-      `${w.project.name}/renders/frames`, `${w.project.name}/renders/frames/0001.png`, ...Object.keys(before).filter((rel) => rel.startsWith("working copy"))
+      `${w.project.name}/media/recording.mp4`, `${w.project.name}/renders/draft.mp4`, `${w.project.name}/renders/frames`, `${w.project.name}/renders/frames/0001.png`, ...Object.keys(before).filter((rel) => rel.startsWith("working copy"))
     ].sort());
     for (const [rel, text] of Object.entries(after)) assert.equal(before[rel], text, rel);
     // Every file the writer made for the project but its video is still there: the whole file list, but for that one.
@@ -294,7 +297,7 @@ describe("free: an episode HyperFrames was opened on", () => {
     assert.deepEqual((await on(never.t.ctx.deps, "free", FOLDER)).said, [NOTHING]);
     never.t.done();
   });
-  it("takes the renders of a project made for an earlier kind and leaves its video, and says so in the last line; its text files stay and the record is not changed", async () => {
+  it("takes the renders of a project made for an earlier kind, all but the note of its export, and leaves its video, and says so in the last line; its text files stay and the record is not changed", async () => {
     const w = await worked({ handedOff: false });
     assert.equal((await on(w.t.ctx.deps, "kind", NAME, "clip", "--private", "no", "--again")).code, 0);
     const kept = reread(w.found).app.projects[0];
@@ -308,10 +311,10 @@ describe("free: an episode HyperFrames was opened on", () => {
     // The folder of copies goes too, with the facts the first copy left in it: that is the video made for HyperFrames.
     assert.equal(r.said[0].startsWith(`Took away the video made for HyperFrames and what HyperFrames rendered for ${NAME}. That gave back `), true, r.said[0]);
     assert.equal(readFileSync(join(w.work, kept.name, "media", "recording.mp4"), "utf8"), WORKING_COPY);
-    assert.equal(existsSync(join(w.work, kept.name, "renders")), false);
+    assert.deepEqual(readdirSync(join(w.work, kept.name, "renders")), ["draft_2026-10-20_16-00.meta.json"]);
     assert.equal(existsSync(join(w.work, kept.name, "index.html")), true);
     const after = treeOf(join(w.work, kept.name));
-    assert.deepEqual(Object.keys(before).filter((rel) => !(rel in after)).sort(), ["renders", "renders/draft_2026-10-20_16-00.meta.json", "renders/frames", "renders/frames/0001.png"]);
+    assert.deepEqual(Object.keys(before).filter((rel) => !(rel in after)).sort(), ["renders/frames", "renders/frames/0001.png"]);
     assert.deepEqual(reread(w.found).app.projects, [kept]);
     w.t.done();
   });
@@ -368,6 +371,71 @@ describe("free: an episode HyperFrames was opened on", () => {
     const before = treeOf(w.work);
     const r = await plain({ ...w.t.ctx.deps, running: async () => { throw new Error("pgrep is not there"); } }, "free", FOLDER);
     assert.deepEqual([r.code, r.said, treeOf(w.work)], [1, ["Studio can't tell whether HyperFrames is open. Quit it if it is, then try again. Nothing was taken away."], before]);
+    w.t.done();
+  });
+});
+
+/** The made-up raw video of guide-world.js kept on this Mac, the only kind the window gives the button for: each of `projects` on disk as `app`
+    leaves it, the main one with the video made for HyperFrames, and the recording as it was when they were made. */
+function keptHere(projects = ["main"]) {
+  const w = makeLocal(guideWorld({ projects, programs: { WHISPER: whisper() } }));
+  const made = new Date("2026-10-14T09:00:00-05:00");
+  utimesSync(join(episodeFilesFolder(w.t.home, FOLDER), "Pricing talk.mp4"), made, made);
+  mkdirSync(join(w.dirOf("main"), "media"), { recursive: true });
+  writeFileSync(join(w.dirOf("main"), "media", "recording.mp4"), WORKING_COPY);
+  return w;
+}
+/** The video's row in the library window: its stage, its button, and whether it lists an export. */
+async function rowOf(w) {
+  const { said } = await on(depsOf(w), "library", "--json");
+  const row = JSON.parse(said.at(-1)).videos.find((video) => video.id === reread(w.found).id);
+  return { stage: row.stage.id, button: row.button?.label, exports: row.files.some((file) => file.role === "exports") };
+}
+/** The video handed off, as she says yes to it, with every check passed; and yes again when it first shows her the words on a new export's
+    picture. Gives what the hand-off said of its parts. */
+async function handOff(w) {
+  let said = "";
+  for (let yes = 0; yes < 2 && !said.includes("Started."); yes += 1) {
+    const from = w.t.said().length;
+    const code = await finishEpisode(w.t.ctx, { ...w.found, record: reread(w.found) }, { yes: true });
+    said = w.t.said().slice(from);
+    assert.equal(code, 0, said);
+  }
+  const result = await finishNow(w.t.ctx, { ...w.found, record: reread(w.found) });
+  assert.equal(result.ok, true, result.failed.join(" "));
+  return said;
+}
+
+describe("free: an export she saved under a name of her own, or in a folder of her own (the review of Task 1)", () => {
+  const EXPORTED = { stage: "exported", button: "Hand it off…", exports: true };
+  // The app's note of the export, in the project's renders, is the only thing that says such a file is this video's.
+  const OWN = [
+    ["under a name she typed, in Downloads", () => ({ name: "Pricing final.mp4" }), "Pricing final.mp4, from Downloads"],
+    ["on the Desktop, under the app's own name", (w) => ({ folder: join(w.t.home, "Desktop") }), "Pricing- what to charge- 2026-10-20 13.56.mp4, from another folder"]
+  ];
+  for (const [where, over, said] of OWN) {
+    it(`is still found once the space is freed, by the window and by the hand-off: ${where}`, async () => {
+      const w = keptHere();
+      const { path } = exportOf(w, "main", over(w));
+      assert.deepEqual(await rowOf(w), EXPORTED);
+      const r = await plain(depsOf(w), "free", FOLDER);
+      assert.equal(r.code, 0, r.text);
+      assert.equal(existsSync(join(w.dirOf("main"), "media", "recording.mp4")), false, "the space is given back");
+      assert.equal(existsSync(path), true);
+      assert.deepEqual(await rowOf(w), EXPORTED);
+      assert.ok((await handOff(w)).startsWith(`The main video: ${said}, exported 2026-10-20 13:56.`), w.t.said());
+      w.t.done();
+    });
+  }
+  it("is still found when it is made after the video was handed off: the next hand-off takes it", async () => {
+    const w = keptHere();
+    exportOf(w, "main");
+    await handOff(w);
+    exportOf(w, "main", { start: [14, 30, 5], name: "Pricing final.mp4", text: "the export she made after it was handed off" });
+    const r = await plain(depsOf(w), "free", FOLDER);
+    assert.equal(r.code, 0, r.text);
+    assert.ok((await handOff(w)).includes("The main video: Pricing final.mp4, from Downloads, exported 2026-10-20 14:30."), w.t.said());
+    assert.equal(reread(w.found).finished.revision, 2);
     w.t.done();
   });
 });

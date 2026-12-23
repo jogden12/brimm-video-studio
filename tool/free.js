@@ -1,8 +1,8 @@
 // Giving an episode's room back on this Mac (architecture 2026-10-27: sections 6.1 and 7.4, and risk 10; plan PR 15). A working copy is
 // a second copy of the video, and the app and its agent write renders into a project all day, so an old episode takes room on the
 // Mac's own disk. `free` takes the working copy and the renders away and nothing else: a project's text files, `brimm/`,
-// `.hyperframes/` and every export stay, and so does the episode in Dropbox, so the video is made again when she opens the project
-// (app.js puts it back).
+// `.hyperframes/`, every export and the app's note of it stay, and so does the episode in Dropbox, so the video is made again when she
+// opens the project (app.js puts it back).
 //
 // It deletes files, so it takes nothing it has not named, and names nothing it has not looked at:
 //   - The paths are named: the episode's folder of copies (workcopy.js workCopyDir), and for each project of the record's
@@ -10,7 +10,10 @@
 //     is the one project `app` puts the video back into (an explainer's, PR H6, holds media/voiceover.m4a instead, and one in a HeyGen
 //     voice no video at all: app.js mediaOf). A Reel's video, and a kept project's, stay on purpose (Jason, 2026-12-15): it is
 //     small, and it might not be made again as it was (app-reel.js makes a Reel once and opens it as it is), and it says so. Nothing is found by listing a folder or by
-//     a pattern, so a file that only looks like one of them stays. A session clip's project is not named at all (`clips … done` is
+//     a pattern, so a file that only looks like one of them stays; but a project's renders/ is listed for the notes the app keeps there
+//     of its exports (exports.js isExportRecord), and where one is, each other thing in it goes by itself, and the notes and the folder
+//     stay: such a note is the one way Studio finds an export she saved under a name of her own, or in a folder of her own, and she may not
+//     have handed it off yet. A session clip's project is not named at all (`clips … done` is
 //     its way out), and neither is a folder the record does not list. The record comes from Dropbox, where the other Mac writes it,
 //     so a project's name that is not one plain folder name (app.js plainName) is left out and never joined to a path, and a folder
 //     is told from a session clip's by what it is on the volume, not by how the record spells its name: a volume that ignores case,
@@ -21,7 +24,8 @@
 //     (the others), not a link. A path that is not there is skipped. Anything else refuses the whole command. And it is looked at
 //     again just before it goes, since the disk is not still while the others go: a video is removed without the option that goes
 //     into a folder, so that a folder put in its place is not taken; and what is removed is the real path just looked at, so a link
-//     in the way cannot lead the removal elsewhere.
+//     in the way cannot lead the removal elsewhere. Each thing taken out of a renders/ by itself is looked at again and removed the same
+//     way, and a link there goes without what it leads to.
 //   - It refuses before it takes anything: while the other Mac has the episode, while HyperFrames is running or cannot be told (its
 //     project may be open on the video), while a run is at work on the episode, when a project's renders holds a video and the
 //     episode is not handed off yet (a render the agent made lands there, and may be the only copy: architecture 8.1 takes such a
@@ -41,6 +45,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { byReelKit, changedSince, isMain, mediaOf, plainName } from "./app.js";
 import { runningCommand } from "./detached.js";
 import { heldText, shownName } from "./episode.js";
+import { isExportRecord } from "./exports.js";
 import { sizeText } from "./kinds.js";
 import { episodeWork, workFolder } from "./settings.js";
 import { workCopyDir, workCopyLockOf } from "./workcopy.js";
@@ -202,7 +207,7 @@ function lookAt(ctx, paths) {
 }
 
 /** Look again at a path just before it goes, as it was looked at first: the real path of its folder is that folder's own path (no
-    link has been put in the way since, the work folder's included), and it is still a file, or a folder, as it was. { still: true };
+    link has been put in the way since, the work folder's included), and it is still a file, a folder or neither, as it was. { still: true };
     { gone: true } when it is no longer there; { bad: true } when it is not what it was, or cannot be looked at. */
 function lookAgain(target) {
   const parent = realOf(dirname(target.path));
@@ -268,6 +273,22 @@ function holdsLaterVideo(target, record, list, look) {
   });
 }
 
+/** What goes of a project's renders (`target`, lookAt's), as targets: the folder itself; or, when the app's note of an export is straight in it
+    (exports.js isExportRecord, and a file: a folder or a link of such a name is no note), each other thing in it by itself, so that the notes
+    stay, and the folder with them. Each of those is as `target` but for its `path` and its `type`: "file", "folder", or "other" for a link and
+    anything else. null when the folder cannot be read (`list`, as holdsVideo's). */
+function rendersToGo(target, list) {
+  let entries;
+  try {
+    entries = list(target.path);
+  } catch (e) {
+    return null;
+  }
+  const isNote = (entry) => entry.isFile() && isExportRecord(entry.name);
+  if (!entries.some(isNote)) return [target];
+  return entries.filter((entry) => !isNote(entry)).map((entry) => ({ ...target, path: join(target.path, entry.name), type: entry.isFile() ? "file" : entry.isDirectory() ? "folder" : "other" }));
+}
+
 /** Whether the episode in `folder` has been handed off to BRIMM Ops, for sure: its record says it was finished, or a hand-off
     (a .brimm-ops.json) is in its final/ or in its history/, at any depth. A folder that cannot be read is no hand-off that is known:
     finish.js handedOff takes a doubt as handed off, which is its safe side, and here a doubt is the one that takes nothing. */
@@ -300,9 +321,9 @@ const both = (things) => things.join(" and ");
     machine, root, alive, say, stat }; `found` is { name, folder }, the name of the episode's folder in Episodes and its path; and
     `record` is the episode's record. The order of what it does is the head of this file's. `deps`: `running(name)` says whether the
     program of that name is running (true or false, as a promise or not; a throw, or anything else, is that it cannot be told),
-    `rm(path, options)` removes one path (rmSync): with `recursive` for a folder, and without it for a file; `list(path)` reads a
-    folder of renders to see whether it holds a video (readdirSync, with its entries as Dirents); and `look(path)` a video's stat there
-    (lstatSync). */
+    `rm(path, options)` removes one path (rmSync): with `recursive` for a folder, and without it for a file or a link; `list(path)` reads
+    a folder of renders to see whether it holds a video, and what of it goes (readdirSync, with its entries as Dirents); and `look(path)`
+    a video's stat there (lstatSync). */
 export async function freeEpisode(ctx, { found, record }, deps = {}) {
   const { running = () => hyperFramesRunning(), rm = rmSync, list = (path) => readdirSync(path, { withFileTypes: true }), look = lstatSync } = deps;
   const { home, say } = ctx;
@@ -359,9 +380,13 @@ export async function freeEpisode(ctx, { found, record }, deps = {}) {
     if (listed.some((project) => Boolean(project) && taken.has(project.name) && changedSince(project, { found, record, ctx }))) return stop(changed(name));
   }
 
+  // Every path that goes is named before the first one does: a project's renders by what is in them, where the notes of its exports stay.
+  const going = targets.map((target) => (target.what === "renders" ? rendersToGo(target, list) : [target]));
+  if (going.includes(null)) return stop(notAsMade(name));
+
   let bytes = 0;
   const gone = [];
-  for (const target of targets) {
+  for (const target of going.flat()) {
     const again = lookAgain(target);
     if (again.gone) continue;
     if (again.bad) return stop(stuck(bytes));

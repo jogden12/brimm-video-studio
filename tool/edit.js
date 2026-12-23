@@ -3760,7 +3760,8 @@ async function resolveIn(ctx, found, keep) {
     - the gate, as for every command that names an episode (episodeFor): `free` is in no gate list (architecture 6.2), so a video not
       yet answered, a video left alone, a session not cleared and a video held beside a session are refused in the gate's own words;
     - free.js freeEpisode, which refuses before it takes anything, takes named paths in this Mac's work folder (the video of the main
-      project in use, the renders of every project but a session clip's, and the folder of copies), and writes no record.
+      project in use, the renders of every project but a session clip's, all but the app's notes of its exports, and the folder of copies),
+      and writes no record.
       `ctx.deps.running` is how a test says whether HyperFrames is running; it asks pgrep otherwise. */
 async function free(ctx, rest) {
   const { words, flags } = flagsOf(rest, []);
