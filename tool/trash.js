@@ -1,6 +1,7 @@
 // Move to Trash… (spec 2026-12-16-library-window-design 5.11; plan 2026-12-22-library-window-l4b, Tasks 10 and 11): what this Mac holds of a video,
 // moved into a folder of its own in the Trash. Only the app runs it, as it runs add.js (app-only.js appMain), and her chat cannot.
 //   node trash.js look   reads {"id":"…"} and answers one line: what would go, what stays, and each file's key
+//   node trash.js take   reads {"id":"…","keys":[…]}, the keys look gave, and ends with one done line
 // What it may take is named here, file by file (itemsOf); nothing else is looked for. It moves a file by renaming it, first into a folder of the
 // video's own work folder and from there the whole folder into the Trash: it copies nothing, asks nothing of the Mac's file manager and takes no file
 // off the disk (the only thing it removes is a folder of its own, once that is empty). The recording goes only while its original stands in Dropbox,
@@ -15,14 +16,15 @@ import { dropboxHelpers, originalOf } from "./cloud.js";
 import { lockOf, releaseEpisodeLock, runningRun, takeEpisodeLock, whenReadyLockOf } from "./detached.js";
 import { dropKey } from "./drop-key.js";
 import { atWorkOn, takeAnswerLock } from "./edit.js";
-import { lateCheckLockOf } from "./filing.js";
+import { lateCheckLockOf, logTo } from "./filing.js";
 import { hyperFramesRunning } from "./free.js";
 import { isMain } from "./is-main.js";
 import { sizeText } from "./kinds.js";
 import { fileSafe } from "./names.js";
-import { KEEPING_COMMAND, originalUploaded } from "./originals.js";
+import { KEEPING_COMMAND, nameIn, originalUploaded } from "./originals.js";
 import { pinned } from "./reel-kit-state.js";
 import { episodeWork } from "./settings.js";
+import { noteTrashed } from "./trash-note.js";
 import { filePlace, keptOnAMac } from "./where.js";
 
 /** The folder in the video's own work folder that holds what is on its way to the Trash. Its name has no process number: whoever holds the episode's
@@ -60,6 +62,7 @@ function refusal(code, name) {
   const line = code === "stopped" ? FILES_WORDS.copy.stopped : (W[code] ?? FILES_WORDS[code]);
   return { code, words: typeof line === "function" ? line(name) : line };
 }
+const done = (code, name) => ({ ok: false, ...refusal(code, name) });
 
 /** What the script asks of the Mac, or what a test gives in its place (`deps`): whether HyperFrames is open (true, false or null), whether Dropbox
     has a file uploaded, how a file or folder is renamed, and the Trash. */
@@ -258,8 +261,110 @@ async function look({ ctx, request, deps }) {
 }
 look.one = true;
 
+/** With the process in the work folder: each item renamed into a new STAGING folder under its own path, after one more look: still a regular file,
+    not a link, the one its key names, in a folder of the work folder's own. false at the first that is not, or that will not move. */
+function stage(items, rename) {
+  try {
+    mkdirSync(STAGING);
+    for (const item of items) {
+      const [sub] = item.rel.split("/");
+      const folder = lstatSync(sub, { throwIfNoEntry: false });
+      const s = lstatSync(item.rel, { throwIfNoEntry: false });
+      if (!folder?.isDirectory() || !s?.isFile() || s.dev !== item.dev || s.ino !== item.ino) return false;
+      mkdirSync(join(STAGING, sub), { recursive: true });
+      rename(item.rel, join(STAGING, item.rel));
+    }
+    return true;
+  } catch (e) {
+    if (!coded(e)) throw e;
+    return false;
+  }
+}
+
+/** With the process in the work folder: STAGING renamed into the Trash as a folder of the video's name, with the next number while the one of that
+    name holds something. false when the Trash will not have it: it is then where it was. */
+function toTrash(trash, name, rename) {
+  for (let n = 1; n <= 99; n += 1) {
+    try {
+      rename(STAGING, join(trash, fileSafe(W.folder(name, n))));
+      return true;
+    } catch (e) {
+      if (!coded(e)) throw e;
+      if (!["ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(e.code)) return false;
+    }
+  }
+  return false;
+}
+
+/** Move what `keys` name of `video`, whose locks this run holds and which judge has passed: staged, asked once more whether it may go, then into the
+    Trash. Gives the script's last answer. */
+async function move(ctx, video, keys, { id, stop, doors }) {
+  const { found } = video;
+  const list = itemsOf(ctx, video);
+  if (list.code) return done(list.code, video.name);
+  const now = list.items.map((item) => item.key).sort();
+  if (now.length !== keys.length || [...keys].sort().some((key, i) => key !== now[i])) return done("changed", video.name);
+  // A stop that came meanwhile is heard once this yields. None is heeded from here on.
+  await new Promise((resolve) => setImmediate(resolve));
+  if (stop.stopping) return done("stopped", video.name);
+
+  const { work, items } = list;
+  const inWork = (fn) => pinned(work.at, fn, { root: work.id });
+  /** Put every file back, and answer `code`, or "partial" when one could not go back. */
+  const undo = (code, name) => done(inWork(() => putBack(doors.rename)) ? code : "partial", name);
+  if (!inWork(() => stage(items, doors.rename))) return undo("changed", video.name);
+  // Asked again of the files where they now are: the whole of the only-copy rule, and whether the video may still be used.
+  const held = videoOf(ctx, id);
+  if (mayUse(ctx, held, { gated: true }) || held.found.name !== found.name) return undo("not-now", held.name);
+  const recording = items.find((item) => item.role === "recording");
+  const why = onlyCopy(ctx, held, { recording: recording ? join(work.at, STAGING, recording.rel) : null, uploaded: doors.uploaded });
+  if (why) return undo(why, held.name);
+  if (!inWork(() => toTrash(doors.trash, held.name, doors.rename))) return undo("refused", held.name);
+
+  // The rough cut has no row of its own, so it is not noted.
+  try {
+    noteTrashed(ctx.home, id, items.map((item) => item.role), new Date(ctx.now()).toISOString());
+  } catch (e) {
+    logTo(ctx.home)(`${nameIn(held.record)}: what was moved to the Trash could not be noted (${e.code || "an error"}).`);
+  }
+  return { ok: true, code: "done", words: W.done(held.name, sizeText(bytesOf(items))) };
+}
+
+/** `node trash.js take`: move what `request.keys` name, as look gave them, to the Trash. The answer lock is taken first, so that Archive and Unarchive
+    cannot come between, then everything look asks is asked again, then the episode's lock is taken, and both are held to the end, so that no reading,
+    upload, release or hand-off starts and an update waits. Null, which ends the script with 1, for a line that is no request of its own. */
+async function take({ ctx, request, stop, deps }) {
+  const { id, keys } = request;
+  if (!Array.isArray(keys) || !keys.every((key) => typeof key === "string")) return null;
+  const doors = doorsOf(ctx, deps);
+  const first = videoOf(ctx, id);
+  const left = putBackLeftover(ctx, first, doors);
+  if (left) return done(left, first.name);
+  const asked = videoOf(ctx, id);
+  if (mayUse(ctx, asked, { gated: true })) return done("not-now", asked.name);
+  const answer = takeAnswerLock(ctx, asked.found.name, COMMAND);
+  if (!answer) return done("at-work", asked.name);
+  try {
+    const video = videoOf(ctx, id);
+    // A video found in another folder now is not the one whose lock is held.
+    if (!video.found || video.found.name !== asked.found.name) return done("not-now", video.name);
+    const seen = judge(ctx, video, doors);
+    if (seen.code) return done(seen.code, video.name);
+    const lock = lockOf(ctx.home, video.found.name);
+    const took = takeEpisodeLock(lock, KEEPING_COMMAND, ctx.alive);
+    if (!took.taken) return done("at-work", video.name);
+    try {
+      return await move(ctx, video, keys, { id, stop, doors });
+    } finally {
+      releaseEpisodeLock(lock, took.text);
+    }
+  } finally {
+    releaseEpisodeLock(answer.file, answer.text);
+  }
+}
+
 /** The verbs, by their names (app-only.js appMain). */
-const VERBS = Object.freeze({ look });
+const VERBS = Object.freeze({ look, take });
 
 /** `node trash.js <verb>`, run by app-only.js appMain, whose `options` are a test's stand-ins. Resolves to the exit code. */
 export const trashMain = (argv, options = {}) => appMain(argv, { ...options, verbs: VERBS });

@@ -165,6 +165,7 @@ async function run(verb, t, request, { deps = {}, env = {} } = {}) {
   }
 }
 const look = (t, video, more) => run("look", t, { id: video.id }, more);
+const take = (t, video, keys, more) => run("take", t, { id: video.id, keys }, more);
 
 /** The keys of the files at `rels` of `video`'s work folder, as look gives them: each file's device and inode. */
 const keysOf = (video, rels) => rels.map((rel) => dropKey(lstatSync(join(video.work, rel)))).sort();
@@ -344,3 +345,244 @@ describe("trash.js look: what would go to the Trash", () => {
   });
 });
 
+describe("trash.js take: moving it", () => {
+  /** What is in the folder of the made-up Trash named for the label, or for `name`. */
+  const trashed = (t, name = "Talk 1") => listAll(join(t.home, ".Trash", `${name.replace(/[/:]/g, "-")}, from BRIMM Video Studio`));
+  /** Every file of `video`'s work folder and episode folder but `gone`, with its size and hash. */
+  const filesOf = (dir) => Object.fromEntries(Object.entries(snapshotOf(dir)).filter(([, seen]) => seen.length === 3));
+  const left = (video) => Object.keys(filesOf(video.work)).map((path) => path.slice(1)).sort();
+  /** look then take, as the window does. */
+  const move = async (t, one, more) => {
+    const found = await look(t, one, more);
+    assert.ok(found.last.keys, found.out);
+    return take(t, one, found.last.keys, more);
+  };
+
+  it("moves exactly what look listed into a folder of its own in the Trash, changing nothing else, and notes it", async () => {
+    const t = setup();
+    const one = video(t, 1, { over: { archived: ARCHIVED } });
+    const stays = Object.keys(filesOf(one.work)).map((path) => path.slice(1)).filter((rel) => !one.own.includes(rel)).sort();
+    const [episodeBefore, record] = [filesOf(one.folder), readFileSync(recordFile(one.folder, 1), "utf8")];
+    const r = await move(t, one);
+    const size = sizeText(sum(one.own));
+    assert.deepEqual([r.code, r.lines], [0, [{ files: 1, event: "done", ok: true, code: "done", words: W().done("Talk 1", size) }]], r.out);
+    assert.deepEqual(trashed(t), [...one.own].sort());
+    assert.deepEqual(left(one), stays);
+    assert.deepEqual(filesOf(one.folder), episodeBefore, "Dropbox's folder is as it was");
+    assert.equal(readFileSync(recordFile(one.folder, 1), "utf8"), record);
+    assert.equal(existsSync(join(one.work, ".brimm-trash")), false);
+    assert.deepEqual([existsSync(lockOf(t.home, one.name)), readdirSync(one.work).filter((name) => name.endsWith(".lock"))], [false, []]);
+    assert.deepEqual(Object.keys(readTrashNote(t.home).videos[one.id]).sort(), ["copy", "recording", "words"]);
+    t.done();
+  });
+
+  it("takes an archived video left alone, and a session, saying only its label", async () => {
+    for (const over of [{ ...LEFT, archived: ARCHIVED }, { ...SESSION, archived: ARCHIVED }, { ...SESSION, finished: REELS }]) {
+      const t = setup();
+      const one = video(t, 1, { over });
+      const found = await look(t, one);
+      const r = await take(t, one, found.last.keys);
+      assert.equal(r.last.code, "done", r.out);
+      assert.match(r.last.words, new RegExp(`^Video of 14 Oct, 10:01 \\(Mac Studio\\): `));
+      assert.ok(trashed(t, LABEL).length > 0);
+      t.done();
+    }
+  });
+
+  it("owes and deletes nothing afterwards, at a run's start or at a hand-off", async () => {
+    const t = setup();
+    const one = video(t, 1, { over: { finished: MAIN } });
+    assert.equal((await move(t, one)).last.code, "done");
+    const { record } = readEpisode(one.folder);
+    assert.deepEqual(releaseOriginals(t.ctx, { folder: one.folder, record }, { ask: false }), { owed: [] });
+    assert.deepEqual(oweMissing({ episode: { root: t.root, machine: MAC, home: t.home }, clock: () => t.now(), log: () => {} }), { owed: [], released: [] });
+    assert.equal(existsSync(join(pendingFolder(t.home), "original")) && readdirSync(join(pendingFolder(t.home), "original")).length, false);
+    assert.equal(existsSync(one.original), true);
+    t.done();
+  });
+
+  it("moves nothing when the keys are not those of the files that are there now", async () => {
+    const t = setup();
+    const one = video(t, 1, { over: { archived: ARCHIVED } });
+    const other = video(t, 2, { over: { archived: ARCHIVED } });
+    const [mine, theirs] = [(await look(t, one)).last.keys, (await look(t, other)).last.keys];
+    const before = filesOf(t.home);
+    for (const keys of [mine.slice(1), [...mine, "000000000000"], theirs, []]) {
+      const r = await take(t, one, keys);
+      assert.deepEqual(r.last, { files: 1, event: "done", ok: false, code: "changed", words: W().changed("Talk 1") });
+      assert.deepEqual(filesOf(t.home), before);
+    }
+    t.done();
+  });
+
+  it("moves nothing when anything has changed between the look and the take", async () => {
+    for (const [why, code, change, deps = {}] of [
+      ["a file replaced under its name", "changed", (t, one) => { const at = join(one.work, `working copy/${one.key}.mp4`); const text = readFileSync(at); rmSync(at); writeFileSync(`${at}.new`, text); renameSync(`${at}.new`, at); }],
+      ["this Mac's recording swapped for a link to the original", "changed", (t, one) => { rmSync(join(one.work, "video", one.file)); symlinkSync(one.original, join(one.work, "video", one.file)); }],
+      ["video/ swapped for a link", "partial", (t, one) => { renameSync(join(one.work, "video"), join(one.work, "moved")); symlinkSync(join(one.work, "moved"), join(one.work, "video")); }],
+      ["a check of the original owed since", "only-copy", (t, one) => { mkdirSync(join(pendingFolder(t.home), "original"), { recursive: true }); writeFileSync(join(pendingFolder(t.home), "original", `${one.id}.json`), "{}"); }],
+      ["Dropbox no longer saying it is uploaded", "only-copy", () => {}, { uploaded: () => null }],
+      ["HyperFrames opened", "open", () => {}, { running: () => true }],
+      ["the video unarchived", "not-now", (t, one) => changed(one, { archived: undefined })]
+    ]) {
+      const t = setup();
+      const one = video(t, 1, { over: { archived: ARCHIVED } });
+      const { keys } = (await look(t, one)).last;
+      change(t, one);
+      const before = [filesOf(t.home), filesOf(t.root)];
+      const r = await take(t, one, keys, { deps });
+      assert.deepEqual([r.last.ok, r.last.code], [false, code], `${why}: ${r.out}`);
+      assert.deepEqual([filesOf(t.home), filesOf(t.root)], before, why);
+      assert.deepEqual(readdirSync(join(t.home, ".Trash")), [], why);
+      t.done();
+    }
+  });
+
+  it("puts every file back and says so when Dropbox, the original or a check changes once the files are staged", async () => {
+    const owe = (t, one) => {
+      mkdirSync(join(pendingFolder(t.home), "original"), { recursive: true });
+      writeFileSync(join(pendingFolder(t.home), "original", `${one.id}.json`), "{}");
+    };
+    for (const [why, deps] of [
+      ["Dropbox says nothing once they are staged", (t, one) => ({ uploaded: () => (existsSync(join(one.work, ".brimm-trash")) ? null : true) })],
+      ["the original is deleted then", (t, one) => ({ uploaded: () => (existsSync(join(one.work, ".brimm-trash")) && existsSync(one.original) && rmSync(one.original), true) })],
+      ["a check of the original is written then", (t, one) => ({ rename: (from, to) => { renameSync(from, to); if (to.startsWith(".brimm-trash")) owe(t, one); } })]
+    ]) {
+      const t = setup();
+      const one = video(t, 1, { over: { archived: ARCHIVED } });
+      const { keys } = (await look(t, one)).last;
+      const before = filesOf(one.work);
+      const r = await take(t, one, keys, { deps: deps(t, one) });
+      assert.deepEqual(r.last, { files: 1, event: "done", ok: false, code: "only-copy", words: W()["only-copy"]("Talk 1") }, why);
+      assert.deepEqual(filesOf(one.work), before, why);
+      assert.deepEqual([readdirSync(join(t.home, ".Trash")), existsSync(join(one.work, ".brimm-trash")), readTrashNote(t.home).videos], [[], false, {}], why);
+      t.done();
+    }
+  });
+
+  it("gives the folder the next name when the Trash holds one of that name, and uses an empty one", async () => {
+    const t = setup();
+    const one = video(t, 1, { over: { archived: ARCHIVED } });
+    const folder = join(t.home, ".Trash", "Talk 1, from BRIMM Video Studio");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "kept"), "hers");
+    assert.equal((await move(t, one)).last.code, "done");
+    assert.deepEqual(readdirSync(folder), ["kept"]);
+    assert.deepEqual(listAll(join(t.home, ".Trash", "Talk 1, from BRIMM Video Studio 2")), [...one.own].sort());
+    const two = video(t, 2, { over: { archived: ARCHIVED } });
+    mkdirSync(join(t.home, ".Trash", "Talk 2, from BRIMM Video Studio"));
+    assert.equal((await move(t, two)).last.code, "done");
+    assert.deepEqual(trashed(t, "Talk 2"), [...two.own].sort());
+    t.done();
+  });
+
+  it("puts everything back when the Trash will not take the folder", async () => {
+    for (const code of ["EPERM", "EXDEV"]) {
+      const t = setup();
+      const one = video(t, 1, { over: { archived: ARCHIVED } });
+      const before = filesOf(one.work);
+      const rename = (from, to) => {
+        if (to.startsWith(join(t.home, ".Trash"))) throw Object.assign(new Error(`${code}: ${from}`), { code });
+        renameSync(from, to);
+      };
+      const r = await move(t, one, { deps: { rename } });
+      assert.deepEqual(r.last, { files: 1, event: "done", ok: false, code: "refused", words: W().refused("Talk 1") }, code);
+      assert.deepEqual(filesOf(one.work), before, code);
+      assert.deepEqual([readdirSync(join(t.home, ".Trash")), existsSync(join(one.work, ".brimm-trash")), readTrashNote(t.home).videos], [[], false, {}], code);
+      t.done();
+    }
+  });
+
+  it("says something went wrong when a file cannot be put back, and leaves it where it can be found", async () => {
+    const t = setup();
+    const one = video(t, 1, { over: { archived: ARCHIVED } });
+    const rename = (from, to) => {
+      if (to.startsWith(join(t.home, ".Trash")) || (from.startsWith(".brimm-trash") && from.endsWith(".mov"))) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      renameSync(from, to);
+    };
+    const r = await move(t, one, { deps: { rename } });
+    assert.deepEqual(r.last, { files: 1, event: "done", ok: false, code: "partial", words: W().partial("Talk 1") });
+    assert.deepEqual(listAll(join(one.work, ".brimm-trash")), [`video/${one.file}`]);
+    assert.deepEqual(readdirSync(join(t.home, ".Trash")), []);
+    t.done();
+  });
+
+  it("goes on when a note cannot be written, and logs its code", async () => {
+    const t = setup();
+    const one = video(t, 1, { over: { archived: ARCHIVED } });
+    mkdirSync(join(t.home, "Library", "Application Support", "BRIMM Video", "trashed.json"), { recursive: true });
+    const r = await move(t, one);
+    assert.equal(r.last.code, "done", r.out);
+    assert.match(readFileSync(join(t.home, "Library", "Logs", "brimm-video.log"), "utf8"), /could not be noted .*\(E[A-Z]+\)/);
+    t.done();
+  });
+
+  it("heeds a stop that comes before anything is moved", async () => {
+    const t = setup();
+    const one = video(t, 1, { over: { archived: ARCHIVED } });
+    const { keys } = (await look(t, one)).last;
+    const before = filesOf(t.home);
+    const r = await take(t, one, keys, { deps: ({ signals }) => ({ running: () => (signals.emit("SIGTERM"), false) }) });
+    assert.deepEqual(r.last, { files: 1, event: "done", ok: false, code: "stopped", words: FILES_WORDS.copy.stopped });
+    assert.deepEqual(filesOf(t.home), before);
+    t.done();
+  });
+
+  /** What a take killed once every role was staged leaves: each listed file under its own path in .brimm-trash. */
+  const killed = (one, rels) => {
+    for (const rel of rels) {
+      const to = join(one.work, ".brimm-trash", rel);
+      mkdirSync(dirname(to), { recursive: true });
+      renameSync(join(one.work, rel), to);
+    }
+  };
+
+  it("puts back what a killed take left, at the next look, and then lists it; after unarchiving, puts it back and refuses", async () => {
+    for (const [unarchived, code] of [[false, undefined], [true, "not-now"]]) {
+      const t = setup();
+      const one = video(t, 1, { over: { archived: ARCHIVED } });
+      const before = filesOf(one.work);
+      const { keys } = (await look(t, one)).last;
+      killed(one, one.own);
+      if (unarchived) changed(one, { archived: undefined });
+      const r = await look(t, one);
+      assert.deepEqual(filesOf(one.work), before);
+      assert.equal(existsSync(join(one.work, ".brimm-trash")), false);
+      assert.deepEqual(r.last.error?.code, code, r.out);
+      if (!unarchived) assert.deepEqual([...r.last.keys].sort(), [...keys].sort());
+      t.done();
+    }
+  });
+
+  it("leaves what cannot be put back where nothing is now, and says so", async () => {
+    const t = setup();
+    const one = video(t, 1, { over: { archived: ARCHIVED } });
+    killed(one, one.own);
+    writeFileSync(join(one.work, "video", one.file), "new");
+    const r = await look(t, one);
+    assert.deepEqual(r.last, { files: 1, error: { code: "partial", words: W().partial("Talk 1") } });
+    assert.equal(readFileSync(join(one.work, "video", one.file), "utf8"), "new");
+    assert.deepEqual(listAll(join(one.work, ".brimm-trash")), [`video/${one.file}`]);
+    t.done();
+  });
+
+  it("leaves a leftover alone while another run holds a lock on the video", async () => {
+    for (const lock of [(t, one) => lockOf(t.home, one.name), (t, one) => join(one.work, "answer.lock")]) {
+      const t = setup();
+      const one = video(t, 1, { over: { archived: ARCHIVED } });
+      killed(one, one.own);
+      takeEpisodeLock(lock(t, one), "kind", () => true);
+      const before = filesOf(one.work);
+      const r = await look(t, one, { deps: { alive: () => true } });
+      assert.deepEqual(r.last, { files: 1, error: { code: "at-work", words: FILES_WORDS["at-work"]("Talk 1") } });
+      assert.deepEqual(filesOf(one.work), before);
+      t.done();
+    }
+  });
+
+  it("removes no file: its source has no remover but rmdirSync, for folders of its own", () => {
+    const source = readFileSync(join(TOOL, "trash.js"), "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+    assert.doesNotMatch(source, /\b(rm|rmSync|unlink|unlinkSync|copyFile|copyFileSync|cp|cpSync|truncate|truncateSync|writeFile|writeFileSync|osascript|Finder)\b/);
+    assert.match(source, /\brmdirSync\b/);
+  });
+});
