@@ -305,7 +305,7 @@ function gatedRows() {
     { id: "v20261212-1105-k1", name: "Video of 12 Dec", stage: "held-session", session: true, seconds: 610, recorded: "2026-12-12", line: ["10 min"], play: true, files: [["recording", "here", 900000000]], hidden: hidden(2) },
     { id: "v20261215-0930-k2", name: "Video of 15 Dec", stage: "waiting", gated: true, seconds: 300, recorded: "2026-12-15", line: ["5 min"], next: "Tell Claude what this video is.", play: true, files: [["original", "dropbox", 500000000, true]], hidden: hidden(3) },
     { id: "v20261203-1400-k3", name: "Video of 3 Dec", stage: "left-alone", gated: true, seconds: 45, recorded: "2026-12-03", line: ["1 min"], hidden: hidden(4) },
-    { id: "s20261118-1000-k5", name: "Session, 2026-11-18", stage: "archived", session: true, seconds: 2700, recorded: "2026-11-18", line: ["45 min"], play: true, files: [["recording", "here", gb(3.2)]], hidden: hidden(6) },
+    { id: "s20261118-1000-k5", name: "Session, 2026-11-18", stage: "archived", session: true, seconds: 2700, recorded: "2026-11-18", line: ["45 min"], play: true, files: [["original", "dropbox", gb(3.2), true], ["recording", "here", gb(3.2)]], hidden: hidden(6) },
     { id: "s20261201-1000-k4", name: "Session, 2026-12-01", stage: "ops", session: true, seconds: 2900, recorded: "2026-12-01", line: ["48 min"], ops: { words: "Handed off 15 Dec · waiting in BRIMM Ops", note: null }, hidden: hidden(5) },
     {
       id: "v20261212-1530-c3", name: "Holiday hours", stage: "exported", kind: "Short video", seconds: 48, recorded: "2026-12-12", line: ["found in Downloads", "short video"], play: true, reveal: "recording",
