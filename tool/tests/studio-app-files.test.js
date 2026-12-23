@@ -400,6 +400,12 @@ describe("the window's code for the files jobs", () => {
     assert.match(model(), /self\.endFilesForQuit\(\)\s*self\.updater\.install\(\)/);
   });
 
+  it("lets the app quit while the Trash's sheet is up, which AppKit would otherwise hold back", () => {
+    const sheet = readFileSync(new URL("../studio-app/Sources/FilesViews.swift", import.meta.url), "utf8");
+    assert.match(sheet, /window\?\.preventsApplicationTerminationWhenModal = false/);
+    assert.match(sheet, /struct TrashSheetView[\s\S]*\.background\(QuitsWithTheApp\(\)\)/);
+  });
+
   it("turns the files buttons off while a job runs, and wraps the buttons of a file's row and of the details' foot", () => {
     const details = topLevel(views(), "struct LibraryDetails");
     const table = topLevel(views(), "private struct FilesTable");

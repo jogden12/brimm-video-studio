@@ -36,5 +36,19 @@ struct TrashSheetView: View {
         .foregroundColor(Brand.text)
         .tint(Brand.primary)
         .background(Brand.background)
+        .background(QuitsWithTheApp())
     }
+}
+
+/// AppKit holds a quit back while a sheet is up. Nothing is under way while this one is, so the app may quit with it (plan L4b, Task 12).
+private struct QuitsWithTheApp: NSViewRepresentable {
+    private final class Marker: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.preventsApplicationTerminationWhenModal = false
+        }
+    }
+
+    func makeNSView(context: Context) -> NSView { Marker() }
+    func updateNSView(_ view: NSView, context: Context) {}
 }
