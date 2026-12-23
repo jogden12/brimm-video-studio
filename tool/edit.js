@@ -87,7 +87,7 @@ import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, wri
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName } from "./settings.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
-import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
+import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, archiveAction, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, listsOriginal, nameIn, recordReadable } from "./originals.js";
 import { dropPosters, noSessionSeen, owePoster, posterPath } from "./posters.js";
@@ -6341,6 +6341,8 @@ function archiveCommand(ctx, rest) {
   return markArchived(ctx, rest, "archive", (record, found, name) => {
     if (record.archived) return { said: `${name} is archived already.` };
     if (isPart(record)) return { why: `${name} is footage for a planned video, so it isn't archived on its own.` };
+    const held = heldElsewhere(record, ctx.machine);
+    if (held) return { why: beingAnswered(name, held.by) };
     if (atWorkOn(ctx, found, record)) return { why: `Studio is still at work on ${name}. Archive it when that is done.` };
     const done = `${name} is archived. Unarchive brings it back.`;
     if (isPlannedRecord(record)) return { code: dropPlan(ctx, { found, record }, done) };
@@ -7317,8 +7319,10 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
     items.push(item);
     episodeOf.set(item, e);
   }
+  // The newest version of each hand-off, an archived one among them: archiving it does not make an older version the newest.
   const newest = new Map();
-  for (const item of items) {
+  const put = skipped.filter((s) => s.why === "archived" && !isPlannedRecord(s.record)).map((s) => ({ facts: { handoff: guideHandoff(ctx, s.e, s.record, links, writesV2For(ctx.settings, s.e.folder, s.record)) } }));
+  for (const item of [...items, ...put]) {
     const h = item.facts.handoff;
     const best = h ? newest.get(h.id) : undefined;
     if (h && (!best || h.revision > best.facts.handoff.revision || (h.revision === best.facts.handoff.revision && h.at > best.facts.handoff.at))) newest.set(h.id, item);
@@ -7467,7 +7471,8 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
       next: next.done ? { text: videoLines({ facts: said, next })[0], after: "" } : { text: next.text, after: next.after || "" },
       trail: trailFor(plan ? "plan" : kind === "session" ? "session" : "video", LIBRARY_STAGES[stage.id].at),
       button: older ? null : unsureButton(unsure, name, buttonOf(id, { id: drop ? null : record.id, name, gated, session, here: !otherMac, otherMac, lead, record: drop ? null : record })),
-      actions: details.actions,
+      // Archive beside Play (5.11): for a video kept here, whose record can be written, and never for an older version, which is out of her lists.
+      actions: drop || older || otherMac || id === "conflicted" ? details.actions : [...details.actions, archiveAction(record.id, name)],
       views: viewsOf({ stage, session }, keeper),
       files: details.files,
       projects: details.projects,
@@ -7700,9 +7705,9 @@ function arrivingKey(ctx, folder) {
     id): a video left alone, one from before the card, a record a newer Studio made, one that can't be read and one still arriving from Dropbox.
     `record` is the one its kind, length, size and day are read from, or null when none may be (a newer Studio's, whose fields this one cannot
     read; none at all); `plain` whether its tile is the plain one of a gated row (its length's for a row gated only while a folder arrives);
-    `otherMac` the Mac that keeps it when that is not this one; `next` its Next box's sentence ("" when nothing of it is
-    hers to do); `trail` its trail's kind. It has no button. Gives { at, keeper, folder, row }, as libraryRow does. */
-function ownRow({ id = null, key, name, gated = true, plain = gated, session = false, record = null, stage: stageId, otherMac = "", keeper = "", next = "", trail = "video", details = NO_DETAILS, problem = null, at = 0, folder = "" }) {
+    `otherMac` the Mac that keeps it when that is not this one; `button` its button (an archived video's alone has one); `next` its Next box's sentence ("" when nothing of it is
+    hers to do); `trail` its trail's kind. Gives { at, keeper, folder, row }, as libraryRow does. */
+function ownRow({ id = null, key, name, gated = true, plain = gated, session = false, record = null, stage: stageId, otherMac = "", keeper = "", next = "", trail = "video", details = NO_DETAILS, button = null, problem = null, at = 0, folder = "" }) {
   const stage = stageOf(stageId, otherMac ? { otherMac } : {});
   const { kind, seconds, bytes, recorded } = record ? videoFieldsOf(record) : { kind: null, seconds: null, bytes: null, recorded: null };
   return {
@@ -7721,7 +7726,7 @@ function ownRow({ id = null, key, name, gated = true, plain = gated, session = f
       line: lineOf({ stage: stage.words, place: otherMac ? "" : linePlace(details.files), kind: kindWords(kind, { inLine: true }) }),
       next: { text: next, after: "" },
       trail: trailFor(trail, LIBRARY_STAGES[stageId].at),
-      button: null,
+      button,
       actions: details.actions,
       views: viewsOf({ stage, session }, keeper),
       files: details.files,
@@ -7736,7 +7741,8 @@ function ownRow({ id = null, key, name, gated = true, plain = gated, session = f
 
 /** The rows of what the guide's pass passes over (guidePass `skipped` and `arriving`; plan L1 Task 12), each built field by field, never by a
     folder's name:
-    - a video she left alone, in Left alone, and one from before the card, in All and its Mac's view alone: by the name rule (nameOf), its
+    - a video she left alone, in Left alone, one from before the card, in All and its Mac's view alone, and an archived one, in Archived alone, with
+      Unarchive: by the name rule (nameOf), its
       details as any row's, this Mac's or another's;
     - an older version of a handed-off video (`older`): libraryRow's row of the guide's own item of it, its stage its own, in no lifecycle view;
     - a record a newer Studio made: in All and its Mac's view alone, named only by its folder's day and its Mac (nameOf's "unread"), since its
@@ -7746,7 +7752,7 @@ function ownRow({ id = null, key, name, gated = true, plain = gated, session = f
       a stray file in Episodes, which is no folder, is no row;
     - a folder whose record is not whole yet, and one with no record yet (no record file at all: an import still under way, a folder Dropbox
       brought before its record, a folder made by hand), In progress, named by its day and its Mac, keyed by arrivingKey; nothing more of it is read.
-    A footage part is no row, but is listed in its plan's (libraryRow's `parts`), and an archived video is not listed in L1. `known` are the
+    A footage part is no row, but is listed in its plan's (libraryRow's `parts`). `known` are the
     Macs Studio knows (knownMacsOf). */
 function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, known }) {
   const rows = [];
@@ -7754,7 +7760,7 @@ function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, kn
   for (const s of pass.skipped) {
     if (s.why === "older" && s.item) {
       rows.push(libraryRow(ctx, s.item, { notes, now, folders, downloads, partsOf, older: true }));
-    } else if (s.why === "left" || s.why === "before-card") {
+    } else if (s.why === "left" || s.why === "before-card" || s.why === "archived") {
       const r = s.record;
       const held = Boolean(s.e.held);
       // Named and gated as libraryRow does one a folder still arriving may hold as a session (episodeAt's `unsure`).
@@ -7768,7 +7774,12 @@ function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, kn
       const facts = { handoff: null, reelKit: [] };
       const details = there ? otherMacDetails({ facts, gated, label: name }, r, there) : libraryDetails(ctx, { name: s.e.name, folder: s.e.folder, facts, gated, label: name }, r, { notes, downloads });
       const at = Date.parse(r.imported !== null && typeof r.imported === "object" ? r.imported.at : "");
-      rows.push(ownRow({ id: r.id, key: r.id, name, gated, plain, session, record: r, stage: s.why === "left" ? "left-alone" : "before-card", otherMac: there, keeper: keeperOf({ record: r, facts: {} }), trail: plan ? "plan" : recordKind(r) === "session" ? "session" : "video", details, at: Number.isFinite(at) ? at : 0, folder: s.e.name }));
+      const archived = s.why === "archived";
+      const stageId = archived ? "archived" : s.why === "left" ? "left-alone" : "before-card";
+      // Nothing of an archived video changes until it is unarchived (gate.js ARCHIVED), so nothing its details list is to open or make.
+      const still = (list) => list.map((one) => ({ ...one, action: null }));
+      const more = archived ? { projects: still(details.projects), reelKit: still(details.reelKit) } : there ? {} : { actions: [...details.actions, archiveAction(r.id, name)] };
+      rows.push(ownRow({ id: r.id, key: r.id, name, gated, plain, session, record: r, stage: stageId, otherMac: there, button: archived ? buttonOf("archived", { id: r.id, name, gated, session, here: !there, otherMac: there }) : null, keeper: keeperOf({ record: r, facts: {} }), trail: plan ? "plan" : recordKind(r) === "session" ? "session" : "video", details: { ...details, ...more }, at: Number.isFinite(at) ? at : 0, folder: s.e.name }));
     } else if (s.why === "newer") {
       const id = typeof s.record.id === "string" && s.record.id !== "" ? s.record.id : null;
       const at = statOrNull(ctx, s.e.folder);
@@ -7796,7 +7807,7 @@ function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, kn
 
 /** The library's rows (library window design 5.1, 5.2; plan L1 Tasks 10 and 12) from the guide's own pass (guidePass): one for each item it
     guides, a video in a drop folder (whose key is its device and inode; one gone since the pass read it is left out) or an episode, and one for
-    each it passes over but a footage part, which its plan's row lists, and an archived video (passedOverRows); in the list's order (library.js
+    each it passes over but a footage part, which its plan's row lists (passedOverRows); in the list's order (library.js
     orderRows); and the MACS views (library.js macViews), This Mac first and then each other Mac the rows are kept on, in the order the pass read
     them. A row's key is its record's id, unless more than one folder holds that id (library.js rowKey). Gives { rows, macs }. */
 function libraryRows(ctx, pass) {

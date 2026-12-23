@@ -123,6 +123,8 @@ let allowedForms: [[String]] = [
     ["app", "<id>", "reel", "<n>", "--json"],
     ["which", "<id>", "--copy-only", "--json"],
     ["reveal", "<id>", "<role>", "--json"],
+    ["archive", "<id>", "--json"],
+    ["unarchive", "<id>", "--json"],
     ["guide", "ops", "--json"],
     ["guide", "drop", "--json"],
     ["library", "fetch", "<key>", "--json"],

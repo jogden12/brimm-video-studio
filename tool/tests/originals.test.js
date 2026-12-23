@@ -1554,6 +1554,16 @@ describe("L3: the run's start owes what a hand-off or an import missed (oweMissi
   /** How long the release of a Mac copy that could not be taken off is not owed again by a run's start. */
   const DAY = 24 * 60 * 60 * 1000;
 
+  it("owes an archived video's missed upload too, so its only copy does not stay on this Mac, and keeps the Mac's copy", () => {
+    const t = world();
+    startMark(t.home, FROM);
+    const found = local(t, { id: LATER_ID, name: LATER_FOLDER, stem: "Later talk", handoff: false, record: { imported: { on: STUDIO, at: "2026-10-14T10:00:00-05:00" }, label: "Video of 14 Oct, 10:00 (Mac Studio)", archived: { at: "2026-10-15T09:00:00-05:00" } } });
+    assert.ok(found.record.archived);
+    assert.deepEqual(runStart(t), { owed: [LATER_ID], released: [] });
+    assert.equal(pendingOf(t, LATER_ID).stage, "upload");
+    assert.equal(existsSync(join(found.video, "Later talk.mov")), true);
+    t.done();
+  });
   it("the run's start owes a missed upload, but not one from before L3", () => {
     const t = world();
     startMark(t.home, FROM);

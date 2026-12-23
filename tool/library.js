@@ -25,7 +25,7 @@ import { spokenMac, unlabelled } from "./kinds.js";
 import { isLibraryGated, isSessionRecord } from "./library-gate.js";
 import { statusFileName } from "./settings.js";
 
-/** The sidebar's videos views, in its order (5.1). Archived joins them in L4. */
+/** The sidebar's videos views, in its order (5.1; Archived from L4a). */
 export const VIEWS = Object.freeze([
   { id: "waiting", words: "Waiting on you", empty: "Nothing is waiting on you." },
   { id: "progress", words: "In progress", empty: "Nothing in progress." },
@@ -33,6 +33,7 @@ export const VIEWS = Object.freeze([
   { id: "planned", words: "Planned", empty: "No planned videos." },
   { id: "sessions", words: "Sessions", empty: "No sessions." },
   { id: "left", words: "Left alone", empty: "Nothing left alone." },
+  { id: "archived", words: "Archived", empty: "Nothing archived." },
   { id: "all", words: "All", empty: "No videos yet. Drop one here, or choose Add videos." },
 ].map((v) => Object.freeze(v)));
 
@@ -135,6 +136,7 @@ export const STAGES = Object.freeze({
   joining: stage("Joining the parts", "progress", null, "Filmed"),
   "join-failed": stage("The join stopped", "waiting", talk, "Filmed"),
   // The library's own.
+  archived: stage("Archived", "archived", Object.freeze({ label: "Unarchive", run: Object.freeze(["unarchive"]) }), "Imported"),
   "left-alone": stage("Left alone", "left", null, "Imported"),
   "before-card": stage("From an earlier Studio", null, null, "Imported"),
   newer: stage("Made by a newer Studio", null, null, "Imported"),
@@ -174,10 +176,11 @@ export function macViews(macs, thisMac) {
 }
 
 /** The views a row is in (5.1), by the one rule: its stage's lifecycle view, when it has one (a stage made by a newer Studio or from before the
-    card has none); Sessions for a session, its mark cleared or not, and a video held beside one (`row.session`); All for every row (L1 lists
-    no archived video); and the view of `mac`, the Mac that keeps it (`local.on`, else `imported.on`), when one does. */
+    card has none); Sessions for a session, its mark cleared or not, and a video held beside one (`row.session`); All for every row; and the
+    view of `mac`, the Mac that keeps it (`local.on`, else `imported.on`), when one does. An archived video is in Archived and no other. */
 export function viewsOf(row, mac = "") {
   const view = row && row.stage ? row.stage.view : null;
+  if (view === "archived") return ["archived"];
   return [...(LIFECYCLE.includes(view) ? [view] : []), ...(row && row.session === true ? ["sessions"] : []), "all", ...(typeof mac === "string" && mac !== "" ? [macViewId(mac)] : [])];
 }
 
@@ -416,6 +419,8 @@ export const RUNNABLE = Object.freeze([
   ["app", "<id>", "reel", "<n>", "--json"],
   ["which", "<id>", "--copy-only", "--json"],
   ["reveal", "<id>", "<role>", "--json"],
+  ["archive", "<id>", "--json"],
+  ["unarchive", "<id>", "--json"],
   ["guide", "ops", "--json"],
   ["guide", "drop", "--json"],
   ["library", "fetch", "<key>", "--json"],
@@ -446,6 +451,7 @@ export function mayRun(run) {
       not here, gets Talk to Claude.
     - A session never gets Hand it off… or Hand off the Reels…: it has its own prompts, so it gets Talk to Claude.
     - A rule that copies the stage's lead prompt copies `lead`, the first option cardFor gives (prompts.js); with none, Talk to Claude's.
+    - Unarchive runs `unarchive <id> --json`, for a gated video too.
     - Talk to Claude copies "What's next for “<name>”?". */
 export function buttonOf(stage, { id = null, name = "", gated: isGated = false, session = false, here = false, otherMac = "", lead = "", record = null } = {}) {
   const row = Object.hasOwn(STAGES, stage) ? STAGES[stage] : null;
@@ -459,6 +465,7 @@ export function buttonOf(stage, { id = null, name = "", gated: isGated = false, 
     if (record && needsName(record)) return { do: "say", label: rule.label, say: WORDS.openIn(name) };
     return { do: "run", label: rule.label, run: ["app", id, "--json"], say: WORDS.openIn(name) };
   }
+  if (rule.run && rule.run[0] === "unarchive") return id ? { do: "run", label: rule.label, run: ["unarchive", id, "--json"], say: WORDS.talk(name) } : null;
   if (rule.run) return { do: "run", label: rule.label, run: [...rule.run, "--json"], say: WORDS.talk(name) };
   if (rule.lead) return { do: "say", label: rule.label, say: typeof lead === "string" && lead.trim() ? lead : WORDS.talk(name) };
   // The name is put in as it is: a "$&" in it is no pattern.
@@ -493,6 +500,9 @@ export function fileRow(role, { place = null, mac = "", cloud = false, bytes = n
 /** The foot's Play (5.1, 5.4): the recording, through `which --copy-only`, which only ever opens a copy named as the library names it; with
     Talk to Claude's sentence for the video named `name` (nameOf), which the window copies when the reply asks her something (buttonOf). */
 export const playAction = (id, name) => ({ do: "run", label: WORDS.play, run: ["which", id, "--copy-only", "--json"], say: WORDS.talk(name) });
+
+/** The foot's Archive (5.11), beside Play, for any video this Mac keeps, a gated one too; its sentence as playAction's. */
+export const archiveAction = (id, name) => ({ do: "run", label: WORDS.archive, run: ["archive", id, "--json"], say: WORDS.talk(name) });
 
 /** A FILES row's Show in Finder (5.4): `reveal`, which shows Finder the file itself, so the window never holds a path; with Talk to Claude's
     sentence for the video named `name`, as playAction. Only for the roles reveal takes (REVEAL_ROLES); any other throws. */
@@ -617,6 +627,7 @@ export const WORDS = Object.freeze({
   episodesUnreadable: (code) => `BRIMM Video Studio could not look in BRIMM Video in Dropbox (${code || "an error"}). Ask Jason.`,
   stopped: (code) => `The work stopped (${code || "an error"}).`,
   play: "Play",
+  archive: "Archive",
   showInFinder: "Show in Finder",
   opsNote: (done, of) => `Steps done, as you told the guide: ${done} of ${of}`,
   askJason: "Ask Jason.",

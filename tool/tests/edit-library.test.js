@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { writeAccess } from "../access.js";
 import { UPDATING, markUpdating } from "../busy.js";
 import { HELP, contextFor, editMain, episodeAtForTest, guidePass } from "../edit.js";
-import { localStamp, readEpisode, recordFile } from "../episode.js";
+import { layoutOf, localStamp, readEpisode, recordFile, recordText } from "../episode.js";
 import { fixedZone } from "../exports.js";
 import { nextFor } from "../guide.js";
 import { readGuideNotes, writeGuideNotes } from "../guide-note.js";
@@ -42,12 +42,12 @@ describe("300 made-up videos", () => {
 
   it("library lists 300 made-up videos within the loose bound", async () => {
     const t = setup();
-    const { archived, parts } = manyVideos(t, 300);
+    const { parts } = manyVideos(t, 300);
     const { ms, code, said, line } = await timeLibrary(t);
     assert.deepEqual([code, said.length], [0, 1], said.slice(0, 3).join(" | "));
     assert.ok(line && !line.error, said[0]);
-    // Every video but the archived ones and the footage parts, which the library does not list as videos of their own.
-    assert.equal(line.videos.length, 300 - archived - parts);
+    // Every video but the footage parts, which the library does not list as videos of their own.
+    assert.equal(line.videos.length, 300 - parts);
     assert.ok(ms < 5000, `${ms} ms`);   // CI bound; the 1 s budget is measured by library-timing.js
     t.done();
   });
@@ -637,16 +637,18 @@ describe("library: this Mac's rows and the views", () => {
     clientWorld(t);
     elsewhere(t, "e-20261210-b10010", "10", { imported: "Sallie's laptop" });
     const { line } = await libraryOn(t);
-    // 20 made-up videos less the archived and the parts (two of each), the world's waiting, session, cleared, held, left alone, plan and drop,
+    // 20 made-up videos less the two parts, two of them archived, the world's waiting, session, cleared, held, left alone, plan and drop,
     // and the video imported on the laptop. A video left alone is a row of Left alone (Task 12).
-    assert.equal(line.videos.length, 20 - 4 + 7 + 1);
-    for (const video of line.videos) {
+    assert.equal(line.videos.length, 20 - 2 + 7 + 1);
+    const archived = line.videos.filter((video) => video.stage.id === "archived");
+    assert.deepEqual(archived.map((video) => video.views), [["archived"], ["archived"]], "an archived video is in Archived alone");
+    for (const video of line.videos.filter((one) => !archived.includes(one))) {
       assert.ok(video.views.filter((view) => LIFECYCLE.includes(view)).length <= 1, `${video.name}: ${video.views}`);
       assert.ok(video.views.includes("all"), video.name);
       assert.equal(video.views.filter((view) => view.startsWith("mac:")).length, 1, video.name);
     }
     for (const view of line.views) assert.equal(view.count, line.videos.filter((video) => video.views.includes(view.id)).length, view.id);
-    assert.equal(line.views.find((view) => view.id === "all").count, line.videos.length);
+    assert.equal(line.views.find((view) => view.id === "all").count, line.videos.length - archived.length);
     t.done();
   });
 
@@ -766,6 +768,7 @@ const projectHere = (t, i, part = "main") => {
   return name;
 };
 /** Every action a row offers, in its details and its button: { at, action }. */
+const ARCHIVE = (video) => ({ do: "run", label: "Archive", run: ["archive", video.id, "--json"], say: `What's next for “${video.name}”?` });
 const actionsOf = (video) => [
   ...video.actions.map((action) => ({ at: "actions", action })),
   ...video.files.flatMap((file) => file.actions.map((action) => ({ at: `files ${file.role}`, action }))),
@@ -892,7 +895,7 @@ describe("library: a row's details", () => {
     assert.deepEqual([byRole.record.words, byRole.record.place, byRole.record.where, byRole.record.cloud], ["Record", "dropbox", "Dropbox", false]);
     assert.ok(byRole.record.bytes > 0, String(byRole.record.bytes));
     // The row stays, and nothing plays.
-    assert.deepEqual(row.actions, []);
+    assert.deepEqual(row.actions, [ARCHIVE(row)]);
     // Once both are there, the words are This Mac's, with their sizes added up, and the recording plays.
     writeFileSync(join(own, "Kept here.srt"), "c".repeat(20));
     writeFileSync(join(own, "Kept here.mov"), "v".repeat(300));
@@ -900,7 +903,7 @@ describe("library: a row's details", () => {
     const now = Object.fromEntries(again.files.map((file) => [file.role, file]));
     assert.deepEqual([now.recording.place, now.recording.where, now.recording.bytes], ["here", "This Mac", 300]);
     assert.deepEqual([now.words.place, now.words.where, now.words.bytes], ["here", "This Mac", 60]);
-    assert.deepEqual(again.actions, [{ do: "run", label: "Play", run: ["which", kept.record.id, "--copy-only", "--json"], say: "What's next for “Kept here”?" }]);
+    assert.deepEqual(again.actions, [{ do: "run", label: "Play", run: ["which", kept.record.id, "--copy-only", "--json"], say: "What's next for “Kept here”?" }, ARCHIVE(again)]);
     t.done();
   });
 
@@ -912,13 +915,13 @@ describe("library: a row's details", () => {
     const isWhole = (path) => !path.endsWith("Talk 3.mp4");
     const { line } = await libraryOn(t, ["library"], { isWhole });
     const byId = Object.fromEntries(line.videos.filter((v) => v.id).map((v) => [v.id, v]));
-    assert.deepEqual(byId[idOf(1)].actions, [{ do: "run", label: "Play", run: ["which", idOf(1), "--copy-only", "--json"], say: `What's next for “${byId[idOf(1)].name}”?` }]);
-    assert.deepEqual(byId[idOf(2)].actions, [], "not whole here");
+    assert.deepEqual(byId[idOf(1)].actions, [{ do: "run", label: "Play", run: ["which", idOf(1), "--copy-only", "--json"], say: `What's next for “${byId[idOf(1)].name}”?` }, ARCHIVE(byId[idOf(1)])]);
+    assert.deepEqual(byId[idOf(2)].actions, [ARCHIVE(byId[idOf(2)])], "not whole here");
     const online = byId[idOf(2)].files.find((file) => file.role === "recording");
     assert.deepEqual([online.place, online.where, online.cloud], ["dropbox", "Dropbox", true]);
-    assert.deepEqual(byId[ids.plan].actions, [], "a plan has no recording");
+    assert.deepEqual(byId[ids.plan].actions, [ARCHIVE(byId[ids.plan])], "a plan has no recording");
     // A gated video plays too, through `which --copy-only`, which names it by its label.
-    for (const id of [ids.session, ids.waiting, ids.held]) assert.deepEqual(byId[id].actions, [{ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"], say: `What's next for “${byId[id].name}”?` }], id);
+    for (const id of [ids.session, ids.waiting, ids.held]) assert.deepEqual(byId[id].actions, [{ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"], say: `What's next for “${byId[id].name}”?` }, ARCHIVE(byId[id])], id);
     assert.deepEqual(line.videos.find((v) => v.id === null).actions, [], "a drop file has no details");
     let runs = 0;
     for (const video of line.videos) {
@@ -956,7 +959,7 @@ describe("library: a row's details", () => {
         if (["words", "exports", "record"].includes(file.role)) assert.deepEqual(file.actions, [], `${video.name}'s ${file.role}`);
       }
       // Show in Finder is a file's, never the row's own.
-      assert.ok(video.actions.every((action) => action.label === "Play"), video.name);
+      assert.ok(video.actions.every((action) => ["Play", "Archive"].includes(action.label)), video.name);
     }
     assert.ok(shown.includes(`${idOf(1)} recording`), shown.join(", "));
     assert.ok(shown.includes(`${idOf(4)} final`), shown.join(", "));
@@ -1315,6 +1318,57 @@ describe("library: other Macs, problems, and what the guide leaves out", () => {
     t.done();
   });
 
+  it("lists an archived video in Archived alone, named and gated as before, with Unarchive and nothing that changes it", async () => {
+    const t = setup(); manyVideos(t, 10);   // the 10th is archived
+    const ids = clientWorld(t);
+    const archive = (found) => {
+      const { record } = readEpisode(found);
+      const next = { ...record, rev: record.rev + 1, archived: { at: "2026-10-20T12:00:00-05:00" } };
+      writeFileSync(recordFile(found, next.rev), recordText({ ...next, version: layoutOf(next) }));
+    };
+    const folderOf = (id) => join(t.root, "Episodes", readdirSync(join(t.root, "Episodes")).find((name) => readEpisode(join(t.root, "Episodes", name)).record?.id === id));
+    const shown = [ids.waiting, ids.session, ids.held, ids.left, ids.plan, idOf(3)];
+    const was = rowsById((await libraryOn(t)).line);
+    for (const id of shown) archive(folderOf(id));
+    const away = elsewhere(t, "e-20261211-b10011", "11", { imported: "Sallie's laptop", local: "Sallie's laptop" });
+    archive(away.folder);
+    // One Dropbox left in two copies.
+    const two = folderOf(idOf(9));
+    const { record } = readEpisode(two);
+    writeFileSync(join(two, "record", `000${record.rev} (Mac Studio's conflicted copy 2026-10-28).json`), recordText({ ...record, name: { text: "Another", placeholder: false } }));
+    const before = both(t);
+    const { line, said } = await libraryOn(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    assert.equal(said[0].includes("ZZCLIENTZZ"), false);
+    const byId = rowsById(line);
+    for (const id of [...shown, idOf(9)]) {
+      const row = byId[id];
+      assert.deepEqual([row.stage, row.views], [{ id: "archived", words: "Archived", view: "archived" }, ["archived"]], id);
+      assert.deepEqual(row.button, { do: "run", label: "Unarchive", run: ["unarchive", id, "--json"], say: `What's next for “${row.name}”?` }, id);
+      assert.ok(row.actions.every((action) => action.label === "Play"), id);
+      assert.ok([...row.projects, ...row.reelKit].every((one) => !one.action), id);
+      if (was[id] && id !== idOf(9)) assert.deepEqual([row.name, row.gated, row.session, row.tile], [was[id].name, was[id].gated, was[id].session, was[id].tile], id);
+    }
+    const other = byId[away.record.id];
+    assert.deepEqual([other.views, other.button, other.actions, other.stage.words], [["archived"], null, [], "Archived · on Sallie's laptop"]);
+    assert.equal(line.videos.filter((video) => video.id === idOf(9)).length, 1);
+    assert.equal(line.views.find((view) => view.id === "archived").count, shown.length + 2);
+    t.done();
+  });
+
+  it("does not bring an older version back when the newest is archived", async () => {
+    const t = setup(); manyVideos(t, 10);   // the 5th is handed off
+    const handoff = "final/Talk 5 again.brimm-ops.json";
+    const later = episodeAs(t, { id: "e-20261021-a5a5a5", name: `2026-10-21 Talk 5 again (${MAC})`, record: { kind: "finished", answer: ANSWERED, reading: READ("finished"), name: { text: "Talk 5 again", placeholder: false }, versionOf: idOf(4), finished: { revision: 2, at: "2026-10-21T13:00:00-05:00", on: MAC, handoff, parts: {} }, archived: { at: "2026-10-22T13:00:00-05:00" } } });
+    mkdirSync(join(later.folder, "final"), { recursive: true });
+    writeFileSync(join(later.folder, handoff), JSON.stringify({ format: "brimm-video hand-off", version: 2, revision: 2, video: { id: idOf(4), kind: "finished", name: "Talk 5 again" }, main: { file: "Talk 5 again.mov" } }));
+    const byId = rowsById((await libraryOn(t)).line);
+    assert.deepEqual(byId[later.record.id].views, ["archived"]);
+    assert.deepEqual([byId[idOf(4)].stage.view, byId[idOf(4)].button, byId[idOf(4)].actions.map((action) => action.label)], [null, null, ["Play"]]);
+    assert.equal((await timeGuidePass(t)).said.join("\n").includes("Talk 5"), false, "the guide says neither");
+    t.done();
+  });
+
   it("lists an older version of a handed-off video in All and its Mac's view, with its own stage", async () => {
     const t = setup(); manyVideos(t, 10);   // the 5th is handed off
     const handoff = "final/Talk 5 again.brimm-ops.json";
@@ -1338,7 +1392,7 @@ describe("library: other Macs, problems, and what the guide leaves out", () => {
     assert.deepEqual(both(t), before, "nothing is written");
     const byId = rowsById(line);
     assert.deepEqual(byId[idOf(6)].parts, ["Video of 8 Oct, 09:00 (Mac Studio)"]);
-    assert.deepEqual([byId[idOf(7)], byId[idOf(9)]], [undefined, undefined], "neither a part nor an archived video is a row");
+    assert.equal(byId[idOf(7)], undefined, "a part is no row");
     for (const video of line.videos.filter((v) => v.id !== idOf(6))) assert.deepEqual(video.parts, [], video.name);
     t.done();
   });

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OPS, REEL_KIT_STATES, noteKindOf, opsNext } from "../guide.js";
-import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, OTHER_PLACES, REVEAL_ROLES, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, notesOf, opsOf, orderRows, otherMacStage, placeOf, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
+import { FOLDER_NAME, KINDS as KIND_WORDS, LIFECYCLE, OTHER_PLACES, REVEAL_ROLES, ROLES, RUNNABLE, STAGES, TRAILS, VIEWS, WORDS, archiveAction, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, kindWords, lengthWords, lineOf, macViewId, macViews, mayRun, nameOf, notesOf, opsOf, orderRows, otherMacStage, placeOf, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "../library.js";
 import { statusFileName } from "../settings.js";
 import { newPlannedEpisode } from "../episode.js";
 
@@ -20,7 +20,7 @@ const ENGINE = new Set(APPROVAL.engine);
 // Every stage the guide can return, found as prompts.test.js finds them: each toDo("…") of guide.js, BRIMM Ops' steps, done, and each Reel
 // Kit state's.
 const STAGES_FOUND = [...new Set([...[...GUIDE_SOURCE.matchAll(/toDo\("([a-z0-9-]+)"/g)].map((m) => m[1]), "ops", "done", ...REEL_KIT_STATES.map((s) => `reel-kit-${s}`)])];
-const OWN = ["done", "left-alone", "before-card", "newer", "unreadable", "record-arriving"];
+const OWN = ["done", "archived", "left-alone", "before-card", "newer", "unreadable", "record-arriving"];
 
 /** A stage's step on the trail: one step, or one for each kind where the kinds differ (the ledger's F5). */
 const isAt = (at) => (typeof at === "string" && at !== "") || (at !== null && typeof at === "object" && ["video", "session", "plan"].every((k) => typeof at[k] === "string" && at[k]));
@@ -46,7 +46,7 @@ describe("the stage table", () => {
     for (const id of OWN) {
       assert.ok(STAGES[id], `${id} is in the table`);
       assert.ok(wordsOf(id).trim(), `${id} has row words`);
-      assert.ok(STAGES[id].view === null || LIFECYCLE.includes(STAGES[id].view), `${id}'s view is a lifecycle view or none`);
+      assert.ok(STAGES[id].view === null || id === "archived" || LIFECYCLE.includes(STAGES[id].view), `${id}'s view is a lifecycle view or none`);
       assert.notEqual(STAGES[id].button, undefined);
       assert.ok(isAt(STAGES[id].at), `${id} has its step on the trail`);
     }
@@ -60,9 +60,10 @@ describe("the stage table", () => {
   });
 
   it("lists the views in sidebar order, each with its empty line", () => {
-    assert.deepEqual(VIEWS.map((v) => v.id), ["waiting", "progress", "handed", "planned", "sessions", "left", "all"]);
+    assert.deepEqual(VIEWS.map((v) => v.id), ["waiting", "progress", "handed", "planned", "sessions", "left", "archived", "all"]);
     assert.deepEqual(LIFECYCLE, ["waiting", "progress", "handed", "planned", "left"]);
-    assert.deepEqual(VIEWS.map((v) => v.words), ["Waiting on you", "In progress", "Handed off", "Planned", "Sessions", "Left alone", "All"]);
+    assert.deepEqual(VIEWS.map((v) => v.words), ["Waiting on you", "In progress", "Handed off", "Planned", "Sessions", "Left alone", "Archived", "All"]);
+    assert.equal(VIEWS.find((v) => v.id === "archived").empty, "Nothing archived.");
     assert.equal(VIEWS.find((v) => v.id === "all").empty, "No videos yet. Drop one here, or choose Add videos.");
     // All's empty line from L2 is in engine, approved by Jason (18 Dec 2026), and the L1 line is gone from the list.
     assert.ok(ENGINE.has("No videos yet. Drop one here, or choose Add videos."));
@@ -475,7 +476,7 @@ describe("the library's words", () => {
       // The library line's errors (plan L1 Task 9): BRIMM Video's folder gone, Episodes that cannot be read, and anything else by its code alone.
       dropboxGone: WORDS.dropboxGone, episodesUnreadable: WORDS.episodesUnreadable(M.code), stopped: WORDS.stopped(M.code),
       // A row's details (plan L1 Task 11): the foot's Play and a file's Show in Finder, and the BRIMM OPS section's note of her steps.
-      play: WORDS.play, showInFinder: WORDS.showInFinder, opsNote: WORDS.opsNote(M.n, M.n),
+      play: WORDS.play, archive: WORDS.archive, showInFinder: WORDS.showInFinder, opsNote: WORDS.opsNote(M.n, M.n),
       // The Next box of a record that can't be read (plan L1 Task 12; Appendix A's "Ask Jason.").
       askJason: WORDS.askJason,
       // What `library fetch` replies when it could not bring a record down (plan L1 Task 13; Appendix A).
@@ -601,6 +602,17 @@ describe("the views", () => {
     // A stage with no lifecycle view (made by a newer Studio, from before the card) is in All and its Mac's view alone.
     assert.deepEqual(viewsOf(row("newer"), "Mac Studio"), ["all", "mac:mac-studio"]);
     for (const id of Object.keys(STAGES)) assert.ok(viewsOf(row(id)).filter((v) => LIFECYCLE.includes(v)).length <= 1, id);
+    // An archived video (L4a) is in Archived and nowhere else: not in Sessions, All or its Mac's view.
+    assert.deepEqual(viewsOf(row("archived", { session: true }), "Mac Studio"), ["archived"]);
+    const back = { do: "run", label: "Unarchive", run: ["unarchive", ANSWERED.id, "--json"], say: WORDS.talk("X") };
+    for (const gated of [false, true]) assert.deepEqual(buttonOf("archived", { id: ANSWERED.id, name: "X", gated, here: true }), back);
+    assert.equal(buttonOf("archived", { id: ANSWERED.id, name: "X", otherMac: "Sallie's laptop" }), null);
+    assert.deepEqual(archiveAction(ANSWERED.id, "X"), { do: "run", label: "Archive", run: ["archive", ANSWERED.id, "--json"], say: WORDS.talk("X") });
+    for (const name of ["archive", "unarchive"]) {
+      assert.equal(mayRun([name, ANSWERED.id, "--json"]), true);
+      assert.equal(mayRun([name, ANSWERED.id, "more", "--json"]), false);
+      assert.equal(mayRun([name, "--json"]), false);
+    }
   });
 
   it("counts each view's rows", () => {

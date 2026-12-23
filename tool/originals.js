@@ -228,7 +228,7 @@ export function startMark(home, now) {
 }
 
 /** At a run's start, owe what an import or a hand-off missed (a writer that stopped before it owed, or whose owe could not be written), for each video kept on this
-    Mac whose Mac copy is still in video/, that is not archived, and that no pending owes:
+    Mac whose Mac copy is still in video/ and that no pending owes (an archived one is owed its upload alone, so that its only copy is not left on one Mac):
     (a) the upload of a recording not moved, imported on or after `from` (startMark), as the import owes it (oweAtImport): never a video made from a plan, whose
         originals are its parts. Videos imported before L3 reached this Mac are not uploaded;
     (b) the release of a recording whose video is handed off (releaseDue; for a part, its plan's video), as the hand-off owes it (releaseOriginals), moved or not,
@@ -258,7 +258,7 @@ export function oweMissing({ episode: { root, machine, home }, clock = Date.now,
       const folder = join(episodesFolder(root), name);
       const read = readEpisode(folder);
       const record = read.record;
-      if (!record || read.newer || record.archived || !keptOnAMac(record) || record.local.on !== machine || !record.video || typeof record.video.file !== "string" || !record.video.file) continue;
+      if (!record || read.newer || !keptOnAMac(record) || record.local.on !== machine || !record.video || typeof record.video.file !== "string" || !record.video.file) continue;
       const one = { name, folder, record };
       if (!onThisMac(home, one)) continue;
       if (readPendingAt(home, pendingFile(record.id)) !== null) continue;
@@ -272,7 +272,7 @@ export function oweMissing({ episode: { root, machine, home }, clock = Date.now,
       } else if (!isFromPlan(record) && releaseDue(root, record)) {
         video = { id: record.id, name, at: record.finished.at };
       }
-      if (video) {
+      if (video && !record.archived) {
         if (!since(video.at)) continue;
         if (stillKept(kept[record.id], join(episodeFilesFolder(home, name), record.video.file), now)) continue;
         writePending(home, releaseOf(ctx, one, { id: video.id, name: video.name }));

@@ -171,7 +171,11 @@
     "Video, <day>",
     "Test recording, <day>",
     "Other places are shown only in the library window.",
-    "That project is no longer in HyperFrames' projects folder."
+    "That project is no longer in HyperFrames' projects folder.",
+    "Archived",
+    "Nothing archived.",
+    "Unarchive",
+    "Archive"
   ],
   "window": [
     "Find a video",
@@ -336,7 +340,15 @@
     "Some files of <name> are not whole in Dropbox yet, so the project of Reel <n> wasn't made. Say \"open Reel <n> of <name> in HyperFrames\" again in a few minutes. If it says this again, tell Jason.",
     "BRIMM Video Studio cannot make <them> on this Mac: Reels are made in HyperFrames, and this Mac isn't set up for HyperFrames yet. Ask Jason.",
     "BRIMM Video Studio is being updated on this Mac. Try again once it has finished.",
-    "Whether BRIMM Video Studio is being updated on this Mac could not be told. Open BRIMM Video Studio and choose Repair."
+    "Whether BRIMM Video Studio is being updated on this Mac could not be told. Open BRIMM Video Studio and choose Repair.",
+    "<name> is archived. Unarchive brings it back.",
+    "<name> is archived already.",
+    "<name> is back in your videos.",
+    "<name> isn't archived.",
+    "Studio is still at work on <name>. Archive it when that is done.",
+    "<name> is footage for a planned video, so it isn't archived on its own.",
+    "This video is archived. Unarchive it first, in the library's Archived view.",
+    "Another plan is called <name> now, so this one can't come back under that name."
   ],
   "add": [
     "From Downloads",
@@ -391,5 +403,18 @@
     "noteLapsed": "Note: Jason's Dropbox check has lapsed; recordings stay on each Mac.",
     "noteNone": "Note: Jason's Dropbox check has not been given; recordings stay on each Mac."
   },
-  "pending": []
+  "pending": [
+    "Archived",
+    "Nothing archived.",
+    "Unarchive",
+    "Archive",
+    "<name> is archived. Unarchive brings it back.",
+    "<name> is archived already.",
+    "<name> is back in your videos.",
+    "<name> isn't archived.",
+    "Studio is still at work on <name>. Archive it when that is done.",
+    "<name> is footage for a planned video, so it isn't archived on its own.",
+    "This video is archived. Unarchive it first, in the library's Archived view.",
+    "Another plan is called <name> now, so this one can't come back under that name."
+  ]
 }

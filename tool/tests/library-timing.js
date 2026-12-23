@@ -42,12 +42,12 @@ const worlds = [];
 try {
   const t = setup();
   worlds.push(t);
-  const { archived, parts } = manyVideos(t, VIDEOS);
+  const { parts } = manyVideos(t, VIDEOS);
   // `isWhole: undefined` takes away episodes.js's stand-in, so that edit.js contextFor gives the real one.
   const real = { isWhole: undefined };
   const guideMs = await bestOf(() => timeGuidePass(t, real), guideChecked);
   console.log(`guide pass, ${VIDEOS} videos: ${guideMs} ms (budget ${BUDGET_MS} ms)`);
-  const libraryMs = await bestOf(() => timeLibrary(t, real), libraryChecked(VIDEOS - archived - parts));
+  const libraryMs = await bestOf(() => timeLibrary(t, real), libraryChecked(VIDEOS - parts));
   console.log(`library, ${VIDEOS} videos: ${libraryMs} ms (budget ${BUDGET_MS} ms)`);
 
   const on = setup();
@@ -56,7 +56,7 @@ try {
   // One video in ten is in HyperFrames (library-world.js STAGES), each with its project's folder: 30 of 300.
   const inHyperFrames = VIDEOS / 10;
   const settings = { ...on.ctx.settings, app: "hyperframes", handoffVersion: 2 };
-  const onMs = await bestOf(() => timeLibrary(on, { ...real, settings }), libraryChecked(VIDEOS - made.archived - made.parts, inHyperFrames));
+  const onMs = await bestOf(() => timeLibrary(on, { ...real, settings }), libraryChecked(VIDEOS - made.parts, inHyperFrames));
   console.log(`library, ${VIDEOS} videos, HyperFrames on with project folders (${inHyperFrames} found): ${onMs} ms (budget ${BUDGET_MS} ms)`);
 } catch (e) {
   console.error(`library-timing FAILED: ${e.message}`);
