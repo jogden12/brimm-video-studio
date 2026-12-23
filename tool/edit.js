@@ -91,7 +91,7 @@ import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEW
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { KEEPING_COMMAND, ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, atWorkWords, listsOriginal, nameIn, recordReadable } from "./originals.js";
 import { dropPosters, noSessionSeen, owePoster, posterPath } from "./posters.js";
-import { TRASH_STAGING, readTrashNote } from "./trash-note.js";
+import { TRASH_STAGING, readTrashNote, takenByName } from "./trash-note.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
 import { cloneIn, isWhole, onSameDisk, readThrough, replaceIn, textWriter, LATE_CHECK_MS } from "./dropbox.js";
 import { fileSafe, timelineFile } from "./names.js";
@@ -7458,9 +7458,22 @@ const mayFree = (record, gated) => !gated && keptOnAMac(record) && !record.archi
     be read (`untold`, libraryRows'), which the scripts refuse too. */
 const mayOfferFiles = (ctx, { folder, read, gated, older, untold }, record) => !gated && !older && keptOnAMac(record) && recordReadable(folder, read) && undone(read.record, ctx.home) === "" && !untold(record, folder);
 
+/** Whether the work folder of the episode in the folder called `name` holds a copy for HyperFrames or a rough cut that Move to Trash… would take
+    (trash-note.js takenByName): a regular file, not a link, in a folder of the work folder's own. */
+function holdsTakenByName(ctx, name) {
+  return ["working copy", "renders"].some((sub) => {
+    const at = join(episodeWork(ctx.home, name), sub);
+    try {
+      return Boolean(ctx.lstat(at)?.isDirectory()) && readdirSync(at).some((file) => takenByName(sub, file) && ctx.lstat(join(at, file))?.isFile());
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** Whether a row gets Move to Trash… (5.11; plan 2026-12-22 L4b, Task 12; library.js filesAction), the last button of the foot, for a video kept on this Mac,
     from its record and what libraryDetails found of this Mac's files (`onMac`: none for another Mac's video). It is offered for a video that is archived or
-    handed off with a file here that it could take (`takes`); and, archived or not, when a file kept here is not there (`gone`) and the folder of the video's
+    handed off with a file here that it could take (`takes`, or one holdsTakenByName finds); and, archived or not, when a file kept here is not there (`gone`) and the folder of the video's
     work folder holds one on its way to the Trash, so that a press puts it back: one more look, made only then. It is the one job a gated row may have. None of
     an older version, a plan, a footage part, or a video whose record cannot be believed, as the script refuses them (app-only.js mayUse). */
 function mayTrash(ctx, { name, folder, read, older, untold }, record, onMac) {
@@ -7468,7 +7481,8 @@ function mayTrash(ctx, { name, folder, read, older, untold }, record, onMac) {
   // One the gate holds is private as it is, so what another folder says of a version of a session adds nothing to it (app-only.js mayBeUntoldSession).
   if (!recordReadable(folder, read) || undone(read.record, ctx.home) !== "" || (!gated(record) && untold(record, folder))) return false;
   if (onMac.gone && ctx.stat(join(episodeWork(ctx.home, name), TRASH_STAGING))) return true;
-  return onMac.takes && (Boolean(record.archived) || Number.isInteger(record.finished?.revision));
+  // The folders are listed only for a video with no file of its record's here, and only where the button may then be offered.
+  return (Boolean(record.archived) || Number.isInteger(record.finished?.revision)) && (onMac.takes || holdsTakenByName(ctx, name));
 }
 
 /** One row of the library (library window design 5.2 Output), from one item of the guide's pass, built field by field: never from `facts`
@@ -7689,7 +7703,9 @@ function libraryDetails(ctx, e, record, pass) {
     const cloud = !missing && !local && paths.some((path) => !wholeAt(path));
     const bytes = missing ? null : each.reduce((sum, s) => sum + s.size, 0);
     if (local && missing) onMac.gone = true;
-    if (local && !missing && (role === "recording" || role === "copy" || (role === "words" && record.archived))) onMac.takes = true;
+    // Not the Copy row: it may name the project's own copy of the video, which the Trash never takes. One in `working copy/` is found by its
+    // name (mayTrash).
+    if (local && !missing && (role === "recording" || (role === "words" && record.archived))) onMac.takes = true;
     const shown = !e.gated && !missing && REVEAL_ROLES.includes(role) ? [revealAction(id, role, e.label)] : [];
     files.push(fileRow(role, { place, cloud, bytes, actions: [...shown, ...(offered ? jobs({ missing, cloud }).map((job) => filesAction(job, id, e.label)) : [])] }));
   };

@@ -24,7 +24,7 @@ import { fileSafe } from "./names.js";
 import { KEEPING_COMMAND, nameIn, originalUploaded } from "./originals.js";
 import { pinned } from "./reel-kit-state.js";
 import { episodeWork } from "./settings.js";
-import { TRASH_STAGING, noteTrashed } from "./trash-note.js";
+import { TRASH_STAGING, noteTrashed, takenByName } from "./trash-note.js";
 import { filePlace, keptOnAMac } from "./where.js";
 
 /** The folder in the video's own work folder that holds what is on its way to the Trash (trash-note.js). Its name has no process number: whoever holds the
@@ -32,12 +32,8 @@ import { filePlace, keptOnAMac } from "./where.js";
 const STAGING = TRASH_STAGING;
 /** The folders of the work folder a file may be taken from. */
 const SUBFOLDERS = Object.freeze(["working copy", "video", "renders"]);
-/** The copies for HyperFrames, by the names workcopy.js gives them: the working copy (and a voice's, .m4a), a Reel's and a footage's. */
-const COPY = /^(?:\d+-\d+(?:-4k)?\.(?:mp4|json|m4a)|reel-[1-9]\d*-\d+-\d+-\d+-\d+(?:-4k)?\.(?:mp4|json|faces\.json|cues\.json)|footage-[1-9]\d*-\d+-\d+\.(?:mp4|json))$/;
 /** What Claude's working files of a video end in, besides reels.json. */
 const WORKING = Object.freeze([".srt", ".words.json", ".transcript.txt", ".cut-plan.json", ".cut-plan.txt", ".edit-notes.txt", ".reel-suggestions.txt"]);
-/** What a rough cut's name ends in (reading.js), whatever the video was called when it was read. */
-const ROUGH = " – version 0.mp4";
 /** The roles of what is taken, in the order the list says them. */
 const ROLES = Object.freeze(["copy", "recording", "rough", "words"]);
 /** The command the answer lock names. */
@@ -114,10 +110,10 @@ function itemsOf(ctx, video) {
       if (s?.isFile()) items.push({ role, rel: `${sub}/${name}`, dev: s.dev, ino: s.ino, bytes: s.size, key: dropKey({ dev: s.dev, ino: s.ino }) });
     };
     const namesIn = (sub) => (folders.has(sub) ? readdirSync(join(work.at, sub)) : []);
-    for (const name of namesIn("working copy")) if (COPY.test(name)) add("copy", "working copy", name);
+    for (const name of namesIn("working copy")) if (takenByName("working copy", name)) add("copy", "working copy", name);
     const recording = record.video?.file;
     if (plainName(recording)) add("recording", "video", recording);
-    for (const name of namesIn("renders")) if (name.endsWith(ROUGH)) add("rough", "renders", name);
+    for (const name of namesIn("renders")) if (takenByName("renders", name)) add("rough", "renders", name);
     const working = Object.keys(record.files || {}).filter((name) => plainName(name) && filePlace(record, name) === "local" && (name === "reels.json" || WORKING.some((end) => name.endsWith(end))));
     for (const name of working) add("words", "video", name);
     const captions = !record.archived && items.some((item) => item.role === "words");

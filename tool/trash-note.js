@@ -18,6 +18,15 @@ const isMap = (x) => Boolean(x) && typeof x === "object" && !Array.isArray(x);
     puts it back (edit.js mayTrash). */
 export const TRASH_STAGING = ".brimm-trash";
 
+/** The copies for HyperFrames, by the names workcopy.js gives them: the working copy (and a voice's, .m4a), a Reel's and a footage's. */
+const COPY = /^(?:\d+-\d+(?:-4k)?\.(?:mp4|json|m4a)|reel-[1-9]\d*-\d+-\d+-\d+-\d+(?:-4k)?\.(?:mp4|json|faces\.json|cues\.json)|footage-[1-9]\d*-\d+-\d+\.(?:mp4|json))$/;
+/** What a rough cut's name ends in (reading.js), whatever the video was called when it was read. */
+const ROUGH = " – version 0.mp4";
+
+/** Whether a file called `name` in the work folder's subfolder `sub` is one the Trash takes for its name alone: a copy for HyperFrames in
+    `working copy/`, or a rough cut in `renders/`. trash.js takes such a file, and edit.js mayTrash offers the button for one. */
+export const takenByName = (sub, name) => (sub === "working copy" ? COPY.test(name) : sub === "renders" && name.endsWith(ROUGH));
+
 /** The note as it is, holding only what it can hold; one that is not there or cannot be read counts as empty. It never throws. */
 export function readTrashNote(home) {
   const videos = {};

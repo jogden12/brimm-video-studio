@@ -2018,6 +2018,33 @@ describe("library: where Move to Trash… is offered", () => {
     assert.deepEqual(got, Object.fromEntries(Object.keys(got).map((what) => [what, true])));
   });
 
+  it("is not offered for the project's own copy of the video, which the Trash never takes, but is for a working copy or a rough cut alone", async () => {
+    // Handed off, the recording released, and the main project whole: its media/recording.mp4 is what the Copy row names.
+    const at = "2026-12-15T10:00:00-05:00";
+    const project = { key: "main", name: "Offer main", madeAt: at, on: MAC, from: { file: "Offer.mov", bytes: 300, modified: at }, workingCopy: { bytes: 16, seconds: 60, fps: 30 }, opened: [at], handover: false, fromSuggestion: null, state: "opened" };
+    const over = { finished: handedOff("Offer", ["main"]).finished, app: { toolchain: PIN.version, projects: [project] } };
+    const released = (then) => video("e-20261214-a40013", { over, then: (t, found) => {
+      const work = episodeWork(t.home, found.name);
+      mkdirSync(join(work, "Offer main", "media"), { recursive: true });
+      writeFileSync(join(work, "Offer main", "media", "recording.mp4"), "the project's own");
+      mkdirSync(join(work, "working copy"), { recursive: true });
+      mkdirSync(join(work, "renders"), { recursive: true });
+      then?.(work);
+    } }, { mac: false });
+    const got = {
+      "both folders empty": await offered(released()),
+      "files the Trash does not take": await offered(released((work) => {
+        writeFileSync(join(work, "renders", "Offer – version 1.mp4"), "hers");
+        writeFileSync(join(work, "working copy", "1-2.part"), "half");
+        mkdirSync(join(work, "working copy", "3-4.mp4"));
+        symlinkSync(join(work, "Offer main", "media", "recording.mp4"), join(work, "working copy", "5-6.mp4"));
+      })),
+      "a rough cut": await offered(released((work) => writeFileSync(join(work, "renders", "Offer – version 0.mp4"), "rough"))),
+      "a working copy": await offered(released((work) => writeFileSync(join(work, "working copy", "300-1.mp4"), "copy")))
+    };
+    assert.deepEqual(got, { "both folders empty": false, "files the Trash does not take": false, "a rough cut": true, "a working copy": true });
+  });
+
   it("is on no other video", async () => {
     const got = {
       "neither archived nor handed off": await offered(video("e-20261214-a40007")),
