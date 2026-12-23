@@ -413,6 +413,26 @@ Claude's calls, from the build; Jason may overturn any:
 - A project's folder, or a folder of the work folder that is a link or resolves into Dropbox, refuses the whole move: "Something went wrong with the files of <name>. Ask Jason."
 - A quit waits for a move under way, 120 s at most, and leaves it running; with only the sheet up, the app quits and the sheet goes with it.
 
+## Library L4c: Delete from Dropbox… (23 Dec 2026)
+
+Jason, 23 Dec 2026, in chat: `lastcopy` yes, with the warning, then every other default of the plan's "Decisions for Jason" (`docs/superpowers/plans/2026-12-23-library-window-l4c.md`). The words still wait for his approval, line by line.
+
+1. **Every video kept on this Mac whose recording is in `Original files` gets the button**, a session and any other private one (by its label) and an archived one too. Others have no button: Jason removes them by hand (`every`).
+2. **The dialog says whether a copy is left, and claims it only when Studio can tell** (`nocopy`); a private video's other files stay and it says so (`history`, `rest`); it warns when a finished video or iPhone clip handed off as it is has no other video to post (`topost`); it does not name the poster (`posterword`).
+3. **A copy that stays on the Mac is never taken or uploaded by Studio again** (`kept`, which ends his answer to question 9 for such a video), and Move to Trash… may then take it, though it is the last copy, with a line that says so (`lastcopy`).
+4. **A file that is in `Original files` again is said once, and used for nothing** (`cameback`).
+5. **A recording still on its way cannot be deleted** (`stuck`).
+6. **With no copy anywhere "Recording, for editing" reads "Deleted" too** (`recordingword`); the row's stage and button stay as they were (`afterrow`).
+7. **Chat and the guide point to the window** and name both buttons (`chat`); only the Studio app may run `dropdelete.js` (`apponly`).
+8. **No release from before this goes out again**, and `main` never goes back past it (`undo`); one real try in the real Dropbox comes before the promotion (`try`), each step on his yes.
+
+This ends call 7 of L3a below ("Nothing is added to the record"): the record gains `originalDeleted`, and stays layout 6.
+
+Claude's calls, from the build; Jason may overturn any:
+
+- A recording with no copy left is refused in words by every command that would read, copy or show it, `ask`, the card that names a project, Reel Kit's edit and the reading of a raw video among them; a hand-off made of exports, a spelling, the show's and the archive still work, and she can still answer that a video is a client or group session.
+- `dropdelete.js` judges "the Studio app" by the app's own program path above it (`/BRIMM Video Studio.app/Contents/MacOS/BRIMM Video Studio`), so a renamed app bundle would be refused.
+
 ## Library L3a (18 Dec 2026)
 
 Originals at import, and Jason's Dropbox word (`claude/library-l3a`, plan `docs/superpowers/plans/2026-12-18-library-window-l3.md` Tasks 0-10). Jason answered open calls A, B and C on 18 Dec 2026, each with its default (calls 1, 2 and 8 below); he may overturn any call.

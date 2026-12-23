@@ -44,7 +44,7 @@ BRIMM Ops takes Studio's hand-off file. These carry over exactly. Change any of 
 ## Sessions (clients and groups)
 
 - A Zoom download is a session at the drop. Sallie can correct one.
-- A session's recording goes into its episode's `Original files` in Dropbox at import, like every video's, under Jason's 90-day Dropbox check; its transcript, who was who and who agreed stay on the Mac.
+- A session's recording goes into its episode's `Original files` in Dropbox at import, like every video's, under Jason's 90-day Dropbox check, and stays there until Sallie deletes it from the library window (Delete from Dropbox…); its transcript, who was who and who agreed stay on the Mac.
 - Claude reads a session only on an account whose training setting is off, under the training gate. It reads the whole transcript with the other speakers renamed. No client permission is needed for teachings.
 - Her folder turns off `/feedback` and the transcript-share survey (`DISABLE_FEEDBACK_COMMAND=1`, `CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1`).
 - Nothing of a session goes to HyperFrames by default. A clip goes only after Sallie confirms the client's "use" consent, or confirms that the clip is her alone, with the client's identity taken out where possible. The full recording goes only with that consent and on her explicit ask.
