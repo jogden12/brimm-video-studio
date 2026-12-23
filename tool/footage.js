@@ -135,9 +135,10 @@ export function partsOf(root, id, { newer = false } = {}) {
   return partsAmong(episodesIn(root, { newer }), id);
 }
 
-/** The parts of the plan with the id `id` among `episodes`, as episodesIn gives them: partsOf, for a caller that has read Episodes already. A
-    record a newer brimm-video wrote (`newer: true`) is a part of the plan when its record names it as one: a `partOf` with the plan's id. */
-function partsAmong(episodes, id) {
+/** The parts of the plan with the id `id` among `episodes`, as episodesIn gives them: partsOf, for a caller that has read Episodes already, as the
+    library's pass has (edit.js libraryRows). A record a newer brimm-video wrote (`newer: true`) is a part of the plan when its record names it as
+    one: a `partOf` with the plan's id. */
+export function partsAmong(episodes, id) {
   const at = ({ record }) => {
     const answered = Date.parse(record.answer?.at);
     return Number.isFinite(answered) ? answered : 0;

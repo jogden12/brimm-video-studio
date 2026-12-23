@@ -152,10 +152,10 @@ import { lookAt, referencesAsked, sayReferences, useIn } from "./references.js";
 import { currentDesign, freshDesign } from "./design-store.js";
 import { designLine, kitLine } from "./kit-check.js";
 import { applyRestyle, restyleCurrent, restyleDone, restyleFailed, restyleNoProject, restyleNoProjectYet, restyleNotAsMade, restyleNotFresh, restylePlan, restyleReelKit, restyleUnreadable, restyleWould } from "./restyle.js";
-import { PLAN_FILE_NAMES, dropPlan, newPlan, plannedWith, planAsked, planFilesFrom, planFor, plannedLine, textArg } from "./plan.js";
+import { PLAN_FILE_NAMES, dropPlan, dropWhy, newPlan, plannedWith, planAsked, planFilesFrom, planFor, plannedLine, textArg } from "./plan.js";
 import { HAND_EDITED, scriptHandEdited } from "./plan-script.js";
 import { SHOT_SAID } from "./sentences.js";
-import { footageAsked, footageCards, footageCounts, footageFor, labelOf as partLabelOf, partRefused, waitsForClient, partsOf as partsOfPlan, partsReader, planTitleOf } from "./footage.js";
+import { footageAsked, footageCards, footageCounts, footageFor, labelOf as partLabelOf, partRefused, waitsForClient, partsAmong, partsOf as partsOfPlan, partsReader, planTitleOf } from "./footage.js";
 import { afterJoin, joinRun } from "./join.js";
 import { reelkitCommand } from "./reel-kit-commands.js";
 import { processStart, queuedFor, queuedOf, statusOf, wasOpened } from "./reel-kit-worker.js";
@@ -747,6 +747,10 @@ const isGated = (e) => e.records.filter(recordShaped).some(gated) || e.held;
     force. */
 const gatedRecord = (e) => e.records.filter(recordShaped).find(gated) || (e.held ? e.inForce : undefined);
 
+/** Whether the episode `e` is archived (library window design 5.11), a dropped plan among them: by its record in force, as the library puts it in its
+    Archived view (guidePass), past a conflicted copy of it. */
+const isArchived = (e) => Boolean(e.inForce && e.inForce.archived);
+
 /** The Mac the episode `e` is kept on, when it is not this one (Phase 3, L2; D3): any record it is known by that holds `local` on another Mac
     (where.js onOtherMac) says so, a conflicted copy's too, as the gate asks every record; "" when none does. A copy that is not shaped as a
     record is not asked. Such an episode is changed only on that Mac: findEpisode's gate refuses every command that names it (gateOf), and
@@ -920,7 +924,8 @@ function handOverWords(ctx, code) {
     by its own name, label and id as well, since `name` never renames its folder: by the newest whole record past the copies,
     and by each conflicted copy of a record, since the Mac whose change became the copy knows the episode by the name it gave
     there. Its `read` still says it is conflicted, so every command but `resolve` refuses it. In the lists of episodes it says,
-    each is named as listedAs names it: never a gated one by its folder. A video held as a session (episodeAt's `held`) is gated
+    each is named as listedAs names it: never a gated one by its folder. The list it says when nothing fits leaves out an archived
+    video (isArchived), as every view but Archived does. A video held as a session (episodeAt's `held`) is gated
     so too, found by its label and short id, and `held` is true in what is given back. A planned episode (episode.js isPlannedRecord)
     is the one record with no kind that is not gated: it is found by its title, the whole of it, whatever its case and spacing (and by
     the title and short id as `episodes` could list it), and by words of its folder and its name, as any episode is; a plan she
@@ -967,7 +972,7 @@ export function findEpisode(ctx, said, { plannedAs } = {}) {
   let fits = fitting(said);
   // An archived video gives up its name to those that are not, as a dropped plan gives up its title; to be unarchived, it is the one meant.
   if (fits.length > 1) {
-    const isWanted = (e) => Boolean(e.inForce && e.inForce.archived) === (ctx.asked?.command === "unarchive");
+    const isWanted = (e) => isArchived(e) === (ctx.asked?.command === "unarchive");
     const wanted = fits.filter(isWanted);
     if (wanted.length) fits = wanted;
   }
@@ -993,7 +998,9 @@ export function findEpisode(ctx, said, { plannedAs } = {}) {
   // A detached run is given its episode's folder, which is named for the video's file: when it is gone, or has no whole record,
   // it is named by its day and Mac alone, as that run's log says it.
   const asked = ctx.asked && ["--now", "--when-ready"].includes(ctx.asked.words[0]) && FOLDER_NAME.test(said) ? unreadName(said) : `"${said}"`;
-  return { why: all.length ? `No episode fits ${asked}. The episodes are: ${listed(all.map((e) => listedAs(ctx, e)))}.` : "There are no episodes yet." };
+  // An archived video is in no view but Archived, and is not named here either: in chat, one is reached once it is unarchived, in the window.
+  const shown = all.filter((e) => !isArchived(e));
+  return { why: shown.length ? `No episode fits ${asked}. The episodes are: ${listed(shown.map((e) => listedAs(ctx, e)))}.` : "There are no episodes yet." };
 }
 
 /** A size in bytes as a person reads it (kinds.js sizeText). */
@@ -2130,7 +2137,10 @@ function checkProblemLines(ctx, folder, shown, gated_) {
     left before it became one included, and with nothing said of what to say next. Words fit such an episode only when they
     are its label or its id, and a light import's status only by its label. A finish at work that has written its hand-off and only
     waits for its late check (finish-check.js) is said so, in place of that it is running: that the hand-off is written, and when
-    Studio checks Dropbox's copies and then takes away the originals it took. */
+    Studio checks Dropbox's copies and then takes away the originals it took. Of an archived video (isArchived), named by the words or not, nothing is
+    said but a problem a check of its copies found (checkProblemLines): it is in no view but Archived, and the gate refuses what its runs left to say
+    next. The problem is said because its notice sends her here to see it (finish-check.js problemNotice), nothing else tells her that the export stays
+    in Downloads, and it gives her no step the gate refuses. Once the video is unarchived, the rest is said again. */
 export async function status(ctx, rest) {
   const { say } = ctx;
   const words = plainly(rest.join(" ")).split(/\s+/).filter(Boolean);
@@ -2172,6 +2182,10 @@ export async function status(ctx, rest) {
   for (const folder of local) {
     const e = episodeAt(ctx, folder, links);
     const shown = listedAs(ctx, e);
+    if (isArchived(e)) {
+      for (const line of checkProblemLines(ctx, folder, shown, isGated(e))) lines.push(line);
+      continue;
+    }
     const clean = cleanFor(ctx, e);
     const run = runningRun(ctx.home, folder, ctx.alive);
     const command = run ? run.command : "";
@@ -6310,7 +6324,31 @@ export async function leaveCommand(ctx, rest) {
     copy), the copy for HyperFrames being made, or Reel Kit, queued, working or rendering. */
 function atWorkOn(ctx, found, record) {
   if (runningCommand(ctx.home, found.name, ctx.alive) || runningCommand(ctx.home, found.name, ctx.alive, workCopyLockOf(ctx.home, found.name))) return true;
-  return guideReelKit(ctx, found, record).some((edit) => ["queued", "working", "rendering"].includes(edit.state));
+  return guideReelKit(ctx, found, record, { changed: false }).some((edit) => ["queued", "working", "rendering"].includes(edit.state));
+}
+
+/** Why `archive` refuses the video of the episode `found`, whose record is `record`, in the words it says, where `name` names it; or "" when it takes it.
+    It is footage for a plan, the other Mac is answering it, a run is at work on it (atWorkOn), or it is a plan that has footage (plan.js dropWhy), whose
+    parts `partsFor(id)` gives. The command goes by this, and so does the library before it offers Archive (takesArchive), so that no row offers what the
+    command refuses. */
+function archiveWhy(ctx, found, record, name, partsFor) {
+  if (isPart(record)) return `${name} is footage for a planned video, so it isn't archived on its own.`;
+  const held = heldElsewhere(record, ctx.machine);
+  if (held) return beingAnswered(name, held.by);
+  if (atWorkOn(ctx, found, record)) return `Studio is still at work on ${name}. Archive it when that is done.`;
+  return isPlannedRecord(record) ? dropWhy(record, partsFor(record.id)) : "";
+}
+
+/** Whether `archive`, asked for the video of the episode `e` (episodeAt's) by its id, would take it, as the library asks before it offers Archive on its row,
+    named `name` (libraryRows): by what the command itself goes by, in its order. The gate lets it (gateOf: not another Mac's video, nor one whose newer
+    record is still coming); its record can be gone on with, which it can't be while Dropbox keeps two copies of a file of the episode (readEpisode); no
+    other answer for it is being written on this Mac; and archiveWhy, with its `partsFor`. Whether its id is another episode's too is the caller's to know.
+    Nothing is written or said. A change of this Mac's that Dropbox undid (undone) is not asked: a press says so once, as every command does, and the
+    next press is taken. */
+function takesArchive(ctx, e, name, partsFor) {
+  const { id } = e.inForce;
+  if (gateOf({ ...ctx, asked: { command: "archive", words: [id] } }, e, e.records, id, e.inForce) || !e.read.record) return false;
+  return !runningCommand(ctx.home, e.name, ctx.alive, answerLockOf(ctx.home, e.name)) && !archiveWhy(ctx, e, e.read.record, name, partsFor);
 }
 
 /** The `archived` mark written or cleared (library window design 5.11), as `command` says: the record under the answer lock, read again there, and
@@ -6346,10 +6384,8 @@ async function markArchived(ctx, rest, command, next) {
 function archiveCommand(ctx, rest) {
   return markArchived(ctx, rest, "archive", (record, found, name) => {
     if (record.archived) return { said: `${name} is archived already.` };
-    if (isPart(record)) return { why: `${name} is footage for a planned video, so it isn't archived on its own.` };
-    const held = heldElsewhere(record, ctx.machine);
-    if (held) return { why: beingAnswered(name, held.by) };
-    if (atWorkOn(ctx, found, record)) return { why: `Studio is still at work on ${name}. Archive it when that is done.` };
+    const why = archiveWhy(ctx, found, record, name, (id) => partsOfPlan(ctx.root, id, { newer: true }));
+    if (why) return { why };
     const done = `${name} is archived. Unarchive brings it back.`;
     if (isPlannedRecord(record)) return { code: dropPlan(ctx, { found, record }, done) };
     return { archived: { at: localStamp(new Date(ctx.now())) }, done };
@@ -7111,15 +7147,16 @@ function guideFacts(ctx, e, links, rates, notes, downloads, footageIn) {
     (`e.name`), as the worker's statusOf and readState read it, whether a render of it runs now (reel-kit-render.js renderingBy), for a ready one why
     a render would refuse it (renderWhy), and whether Studio's own mark says it opened the project in the HyperFrames app (the worker's wasOpened,
     by the edit's slug); and the parts whose jobs wait in the queue, their projects not made yet (queuedOf). An edit whose folder or slug can't be
-    named, or that can't be read, is unread. */
-function guideReelKit(ctx, e, r) {
+    named, or that can't be read, is unread. With `changed: false` whether a built edit was changed since is not looked at, which reads its whole
+    composition: for a caller that asks only whether a run is at work on one (atWorkOn). */
+function guideReelKit(ctx, e, r, { changed = true } = {}) {
   const startOf = ctx.deps?.reelKit?.startOf ?? processStart;
   const look = (entry) => {
     try {
       const dir = projectFolderOf(ctx.home, e.name, entry.name);
       const state = readState(dir);
       const status = statusOf(dir, ctx.alive, startOf);
-      return { status, state, rendering: renderingBy(state, ctx.alive, startOf), refused: status?.state === "ready" ? renderWhy(dir, state) : status?.state === "rendered" ? renderedChanged(dir, state) : "", opened: wasOpened(ctx.home, slugOf(r, entry.key, entry.version)) };
+      return { status, state, rendering: renderingBy(state, ctx.alive, startOf), refused: !changed ? "" : status?.state === "ready" ? renderWhy(dir, state) : status?.state === "rendered" ? renderedChanged(dir, state) : "", opened: wasOpened(ctx.home, slugOf(r, entry.key, entry.version)) };
     } catch {
       return null;
     }
@@ -7261,8 +7298,8 @@ function guideItems(ctx) {
 
 /** The guide's pass, as guideItems reads it, with what it passes over handed back, for the library window (spec 2026-12-16, 5.2): { items,
     skipped, arriving, drops, old, dropUnreadable, access, finding, notes, downloads }. `items`, `old` and `access` are guideItems'; an item of Episodes also has
-    `held`, whether it is held beside a session (episodeAt's), and `unsure`, whether a folder set aside may hold it so (episodeAt's), which the
-    library names and gates it by; `drops` are the videos in the drop folders
+    `e`, its episode as episodeAt reads it, `held`, whether it is held beside a session (episodeAt's), and `unsure`, whether a folder set aside may hold
+    it so (episodeAt's), which the library names and gates it by; `drops` are the videos in the drop folders
     (guideDrops), and `dropUnreadable` whether this Mac's own cannot be looked in; `notes` are her notes on this Mac, read once for the pass.
     `skipped` is each episode the guide passes over, once, as { e, record, why }: `e` as episodeAt reads it and `record` its record in force,
     `why` "newer" (a newer brimm-video wrote it), "archived", "left" (she left it alone), "part" (footage for a plan), "before-card" (from
@@ -7301,8 +7338,6 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
   const items = drops.videos.map((facts) => ({ facts, next: nextFor(facts, notes, ctx.now()), folder: null, record: null }));
   const skipped = [];
   const arriving = [];
-  // The episode each item of Episodes was read from, for one passed over below as an older version.
-  const episodeOf = new Map();
   let old = 0;
   for (const name of names) {
     if (skip.has(name)) {
@@ -7321,9 +7356,8 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
     const facts = { ...guideFacts(ctx, e, links, rates, notes, downloads, footageIn), kitReady };
     // A plan that has a part which shows a client says, after its step, which are waiting for the client's agreement.
     const waiting = facts.planned && Array.isArray(facts.planned.waiting) ? facts.planned.waiting.map((label) => `${label} shows a client: it stays out until you say "the client agreed".`) : [];
-    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, held: Boolean(e.held), unsure: Boolean(e.unsure), posterOk: recordReadable(e.folder, e.read) && noSessionSeen({ folder: e.folder, record: r, links }), also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : [])] };
+    const item = { facts, next: nextFor(facts, notes, ctx.now()), folder: e.folder, record: r, e, held: Boolean(e.held), unsure: Boolean(e.unsure), posterOk: recordReadable(e.folder, e.read) && noSessionSeen({ folder: e.folder, record: r, links }), also: [...waiting, ...(facts.checking ? [`${checkSentence(facts.checking)} ${ON_THE_CHECK}`] : []), ...(problemOf.has(r.id) ? [ORIGINALS_PROBLEM(facts.name)] : [])] };
     items.push(item);
-    episodeOf.set(item, e);
   }
   // The newest version of each hand-off, an archived one among them: archiving it does not make an older version the newest.
   const newest = new Map();
@@ -7335,7 +7369,7 @@ export function guidePass(ctx, { note = true, whole = false } = {}) {
   }
   const own = (item) => !item.next.done && item.next.stage !== "ops";
   const kept = (item) => !item.facts.handoff || newest.get(item.facts.handoff.id) === item || own(item);
-  for (const item of items.filter((one) => !kept(one))) skipped.push({ e: episodeOf.get(item), record: item.record, why: "older", item });
+  for (const item of items.filter((one) => !kept(one))) skipped.push({ e: item.e, record: item.record, why: "older", item });
   return { items: items.filter(kept), skipped, arriving, drops: drops.videos, old, dropUnreadable: drops.unreadable, access: finding && finding.line && saysInOverview(finding.finding) ? finding.line : "", finding, notes, downloads };
 }
 
@@ -7413,7 +7447,8 @@ function videoFieldsOf(record) {
     under its id) keeps its own stage but is in no lifecycle view (only All, Sessions for a session, and its Mac's), and has no button: nothing of
     it is hers to do. Its `key` is its record's id
     until libraryRows makes it the folder's own (rowKey); its `mac`, the words of its Mac's view, is given by libraryRows once every row is built.
-    Gives { at, keeper, folder, row }: `folder` the name of its episode folder, or "" for a drop file. */
+    Gives { at, keeper, folder, e, row }: `folder` the name of its episode folder, or "" for a drop file; `e` its episode, for libraryRows to offer
+    Archive by, or null where it is never offered: a drop file, and an older version, which is out of her lists. */
 function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new Map(), older = false }) {
   const { facts, record } = item;
   const drop = Boolean(facts.drop);
@@ -7457,6 +7492,7 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
     at: facts.at,
     keeper,
     folder,
+    e: drop || older ? null : item.e,
     row: {
       id: drop ? null : record.id,
       key: drop ? dropKeyOf(ctx, facts.source, folders) : record.id,
@@ -7477,8 +7513,7 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
       next: next.done ? { text: videoLines({ facts: said, next })[0], after: "" } : { text: next.text, after: next.after || "" },
       trail: trailFor(plan ? "plan" : kind === "session" ? "session" : "video", LIBRARY_STAGES[stage.id].at),
       button: older ? null : unsureButton(unsure, name, buttonOf(id, { id: drop ? null : record.id, name, gated, session, here: !otherMac, otherMac, lead, record: drop ? null : record })),
-      // Archive beside Play (5.11): for a video kept here, whose record can be written, and never for an older version, which is out of her lists.
-      actions: drop || older || otherMac || id === "conflicted" ? details.actions : [...details.actions, archiveAction(record.id, name)],
+      actions: details.actions,
       views: viewsOf({ stage, session }, keeper),
       files: details.files,
       projects: details.projects,
@@ -7712,14 +7747,15 @@ function arrivingKey(ctx, folder) {
     `record` is the one its kind, length, size and day are read from, or null when none may be (a newer Studio's, whose fields this one cannot
     read; none at all); `plain` whether its tile is the plain one of a gated row (its length's for a row gated only while a folder arrives);
     `otherMac` the Mac that keeps it when that is not this one; `button` its button (an archived video's alone has one); `next` its Next box's sentence ("" when nothing of it is
-    hers to do); `trail` its trail's kind. Gives { at, keeper, folder, row }, as libraryRow does. */
-function ownRow({ id = null, key, name, gated = true, plain = gated, session = false, record = null, stage: stageId, otherMac = "", keeper = "", next = "", trail = "video", details = NO_DETAILS, button = null, problem = null, at = 0, folder = "" }) {
+    hers to do); `trail` its trail's kind; `e` its episode, for a row that may offer Archive. Gives { at, keeper, folder, e, row }, as libraryRow does. */
+function ownRow({ id = null, key, name, gated = true, plain = gated, session = false, record = null, stage: stageId, otherMac = "", keeper = "", next = "", trail = "video", details = NO_DETAILS, button = null, problem = null, at = 0, folder = "", e = null }) {
   const stage = stageOf(stageId, otherMac ? { otherMac } : {});
   const { kind, seconds, bytes, recorded } = record ? videoFieldsOf(record) : { kind: null, seconds: null, bytes: null, recorded: null };
   return {
     at,
     keeper,
     folder,
+    e,
     row: {
       id, key, name, gated, session,
       tile: tileOf({ gated: plain, session, seconds }),
@@ -7784,8 +7820,8 @@ function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, kn
       const stageId = archived ? "archived" : s.why === "left" ? "left-alone" : "before-card";
       // Nothing of an archived video changes until it is unarchived (gate.js ARCHIVED), so nothing its details list is to open or make.
       const still = (list) => list.map((one) => ({ ...one, action: null }));
-      const more = archived ? { projects: still(details.projects), reelKit: still(details.reelKit) } : there ? {} : { actions: [...details.actions, archiveAction(r.id, name)] };
-      rows.push(ownRow({ id: r.id, key: r.id, name, gated, plain, session, record: r, stage: stageId, otherMac: there, button: archived ? buttonOf("archived", { id: r.id, name, gated, session, here: !there, otherMac: there }) : null, keeper: keeperOf({ record: r, facts: {} }), trail: plan ? "plan" : recordKind(r) === "session" ? "session" : "video", details: { ...details, ...more }, at: Number.isFinite(at) ? at : 0, folder: s.e.name }));
+      const more = archived ? { projects: still(details.projects), reelKit: still(details.reelKit) } : {};
+      rows.push(ownRow({ id: r.id, key: r.id, name, gated, plain, session, record: r, stage: stageId, otherMac: there, button: archived ? buttonOf("archived", { id: r.id, name, gated, session, here: !there, otherMac: there }) : null, keeper: keeperOf({ record: r, facts: {} }), trail: plan ? "plan" : recordKind(r) === "session" ? "session" : "video", details: { ...details, ...more }, at: Number.isFinite(at) ? at : 0, folder: s.e.name, e: archived ? null : s.e }));
     } else if (s.why === "newer") {
       const id = typeof s.record.id === "string" && s.record.id !== "" ? s.record.id : null;
       const at = statOrNull(ctx, s.e.folder);
@@ -7815,7 +7851,8 @@ function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, kn
     guides, a video in a drop folder (whose key is its device and inode; one gone since the pass read it is left out) or an episode, and one for
     each it passes over but a footage part, which its plan's row lists (passedOverRows); in the list's order (library.js
     orderRows); and the MACS views (library.js macViews), This Mac first and then each other Mac the rows are kept on, in the order the pass read
-    them. A row's key is its record's id, unless more than one folder holds that id (library.js rowKey). Gives { rows, macs }. */
+    them. A row's key is its record's id, unless more than one folder holds that id (library.js rowKey). Archive, beside Play (5.11), is offered here
+    alone, on the row of each video that `archive` would take (takesArchive), and on no other. Gives { rows, macs }. */
 function libraryRows(ctx, pass) {
   const now = ctx.now();
   const notes = pass.notes || readGuideNotes(ctx.home);
@@ -7834,6 +7871,12 @@ function libraryRows(ctx, pass) {
   const holding = new Map();
   for (const { row, folder } of built) if (row.id && folder) holding.set(row.id, [...(holding.get(row.id) || []), folder]);
   for (const { row, folder } of built) if (row.id && folder) row.key = rowKey(row.id, folder, holding.get(row.id));
+  // Of an id that more than one episode holds, none of them archived, `archive` can't tell which is meant (findEpisode).
+  const live = new Map();
+  for (const { record } of [...pass.items, ...skipped]) if (record && !record.archived) live.set(record.id, (live.get(record.id) || 0) + 1);
+  // What may be a plan's footage, from the records the pass read, as `archive` looks for it in Episodes (partsOf, with `newer`).
+  const pieces = skipped.filter((s) => s.why === "part" || s.why === "newer").map((s) => ({ name: s.e.name, folder: s.e.folder, record: s.record, newer: s.why === "newer" }));
+  for (const { row, e } of built) if (e && live.get(row.id) === 1 && takesArchive(ctx, e, row.name, (id) => partsAmong(pieces, id))) row.actions = [...row.actions, archiveAction(row.id, row.name)];
   const macs = macViews(built.map(({ keeper }) => keeper), ctx.machine);
   const macWords = new Map(macs.map(({ id, words }) => [id, words]));
   const rows = orderRows(built.map(({ at, keeper, row }) => ({ ...row, mac: keeper ? macWords.get(macViewId(keeper)) : "", at }))).map(({ at, ...row }) => row);
