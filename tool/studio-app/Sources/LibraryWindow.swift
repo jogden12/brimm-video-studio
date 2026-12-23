@@ -297,7 +297,8 @@ final class LibraryKeys {
 /// A row's details and a files job (plan L4b Task 7): library/choose, a row's key, chooses that row after the first look, in the view
 /// that shows it, and the window is drawn into library-pictures/<key>-<light|dark>.png. With library/job too, download or online (a job
 /// that asks no folder), that job is started on the row, and the window is drawn into library-pictures/<job>-<light|dark>.png once it
-/// has said a step, or at once for one that says none. The stand-in cloud.js answers it by the scenario files/scenario.
+/// has said a step, or at once for one that says none, or once it has ended without either. The stand-in cloud.js answers it by the
+/// scenario files/scenario.
 final class LibraryPictures {
     private let window: NSWindow
     private let model: AppModel
@@ -383,7 +384,7 @@ final class LibraryPictures {
     }
 
     /// `row`, chosen in the view that shows it, and then its job, when one is asked: drawn once it has said a step, or, for one that
-    /// says none, a moment after it began.
+    /// says none, a moment after it began; one that ends first is drawn with what it said.
     private func drawChosen(_ row: LibraryRow) {
         model.choose(view: viewShowing(row.key, in: model.libraryState.list))
         model.choose(key: row.key)
@@ -392,7 +393,8 @@ final class LibraryPictures {
             return
         }
         let name = "\(job.rawValue)-\(appearance).png"
-        model.$filesRun.first(where: { run in run.map { $0.progress != nil || !$0.job.hearsStop } ?? false }).sink { [weak self] _ in
+        // Past the value held before the job: from then on, none again means it has ended.
+        model.$filesRun.dropFirst().first(where: { run in run.map { $0.progress != nil || !$0.job.hearsStop } ?? true }).sink { [weak self] _ in
             guard let self else { return }
             self.watching.removeAll()
             drawSoon(as: name, after: 1)

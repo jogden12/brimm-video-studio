@@ -1195,7 +1195,8 @@ describe("the window's code", () => {
     assert.match(pictures, /model\.choose\(key: /);
     assert.match(pictures, /!job\.needsFolder/);
     assert.match(pictures, /model\.startFiles\(/);
-    assert.match(pictures, /model\.\$filesRun\b/);
+    // A job that ends before it says a step is drawn too, with what it said.
+    assert.match(pictures, /model\.\$filesRun\.dropFirst\(\)/);
     assert.match(pictures, /-rows-\\\(appearance\)\.png/);
     // progress drops its paths again while its first Add runs and chooses Add once more, so that its rows picture shows a row add.js
     // has not reached yet and an Add waiting its turn (Jason's L2b answers, 18 Dec 2026).
