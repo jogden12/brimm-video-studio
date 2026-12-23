@@ -702,7 +702,8 @@ private struct FilesTable: View {
 
 // MARK: The foot
 
-/// The foot: this Mac's free space and Studio's version on the left, one notice in the middle of up to two lines, shown with its
+/// The foot: this Mac's free space and Studio's version on the left, one notice in the middle of up to two lines (what was said of a
+/// button is shown whole, on as many as it needs), shown with its
 /// failure mark when the last look failed, and Studio Status… on the right, after "A new version is ready" and Restart to update while upkeep has
 /// found a newer build (design 5.6). Restart to update starts the app's own Check for Updates, which waits until nothing is at work.
 /// While a files job runs (design 5.11), the middle holds its words, or a turning mark before it has said any, with Stop for one that
@@ -733,9 +734,9 @@ struct LibraryFoot: View {
                 }
                 if let notice = model.filesRun == nil ? state.footNotice : state.footNoticeWhileWorking {
                     if state.footFault {
-                        Label(notice, systemImage: "exclamationmark.circle").font(LibraryFont.small).lineLimit(2)
+                        Label(notice, systemImage: "exclamationmark.circle").font(LibraryFont.small).lineLimit(state.footNoticeLines).fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text(notice).font(LibraryFont.small).lineLimit(2)
+                        Text(notice).font(LibraryFont.small).lineLimit(state.footNoticeLines).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

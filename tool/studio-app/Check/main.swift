@@ -1458,7 +1458,7 @@ func checkFilesRun(_ args: [String]) -> Never {
 }
 
 /// files-foot [--said <words>]: stdin is lines of `edit.js library`, `--said` giving the foot a button's words after the first. Prints
-/// the foot's notice { idle, working }: with no files job under way, and with one.
+/// the foot's notice { idle, working, lines }: with no files job under way, and with one, and the most lines it takes, null for no limit.
 func checkFilesFoot(_ args: [String]) -> Never {
     let given = flags(args, ["said"], "files-foot")
     var state = LibraryState()
@@ -1466,7 +1466,10 @@ func checkFilesFoot(_ args: [String]) -> Never {
         state.take(readLibrary(line))
         if at == 0 { state.said(given["said"]) }
     }
-    emit(["idle": state.footNotice as Any? ?? NSNull(), "working": state.footNoticeWhileWorking as Any? ?? NSNull()])
+    emit([
+        "idle": state.footNotice as Any? ?? NSNull(), "working": state.footNoticeWhileWorking as Any? ?? NSNull(),
+        "lines": state.footNoticeLines as Any? ?? NSNull()
+    ])
 }
 
 /// wrap <width|none> <spacing> <w>…: the lines buttons of widths `w` go onto, each as their indexes (wrappedRows).

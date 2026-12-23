@@ -215,11 +215,20 @@ describe("one files job at work", { skip: noChecker }, () => {
     const layout = JSON.parse(fixture("rows.json"));
     const list = JSON.stringify({ ...layout, notes: ["A note of the list's."] });
     const foot = (args, ...lines) => ask("files-foot", args, lines.map((line) => `${line}\n`).join(""));
-    assert.deepEqual(foot([], list), { idle: "A note of the list's.", working: null });
-    assert.deepEqual(foot(["--said", "Copied: a sentence"], list), { idle: "Copied: a sentence", working: "Copied: a sentence" });
+    assert.deepEqual(foot([], list), { idle: "A note of the list's.", working: null, lines: 2 });
+    assert.deepEqual(foot(["--said", "Copied: a sentence"], list), { idle: "Copied: a sentence", working: "Copied: a sentence", lines: null });
     const failed = foot([], list, "garbled");
     assert.equal(failed.working, failed.idle);
     assert.match(failed.working, /^Couldn't look again/);
+    assert.equal(failed.lines, 2);
+  });
+
+  it("shows what was said of a button whole, since a refusal ends with what clears it", () => {
+    const layout = fixture("rows.json");
+    const reply = "Nothing was taken away. Export it from HyperFrames and hand it off again, or move that video out of its project, then try again.";
+    const said = ask("files-foot", ["--said", reply], `${JSON.stringify(JSON.parse(layout))}\n`);
+    assert.equal(said.idle, reply);
+    assert.equal(said.lines, null, "a button's reply must take as many lines as it needs");
   });
 
   it("puts buttons side by side and on to another line when the pane is too narrow", () => {
@@ -301,14 +310,15 @@ describe("the window's code for the files jobs", () => {
     assert.match(topLevel(views(), "private struct WrappedButtons"), /wrappedRows\(/);
   });
 
-  it("shows the job's words in the foot with Stop, a turning mark before any words, and two lines for a long notice", () => {
+  it("shows the job's words in the foot with Stop, a turning mark before any words, and a button's reply whole", () => {
     const foot = topLevel(views(), "struct LibraryFoot");
     assert.match(foot, /if let run = model\.filesRun/);
     assert.match(foot, /if let words = run\.progress/);
     assert.match(foot, /ProgressView\(\)\.controlSize\(\.small\)/);
     assert.match(foot, /if run\.offersStop \{\s*LibraryButton\(model: model, words: LibraryWords\.stop\) \{ model\.stopFiles\(\) \}/);
     assert.match(foot, /model\.filesRun == nil \? state\.footNotice : state\.footNoticeWhileWorking/);
-    assert.match(foot, /\.lineLimit\(2\)/);
+    // Both ways the notice is drawn take the model's limit and their own height, or a long reply is cut.
+    assert.equal(foot.match(/\.lineLimit\(state\.footNoticeLines\)\.fixedSize\(horizontal: false, vertical: true\)/g)?.length, 2);
   });
 
   it("logs a files job's name, seconds, code and exit status and nothing else", () => {

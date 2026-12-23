@@ -658,6 +658,10 @@ struct LibraryState {
     /// first note, else nothing.
     var footNotice: String? { saidWords ?? notice ?? list?.notes.first }
 
+    /// The most lines the foot's notice takes: two, and no limit for what was said of her last button. A command's reply is shown
+    /// nowhere else, and a refusal ends with what clears it (design 5.11), so it is never cut.
+    var footNoticeLines: Int? { saidWords == nil ? 2 : nil }
+
     /// The foot's notice under a files job's words: what was said of a button since the job began, or a look that failed, and never
     /// the line's notes, which the job's words stand in front of.
     var footNoticeWhileWorking: String? { saidWords ?? (footFault ? notice : nil) }
