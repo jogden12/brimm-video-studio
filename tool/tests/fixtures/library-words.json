@@ -140,6 +140,7 @@
     "One side says the recording of <name> was deleted from Dropbox: keep that side; a deleted recording is not put back.",
     "The recording of <name> was deleted from Dropbox, and a second copy of it is there. Nothing was changed. A conflict needs Jason: tell him the episode's name.",
     "Move to Trash…",
+    "Delete from Dropbox…",
     "Open “<name>” in HyperFrames",
     "recorded <day>",
     "HyperFrames",
@@ -562,6 +563,7 @@
     "The recording of <name> changed while you were looking. Nothing was deleted. Try again.",
     "Couldn't delete the recording of <name>. It is still in Dropbox.",
     "The recording of <name> couldn't be deleted and is still in Dropbox. Try again. If it says this again, ask Jason.",
-    "No recording of <name> is in Dropbox."
+    "No recording of <name> is in Dropbox.",
+    "Delete from Dropbox…"
   ]
 }

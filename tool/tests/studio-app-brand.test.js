@@ -198,9 +198,9 @@ describe("the library window's type", () => {
     assert.equal((sheet.match(/LibraryFont\.heading\b/g) ?? []).length, 0, "the Add sheet has no heading");
     assert.equal((sheet.match(/LibraryFont\.name\b/g) ?? []).length, 1, "the Add sheet's title, once");
     assert.match(sheet, /Text\(sheet\.title\)\.font\(LibraryFont\.name\)/);
-    // And the Trash sheet's title, once, and nothing else.
-    assert.equal((trash.match(/LibraryFont\.heading\b/g) ?? []).length, 0, "the Trash sheet has no heading");
-    assert.equal((trash.match(/LibraryFont\.name\b/g) ?? []).length, 1, "the Trash sheet's title, once");
+    // And the title of the sheet Move to Trash… and Delete from Dropbox… ask with, once, and nothing else.
+    assert.equal((trash.match(/LibraryFont\.heading\b/g) ?? []).length, 0, "the files sheet has no heading");
+    assert.equal((trash.match(/LibraryFont\.name\b/g) ?? []).length, 1, "the files sheet's title, once");
     assert.match(trash, /Text\(look\.title\)\.font\(LibraryFont\.name\)/);
   });
 
@@ -210,9 +210,9 @@ describe("the library window's type", () => {
       assert.ok(view.includes(want), want);
     }
     assert.ok(view.includes(".buttonStyle(MainButtonStyle())"), "its Add button is the main one");
-    const trashView = trash.slice(trash.indexOf("struct TrashSheetView"));
+    const trashView = trash.slice(trash.indexOf("struct FilesSheetView"));
     for (const want of [".background(Brand.background)", ".foregroundColor(Brand.text)", ".tint(Brand.primary)", ".buttonStyle(SecondaryButtonStyle())", ".buttonStyle(MainButtonStyle())"]) {
-      assert.ok(trashView.includes(want), `the Trash sheet: ${want}`);
+      assert.ok(trashView.includes(want), `the files sheet: ${want}`);
     }
   });
 

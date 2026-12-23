@@ -498,6 +498,8 @@ describe("the library's words", () => {
       download: WORDS.download, keepCloud: WORDS.keepCloud, copyTo: WORDS.copyTo,
       // The foot's Move to Trash… (plan L4b, Task 12).
       moveToTrash: WORDS.moveToTrash,
+      // The foot's Delete from Dropbox… (plan L4c, Task 5).
+      deleteFromDropbox: WORDS.deleteFromDropbox,
       recordingBack: WORDS.recordingBack(M.name),
       // The Next box of a record that can't be read (plan L1 Task 12; Appendix A's "Ask Jason.").
       askJason: WORDS.askJason,
@@ -750,15 +752,16 @@ describe("a row's details", () => {
     assert.throws(() => fileRow("thumbnail", { place: "here" }));
   });
 
-  it("builds the five jobs only the app runs, with no command and no path in them (plan L4b, Tasks 6 and 12)", () => {
-    assert.deepEqual(FILES_JOBS, ["download", "online", "copy-original", "copy-final", "trash"]);
+  it("builds the six jobs only the app runs, with no command and no path in them (plan L4b, Tasks 6 and 12; plan L4c, Task 5)", () => {
+    assert.deepEqual(FILES_JOBS, ["download", "online", "copy-original", "copy-final", "trash", "dropdelete"]);
     assert.ok(Object.isFrozen(FILES_JOBS));
     assert.deepEqual(FILES_JOBS.map((job) => filesAction(job, ID, "Holiday hours")), [
       { do: "files", label: "Download", job: "download", id: ID, name: "Holiday hours" },
       { do: "files", label: "Keep in the cloud only", job: "online", id: ID, name: "Holiday hours" },
       { do: "files", label: "Copy to…", job: "copy-original", id: ID, name: "Holiday hours" },
       { do: "files", label: "Copy to…", job: "copy-final", id: ID, name: "Holiday hours" },
-      { do: "files", label: "Move to Trash…", job: "trash", id: ID, name: "Holiday hours" }
+      { do: "files", label: "Move to Trash…", job: "trash", id: ID, name: "Holiday hours" },
+      { do: "files", label: "Delete from Dropbox…", job: "dropdelete", id: ID, name: "Holiday hours" }
     ]);
     for (const job of FILES_JOBS) assert.ok(ENGINE.has(filesAction(job, ID, "X").label), job);
     // Any other job throws: a name every object has is no job.

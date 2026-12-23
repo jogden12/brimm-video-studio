@@ -481,9 +481,10 @@ private struct RowReader {
 
     /// A button, or nil: one that runs a command not on the list is refused and noted; one of no kind this window knows is left out.
     /// A files job is taken only where `filesOf` (the row's own id) is given, and only when its job is known and `takes` it, its id is
-    /// that row's, and no `run` or `path` stands beside it: the window makes the command and the request itself. Move to Trash… is
-    /// taken among a row's own actions, a gated row's too; every other job on a file's row of a row that is not gated.
-    mutating func action(_ f: LineFields?, filesOf: String? = nil, takes: (FilesJob) -> Bool = { $0 != .trash }) -> LibraryAction? {
+    /// that row's, and no `run` or `path` stands beside it: the window makes the command and the request itself. Move to Trash… and
+    /// Delete from Dropbox… (the jobs that look first) are taken among a row's own actions, a gated row's too; every other job on a
+    /// file's row of a row that is not gated.
+    mutating func action(_ f: LineFields?, filesOf: String? = nil, takes: (FilesJob) -> Bool = { !$0.looksFirst }) -> LibraryAction? {
         guard let f, let label = f.string("label") else { return nil }
         switch f.string("do") {
         case "run":
@@ -506,7 +507,7 @@ private struct RowReader {
         }
     }
 
-    mutating func actions(_ items: [LineFields]?, filesOf: String? = nil, takes: (FilesJob) -> Bool = { $0 != .trash }) -> [LibraryAction] {
+    mutating func actions(_ items: [LineFields]?, filesOf: String? = nil, takes: (FilesJob) -> Bool = { !$0.looksFirst }) -> [LibraryAction] {
         (items ?? []).compactMap { action($0, filesOf: filesOf, takes: takes) }
     }
 
@@ -519,11 +520,11 @@ private struct RowReader {
         // A gated row shows no Show in Finder: Node sends none, and the window takes none.
         let shows = { (action: LibraryAction) -> Bool in !(gated && action.run?.first == "reveal") }
         let id = f.string("id")
-        // A files job is taken on a file's row of a row that is not gated; Move to Trash… alone among the row's own actions.
+        // A files job is taken on a file's row of a row that is not gated; Move to Trash… and Delete from Dropbox… alone among the row's own actions.
         let filesOf = gated ? nil : id
         // Read in the order `runs` gives, so the refused commands are noted in that order too.
         let button = action(f.fields("button")).flatMap { shows($0) ? $0 : nil }
-        let rowActions = actions(f.list("actions"), filesOf: id, takes: { $0 == .trash }).filter(shows)
+        let rowActions = actions(f.list("actions"), filesOf: id, takes: { $0.looksFirst }).filter(shows)
         var files: [LibraryFile] = []
         for file in f.list("files") ?? [] {
             guard let role = file.string("role"), let words = file.string("words"), let place = file.string("place") else { continue }
