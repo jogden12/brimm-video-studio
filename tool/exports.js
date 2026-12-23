@@ -63,6 +63,10 @@ export function exportNameOf(name) {
     may hold underscores, so it is what comes before the last two. */
 const META_NAME = /^(\S(?:.*\S)?)_(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})\.meta\.json$/;
 
+/** Whether a file straight in a project's renders/ is the record of an export, by its name: what recordsIn reads as one, and what `free` leaves there
+    (free.js), since it is the one way to find an export saved under a name she typed, or in a folder Studio does not look in. */
+export const isExportRecord = (name) => name.endsWith(".meta.json");
+
 /** The name of the record an export leaves in a project's renders/ read: { project, date, time }, `time` to the second, "13:56:40", or null
     when it is not such a name. The second it gives is when the export began (8.1). */
 export function metaNameOf(name) {
@@ -452,7 +456,7 @@ function recordsIn(dir, downloads, zone, exports = null, edit = null) {
   const recorded = [];
   const stale = [];
   const named = new Set();
-  for (const name of names.filter((n) => n.endsWith(".meta.json"))) {
+  for (const name of names.filter(isExportRecord)) {
     const when = metaNameOf(name);
     // A record that cannot be read, or is not a regular file (a pipe, a link, a folder), is none.
     const text = readRegular(join(folder, name));
@@ -472,7 +476,7 @@ function recordsIn(dir, downloads, zone, exports = null, edit = null) {
   }
   const renders = [];
   for (const name of names) {
-    if (name.endsWith(".meta.json") || name.startsWith(".") || !ENDINGS.includes(endingOf(name)) || named.has(resolve(folder, name)) || !isFile(join(folder, name))) continue;
+    if (isExportRecord(name) || name.startsWith(".") || !ENDINGS.includes(endingOf(name)) || named.has(resolve(folder, name)) || !isFile(join(folder, name))) continue;
     const found = statSync(join(folder, name));
     renders.push({ name, dir: folder, bytes: found.size, mtimeMs: found.mtimeMs });
   }

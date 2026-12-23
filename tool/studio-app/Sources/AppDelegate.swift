@@ -302,9 +302,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return quitByRule()
     }
 
-    /// Today's rule for a quit, asked at once when no video is being added, and once adding has ended when one was.
+    /// Today's rule for a quit, asked at once when no video is being added, and once adding has ended when one was. A files job under
+    /// way (Download, Keep in the cloud only, Copy to…) is stopped first, and nothing is asked of it.
     private func quitByRule() -> NSApplication.TerminateReply {
         model.quitAsked()
+        model.endFilesForQuit()
         switch model.quit {
         case .now:
             // A quit already waits for its reply.

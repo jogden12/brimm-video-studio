@@ -10,7 +10,7 @@
 //   viewsOf, countsOf, orderRows, macViewId, macViews   which views a row is in, their counts, the list's order, and each Mac's view (5.1)
 //   dropKey, KINDS, kindWords                           a drop file's key (5.2), and the words of a video's kind
 //   otherMacStage, rowKey                               another Mac's video's stage from its record alone, and a row's key (5.2; plan L1 Task 12)
-//   dayWords, fileRow, REVEAL_ROLES, playAction, revealAction, projectRows, reelKitRows, opsOf   a row's details (5.1 Details, 5.2)
+//   dayWords, fileRow, REVEAL_ROLES, playAction, archiveAction, freeAction, revealAction, FILES_JOBS, filesAction, projectRows, reelKitRows, opsOf   a row's details (5.1 Details, 5.2)
 //   NOTE_PLACES, notesOf                                the line's notes (5.2 Output): the drop folder that cannot be read, the import's finding
 //   OTHER_PLACES                                        the other places, read-only (5.7): their ids and words
 // Everything here is pure: nothing is read or written, and this file never imports edit.js. Every line she reads is Jason's to approve
@@ -421,6 +421,7 @@ export const RUNNABLE = Object.freeze([
   ["reveal", "<id>", "<role>", "--json"],
   ["archive", "<id>", "--json"],
   ["unarchive", "<id>", "--json"],
+  ["free", "<id>", "--json"],
   ["guide", "ops", "--json"],
   ["guide", "drop", "--json"],
   ["library", "fetch", "<key>", "--json"],
@@ -504,11 +505,28 @@ export const playAction = (id, name) => ({ do: "run", label: WORDS.play, run: ["
 /** The foot's Archive (5.11), beside Play, for any video this Mac keeps, a gated one too; its sentence as playAction's. */
 export const archiveAction = (id, name) => ({ do: "run", label: WORDS.archive, run: ["archive", id, "--json"], say: WORDS.talk(name) });
 
+/** The foot's Free up space (5.11), between Play and Archive: `free`, which takes the video made for HyperFrames and what HyperFrames rendered
+    off this Mac (free.js); its sentence as playAction's. Which rows get it is edit.js's to say (mayFree). */
+export const freeAction = (id, name) => ({ do: "run", label: WORDS.free, run: ["free", id, "--json"], say: WORDS.talk(name) });
+
 /** A FILES row's Show in Finder (5.4): `reveal`, which shows Finder the file itself, so the window never holds a path; with Talk to Claude's
     sentence for the video named `name`, as playAction. Only for the roles reveal takes (REVEAL_ROLES); any other throws. */
 export function revealAction(id, role, name) {
   if (!REVEAL_ROLES.includes(role)) throw new Error(`reveal shows no "${role}".`);
   return { do: "run", label: WORDS.showInFinder, run: ["reveal", id, role, "--json"], say: WORDS.talk(name) };
+}
+
+/** The jobs a FILES row offers that only the app runs (5.11): Download and Keep in the cloud only (cloud.js down and online), and Copy to… of the original
+    recording or of the main video of the hand-off (copyout.js copy). */
+export const FILES_JOBS = Object.freeze(["download", "online", "copy-original", "copy-final"]);
+
+/** A FILES row's button for the job `job`, one of FILES_JOBS (any other throws), of the video `id` named `name` (nameOf): { do: "files", label, job, id,
+    name }. It holds no path and no command: the window starts the script for the job and sends it the id alone. An app from before it knows no "files",
+    and shows no button. Which rows get one is edit.js's to say (mayOfferFiles). */
+export function filesAction(job, id, name) {
+  if (!FILES_JOBS.includes(job)) throw new Error(`The library has no job "${job}".`);
+  const label = job === "download" ? WORDS.download : job === "online" ? WORDS.keepCloud : WORDS.copyTo;
+  return { do: "files", label, job, id, name };
 }
 
 const REEL_KEY = /^reel ([1-9]\d*)$/;
@@ -628,7 +646,12 @@ export const WORDS = Object.freeze({
   stopped: (code) => `The work stopped (${code || "an error"}).`,
   play: "Play",
   archive: "Archive",
+  free: "Free up space",
   showInFinder: "Show in Finder",
+  // The jobs a FILES row offers that only the app runs (5.11; plan 2026-12-22 L4b, Task 6; filesAction).
+  download: "Download",
+  keepCloud: "Keep in the cloud only",
+  copyTo: "Copy to…",
   opsNote: (done, of) => `Steps done, as you told the guide: ${done} of ${of}`,
   askJason: "Ask Jason.",
   // What `library fetch` replies when it could not bring a record still arriving down from Dropbox (5.2 "Online-only"; plan L1 Task 13). The

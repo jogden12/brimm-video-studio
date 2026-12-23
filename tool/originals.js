@@ -36,6 +36,12 @@ export const UPLOAD_LOOK_MS = 10 * 60 * 1000;
 
 /** What a command of hers that meets the move's lock says; the rest of the sentence is how to ask again. */
 export const ORIGINALS_RUNNING = "Its recording is being copied into Dropbox.";
+/** What Keep in the cloud only (cloud.js online) holds the episode's lock as. It is no word a person says: what her chat reads of the video meanwhile
+    is atWorkWords. */
+export const KEEPING_COMMAND = "Keep in the cloud only";
+/** The line of a video Studio is still at work on: the library window's (app-only.js FILES_WORDS), and her chat's while the lock is held as
+    KEEPING_COMMAND. */
+export const atWorkWords = (name) => `Studio is still at work on ${name}. Try again when that is done.`;
 /** The notice, posted once, and the guide's line, when the copy in Original files could not be kept whole in Dropbox. */
 export const ORIGINALS_PROBLEM = (name) => `The recording of ${name} stays on this Mac: Dropbox didn't keep its copy whole. Ask Jason.`;
 

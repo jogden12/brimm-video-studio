@@ -1,0 +1,20 @@
+
+not a line
+[1,2]
+{}
+{"event":"done","ok":true,"code":"done","words":"x"}
+{"files":2,"event":"done","ok":true,"code":"done","words":"x"}
+{"files":"1","event":"done","ok":true,"code":"done","words":"x"}
+{"files":1,"event":"started","words":"x"}
+{"files":1,"event":"progress","done":1,"total":2}
+{"files":1,"event":"progress","done":1,"total":2,"words":""}
+{"files":1,"event":"progress","done":1,"total":2,"words":7}
+{"files":1,"event":"done","code":"done","words":"x"}
+{"files":1,"event":"done","ok":"true","code":"done","words":"x"}
+{"files":1,"event":"done","ok":1,"code":"done","words":"x"}
+{"files":1,"event":"done","ok":true,"words":"x"}
+{"files":1,"event":"done","ok":true,"code":"/Users/x/ZZCLIENTZZ.mov","words":"x"}
+{"files":1,"event":"done","ok":true,"code":"","words":"x"}
+{"files":1,"event":"done","ok":true,"code":"done","words":""}
+{"files":1,"ok":true,"code":"done","words":"x"}
+{"files":1,"error":{"code":"stopped","words":"x"}}

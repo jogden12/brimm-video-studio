@@ -508,9 +508,12 @@ describe("the window's words", () => {
     // A look that cannot run, or says nothing the window can read, is said in add.js's own line (Task 14), as add's.
     assert.ok(window.includes("Couldn't look at these videos. Ask Jason."));
     assert.ok(APPROVAL.add.includes("Couldn't look at these videos. Ask Jason."));
-    // Jason approved every L2 line word for word (18 Dec 2026): none of the window's or add's lines is pending again (plan L3, Task 0).
-    for (const line of APPROVAL.pending ?? []) {
-      assert.ok(!APPROVAL.window.includes(line), `"${line}" is no window line`);
+    // L4b's own (plan L4b, Task 1): a files job's Stop, the folder picker's button, and a script that ended with no last line.
+    for (const line of ["Stop", "Copy here", "That didn't finish. Ask Jason."]) assert.ok(window.includes(line), line);
+    // A line that awaits Jason's word is a line of some section, word for word; add's he approved (18 Dec 2026) are not pending again.
+    const sectioned = new Set(Object.entries(APPROVAL).filter(([key]) => key !== "status" && key !== "pending").flatMap(([, section]) => (Array.isArray(section) ? section : Object.values(section))));
+    for (const line of APPROVAL.pending) {
+      assert.ok(sectioned.has(line), `"${line}" is in some section`);
       assert.ok(!APPROVAL.add.includes(line), `"${line}" is no add line`);
     }
     // "Drop videos here" retires the box's old line.
@@ -1165,7 +1168,7 @@ describe("the window's code", () => {
     const literal = [...pictures.matchAll(/appendingPathComponent\("([^"\\]*)"\)/g)].map((m) => m[1]);
     assert.deepEqual([...new Set(literal)].sort(), ["add", "brimm-fake-engine", "library", "library-pictures"]);
     const asked = [...pictures.matchAll(/\b(?:text|word)\((watched|added), "([^"]*)"\)/g)].map((m) => `${m[1]}/${m[2]}`);
-    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "watched/picture", "watched/scenario"]);
+    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "watched/choose", "watched/job", "watched/picture", "watched/scenario"]);
     assert.equal((pictures.match(/contentsOfFile:/g) ?? []).length, 1, "one reader, of a file it names");
     // Its one write is a PNG into library-pictures; it removes, moves, copies and starts nothing.
     assert.equal((pictures.match(/\.write\(to:/g) ?? []).length, 1);
@@ -1188,6 +1191,12 @@ describe("the window's code", () => {
     assert.match(pictures, /model\.choose\(view: "progress"\)/);
     assert.match(pictures, /model\.startAdding\(\)/);
     assert.match(pictures, /model\.\$adds\b/);
+    // A row it is told to choose is chosen, and a job that asks no folder is started on it and drawn once it says a step (plan L4b Task 7).
+    assert.match(pictures, /model\.choose\(key: /);
+    assert.match(pictures, /!job\.needsFolder/);
+    assert.match(pictures, /model\.startFiles\(/);
+    // A job that ends before it says a step is drawn too, with what it said.
+    assert.match(pictures, /model\.\$filesRun\.dropFirst\(\)/);
     assert.match(pictures, /-rows-\\\(appearance\)\.png/);
     // progress drops its paths again while its first Add runs and chooses Add once more, so that its rows picture shows a row add.js
     // has not reached yet and an Add waiting its turn (Jason's L2b answers, 18 Dec 2026).

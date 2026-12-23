@@ -408,12 +408,14 @@ describe("the marks file, written by add.js and the import at once", () => {
 });
 
 describe("the approval list's lines for L2", () => {
-  it("holds L2's lines in the add section, all approved, with none pending again", () => {
-    assert.equal(WORDS.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026");
+  it("holds L2's lines in the add section, all approved, and none of them pending again", () => {
+    assert.equal(WORDS.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026; L4b-1's lines 23 Dec 2026");
     assert.ok(Array.isArray(WORDS.add) && WORDS.add.length > 0, "the list has an add section");
-    assert.deepEqual(Object.keys(WORDS).sort(), ["add", "dropbox", "engine", "pending", "replies", "status", "window"]);
-    // No line awaits his word: he approved L3's own, the dropbox section and the engine's "Poster", on 22 Dec 2026.
-    assert.deepEqual(WORDS.pending, []);
+    assert.deepEqual(Object.keys(WORDS).sort(), ["add", "dropbox", "engine", "files", "pending", "replies", "status", "window"]);
+    // A line that awaits his word (L4b's, until he has approved them: plan L4b, Task 1) is a line of some section, word for word.
+    const sectioned = new Set(Object.entries(WORDS).filter(([key]) => key !== "status" && key !== "pending").flatMap(([, section]) => (Array.isArray(section) ? section : Object.values(section))));
+    for (const line of WORDS.pending) assert.ok(sectioned.has(line), `"${line}" is in some section`);
+    assert.ok(!WORDS.pending.some((line) => WORDS.add.includes(line)), "no add line is pending");
     assert.ok(WORDS.engine.includes("Poster"), "Poster is an engine line");
     assert.equal(WORDS.add.length, 31, "the 31 lines he approved");
     assert.ok(WORDS.add.includes("Already in your library as “<name>”"), "the name in curly quotes (Jason, 18 Dec 2026)");

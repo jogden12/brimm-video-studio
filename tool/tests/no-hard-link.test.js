@@ -1,7 +1,7 @@
 // No hard link out of a gated place (design 2026-10-26, section 9, K1). A hard link to a gated file is the file itself under another
 // name: a link made in BRIMM Video Work, or anywhere a sandboxed command may read, would carry a session's words or a client's
 // video out of the place the open lock holds, under a name no deny rule knows. So brimm-video makes none, but those it makes on
-// purpose, its episode lock's own, held.js's writeNew and add.js's giveName (below). A copy that must take no room is a clone (`cp -c`, clonefile),
+// purpose, its episode lock's own, held.js's writeNew and copy-file.js's giveName (below). A copy that must take no room is a clone (`cp -c`, clonefile),
 // which is a file of its own. This reads the code: every .js, .mjs and .sh under tool/, but the tests.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -17,16 +17,17 @@ const HARD_LINK = [/(?<![A-Za-z0-9_$])linkSync\s*\(/, /(?<![A-Za-z0-9_$])link\(/
 /** held.js writeNew: writeNew makes each mark, note and uuids file whole and new by linking its own temporary file to the name beside
     it; both are in Application Support/BRIMM Video/held, a gated place out of the sandbox's reach; both ends are brimm-video's own
     records, the temporary name is removed at once, and nothing leaves a gated place. Allowed by Jason, 26 Oct. */
-/** add.js giveName: add.js puts its own finished copy in the drop folder (Jason, 18 Dec 2026). The copy, whole in add.js's own half-made
-    folder inside the drop folder, is linked to its free name beside it, which link(2) refuses when a file Finder moved in has taken the name
-    (a rename would write over it); its name in the half-made folder is then taken away. Both ends are in the drop folder, on its one disk;
-    nothing leaves a gated place. */
+/** copy-file.js giveName: add.js puts its own finished copy in the drop folder (Jason, 18 Dec 2026), and copyout.js its copy in the folder she
+    picked for Copy to… (Jason, 23 Dec 2026). The copy, whole in a half-made folder of Studio's own inside that folder, is linked to its free name
+    beside it, which link(2) refuses when a file Finder moved in has taken the name (a rename would write over it); its name in the half-made folder
+    is then taken away. Both ends are in that one folder, on its one disk; copyout.js never copies a private video, so nothing leaves a gated
+    place. */
 const ALLOWED_LINKS = [
   ["detached.js", "linkSync(mine, lock);"],
   ["detached.js", "linkSync(mine, guard);"],
   ["held.js", "linkSync(temporary, join(folder, name));"],
-  // add.js puts its own finished copy in the drop folder (Jason, 18 Dec 2026).
-  ["add.js", "linkSync(temp, free);"]
+  // add.js puts its own finished copy in the drop folder (Jason, 18 Dec 2026), and copyout.js in the folder she picked (Jason, 23 Dec 2026).
+  ["copy-file.js", "linkSync(temp, free);"]
 ];
 
 /** tool/, the folder this test's folder is in. */
@@ -50,10 +51,10 @@ function scripts(dir = TOOL, kinds = /\.(?:js|mjs|sh)$/) {
 const MORE_LINKS = [/\bcp\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*l/, /["'](?:\/bin\/)?cp["']\s*,\s*\[[^\]]*["']-[A-Za-z]*l[A-Za-z]*["']/, /\/bin\/link\b/, /\brsync\b.*(?:\s-[A-Za-z]*H|--hard-links|--link-dest)/, /\bpax\b.*\s-[A-Za-z]*l/, /\blinkItem\s*\(/, /\.link\s*\(/];
 const SHELL_LINKS = [/(?:^|[;&|(`])\s*(?:\/bin\/)?(?:link|ln)\s+(?!-s)/];
 /** An import of fs's link or linkSync, under its own name or another: detached.js takes linkSync for the episode lock, held.js for
-    writeNew (its reason is with ALLOWED_LINKS above; allowed by Jason, 26 Oct), and add.js for giveName (Jason, 18 Dec 2026), and no other
-    file does. */
+    writeNew (its reason is with ALLOWED_LINKS above; allowed by Jason, 26 Oct), and copy-file.js for giveName (Jason, 18 and 23 Dec 2026), and
+    no other file does. */
 const FS_LINK = /\{[^}]*\blink(?:Sync)?\b[^}]*\}\s*from\s*["'](?:node:)?fs(?:\/promises)?["']/;
-const FS_LINK_ALLOWED = ["add.js", "detached.js", "held.js"];
+const FS_LINK_ALLOWED = ["copy-file.js", "detached.js", "held.js"];
 
 describe("no hard link out of a gated place", () => {
   it("knows the other ways macOS makes a hard link, in code and in a shell script", () => {
