@@ -1,5 +1,5 @@
 // What the scripts only the app runs share (spec 2026-12-16-library-window-design 5.11; plan 2026-12-22-library-window-l4b, Task 2): cloud.js and
-// copyout.js, and from L4b-2 trash.js, which the library window starts as it starts add.js. Here are the entry point they share and how it is kept
+// copyout.js and trash.js, which the library window starts as it starts add.js. Here are the entry point they share and how it is kept
 // from her chat (appMain), the one video a request names (videoOf), when that video may be used (mayUse), whether a check of it is still owed on this
 // Mac (pendingState), and every line they can say (FILES_WORDS).
 //
@@ -64,6 +64,33 @@ export const FILES_WORDS = Object.freeze({
     room: (name) => `There isn't room there for ${name}. Nothing was copied.`,
     failed: (name) => `Couldn't copy ${name}. Nothing was left behind.`,
     stopped: "Stopped. Nothing was left behind."
+  }),
+  // Move to Trash…: trash.js look and take. `size` is a size as the library writes one (kinds.js sizeText).
+  trash: Object.freeze({
+    title: (name) => `Move ${name} to the Trash?`,
+    button: "Move to Trash",
+    these: "These go to the Trash:",
+    copy: (size) => `The copy for HyperFrames, ${size}`,
+    recording: (size) => `The recording, ${size}. Its original stays in Dropbox.`,
+    rough: (size) => `The rough cut, ${size}`,
+    words: (size) => `Claude's working files, ${size}`,
+    stays: "The record and the original in Dropbox stay.",
+    "stays-final": "The record, the final video and the original in Dropbox stay.",
+    "stays-handoff": "The record, the hand-off and the original in Dropbox stay.",
+    projects: "Its HyperFrames projects stay too.",
+    "reel-kit": "Its Reel Kit edits stay too.",
+    captions: "Its captions and Claude's notes stay on this Mac.",
+    warning: "To edit it again, you would need these files back from the Trash.",
+    done: (name, size) => `${name}: ${size} moved to the Trash. Empty the Trash to get the room back.`,
+    nothing: (name) => `There is nothing of ${name} to move to the Trash on this Mac.`,
+    "only-copy": (name) => `The only copy of the recording of ${name} may be on this Mac, so nothing was moved.`,
+    open: "Quit HyperFrames first, then try again. Nothing was moved.",
+    "cant-tell": "Studio can't tell whether HyperFrames is open. Quit it if it is, then try again. Nothing was moved.",
+    changed: (name) => `The files of ${name} changed while you were looking. Nothing was moved. Try again.`,
+    refused: (name) => `The Trash wouldn't take the files of ${name}. They are where they were.`,
+    partial: (name) => `Something went wrong with the files of ${name}. Ask Jason.`,
+    /** The folder the files go into, in the Trash: `n` from 2 when the names before it are taken. */
+    folder: (name, n = 1) => `${name}, from BRIMM Video Studio${n === 1 ? "" : ` ${n}`}`
   }),
   "at-work": atWorkWords,
   missing: (name) => `That file of ${name} isn't where Studio left it. Ask Jason.`,

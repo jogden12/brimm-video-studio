@@ -203,7 +203,7 @@ private struct SquareMark: View {
 
 /// A button of the sheet's: its words in capitals, as the window's are, in whatever style the sheet gives it, and its own words for
 /// VoiceOver.
-private struct SheetButton: View {
+struct SheetButton: View {
     let words: String
     let act: () -> Void
 

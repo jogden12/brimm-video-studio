@@ -131,7 +131,7 @@ async function down({ ctx, request, tell, stop, deps }) {
 
 /** Dropbox's two helpers, as originals.js asks them, unless a test gives others (`deps.uploaded`, `deps.onlineOnly`): brimm-uploaded and
     brimm-online-only beside node, or their .swift files where Xcode's command line tools are (unedited.js findPrograms). */
-function dropboxHelpers(deps) {
+export function dropboxHelpers(deps) {
   let found = null;
   const tools = () => (found ??= deps.tools || findPrograms());
   return {

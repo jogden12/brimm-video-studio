@@ -149,7 +149,7 @@ describe("the stage table", () => {
   });
 
   it("uses only words in the approval list", () => {
-    assert.equal(APPROVAL.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026; L4b-1's lines 23 Dec 2026");
+    assert.equal(APPROVAL.status, "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026; L4b-1's lines 23 Dec 2026; L4b-2's lines 23 Dec 2026");
     assert.ok(Array.isArray(APPROVAL.window));
     // A line awaiting his word (plan L3, Task 0) is a line of some section, word for word, marker in place: L4b's, until he has approved them (plan L4b, Task 1).
     assert.ok(Array.isArray(APPROVAL.pending));
@@ -328,6 +328,9 @@ describe("places and roles", () => {
     assert.equal(placeOf("other"), "On another Mac");
     assert.equal(placeOf("missing"), "Missing");
     assert.equal(placeOf("arriving"), "Arriving from Dropbox…");
+    // A file she moved to the Trash (plan L4b, Task 9): its line waits for Jason's word.
+    assert.equal(placeOf("trash"), "In the Trash");
+    assert.ok(ENGINE.has("In the Trash"), "In the Trash is in the approval list");
     assert.throws(() => placeOf("nowhere"), /nowhere/);
   });
 
@@ -491,6 +494,8 @@ describe("the library's words", () => {
       play: WORDS.play, archive: WORDS.archive, free: WORDS.free, showInFinder: WORDS.showInFinder, opsNote: WORDS.opsNote(M.n, M.n),
       // The words of the jobs only the app runs (plan L4b, Task 6).
       download: WORDS.download, keepCloud: WORDS.keepCloud, copyTo: WORDS.copyTo,
+      // The foot's Move to Trash… (plan L4b, Task 12).
+      moveToTrash: WORDS.moveToTrash,
       // The Next box of a record that can't be read (plan L1 Task 12; Appendix A's "Ask Jason.").
       askJason: WORDS.askJason,
       // What `library fetch` replies when it could not bring a record down (plan L1 Task 13; Appendix A).
@@ -742,18 +747,19 @@ describe("a row's details", () => {
     assert.throws(() => fileRow("thumbnail", { place: "here" }));
   });
 
-  it("builds the four jobs only the app runs, with no command and no path in them (plan L4b, Task 6)", () => {
-    assert.deepEqual(FILES_JOBS, ["download", "online", "copy-original", "copy-final"]);
+  it("builds the five jobs only the app runs, with no command and no path in them (plan L4b, Tasks 6 and 12)", () => {
+    assert.deepEqual(FILES_JOBS, ["download", "online", "copy-original", "copy-final", "trash"]);
     assert.ok(Object.isFrozen(FILES_JOBS));
     assert.deepEqual(FILES_JOBS.map((job) => filesAction(job, ID, "Holiday hours")), [
       { do: "files", label: "Download", job: "download", id: ID, name: "Holiday hours" },
       { do: "files", label: "Keep in the cloud only", job: "online", id: ID, name: "Holiday hours" },
       { do: "files", label: "Copy to…", job: "copy-original", id: ID, name: "Holiday hours" },
-      { do: "files", label: "Copy to…", job: "copy-final", id: ID, name: "Holiday hours" }
+      { do: "files", label: "Copy to…", job: "copy-final", id: ID, name: "Holiday hours" },
+      { do: "files", label: "Move to Trash…", job: "trash", id: ID, name: "Holiday hours" }
     ]);
     for (const job of FILES_JOBS) assert.ok(ENGINE.has(filesAction(job, ID, "X").label), job);
-    // Any other job throws: the Trash is not one of these yet, and a name every object has is no job.
-    for (const job of ["trash", "copy", "toString", "", undefined]) assert.throws(() => filesAction(job, ID, "X"), String(job));
+    // Any other job throws: a name every object has is no job.
+    for (const job of ["copy", "toString", "", undefined]) assert.throws(() => filesAction(job, ID, "X"), String(job));
   });
 
   it("plays through which --copy-only, and shows in Finder only the roles reveal takes", () => {

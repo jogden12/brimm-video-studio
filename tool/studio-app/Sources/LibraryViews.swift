@@ -30,6 +30,10 @@ struct LibraryPage: View {
             }
             Rectangle().fill(Brand.line).frame(height: 1)
             LibraryFoot(model: model)
+                // Move to Trash…'s sheet (design 5.11), on the foot since the window's own sheet is the Add sheet's.
+                .sheet(isPresented: Binding(get: { model.trashSheet != nil }, set: { if !$0 { model.cancelTrash() } })) {
+                    TrashSheetView(model: model)
+                }
         }
         .font(LibraryFont.ui)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -583,7 +587,7 @@ struct LibraryDetails: View {
                     if !row.actions.isEmpty {
                         WrappedButtons {
                             ForEach(Array(row.actions.enumerated()), id: \.offset) { _, action in
-                                LibraryButton(model: model, words: action.label) { model.run(action, on: row) }
+                                LibraryButton(model: model, words: action.label, off: action.isFiles && !model.filesMayStartNow) { model.run(action, on: row) }
                             }
                         }
                     }
@@ -685,7 +689,7 @@ private struct FilesTable: View {
                     if !file.actions.isEmpty {
                         WrappedButtons {
                             ForEach(Array(file.actions.enumerated()), id: \.offset) { _, action in
-                                LibraryButton(model: model, words: action.label, off: action.isFiles && model.filesRun != nil) {
+                                LibraryButton(model: model, words: action.label, off: action.isFiles && !model.filesMayStartNow) {
                                     model.run(action, on: row)
                                 }
                             }
@@ -731,6 +735,8 @@ struct LibraryFoot: View {
                             LibraryButton(model: model, words: LibraryWords.stop) { model.stopFiles() }
                         }
                     }
+                } else if model.trashLooking {
+                    ProgressView().controlSize(.small)
                 }
                 if let notice = model.filesRun == nil ? state.footNotice : state.footNoticeWhileWorking {
                     if state.footFault {

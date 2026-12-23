@@ -566,6 +566,9 @@ describe("free: Sallie's chat does not run it", () => {
       assert.ok(text.includes('Freeing space: "Do it in the library window: choose the video, then Free up space."'), name);
       assert.ok(text.includes('- Checking the setup: "That isn\'t ready yet; ask Jason."'), name);
       assert.doesNotMatch(text, /freeing space: "That isn't ready yet/i, name);
+      // So is the Trash (plan L4b, Task 13): the chat never runs trash.js.
+      assert.ok(text.includes('The Trash: "Do it in the library window: choose the video, then Move to Trash…."'), name);
+      assert.doesNotMatch(text, /trash\.js|`trash[ `]/, `${name} runs trash`);
       // Archiving is done in the library window (plan L4a), never by the chat.
       assert.ok(text.includes('Archiving a video: "Archive it in the library window: choose the video, then Archive."'), name);
       assert.doesNotMatch(text, /edit\.js (un)?archive\b|`(un)?archive[ `]/, `${name} runs archive`);

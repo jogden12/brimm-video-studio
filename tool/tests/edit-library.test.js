@@ -26,7 +26,8 @@ import { writeStatusIn } from "../importing.js";
 import { downloadsFolder, episodeFilesFolder, episodeWork, importingFolder, statusFileName, workFolder, writtenFile } from "../settings.js";
 import { ORIGINALS_FOLDER } from "../where.js";
 import { writeUpkeep } from "../upkeep-record.js";
-import { workCopyLockOf } from "../workcopy.js";
+import { noteTrashed, trashNoteFile } from "../trash-note.js";
+import { workCopyKey, workCopyLockOf, workCopyPaths } from "../workcopy.js";
 import { setup, episodeAs, otherMac } from "./episodes.js";
 import { idOf, manyVideos, snapshotOf, timeGuidePass, timeLibrary } from "./library-world.js";
 import { watched } from "./watched-fs.js";
@@ -1009,6 +1010,79 @@ describe("library: a row's details", () => {
     t.done();
   });
 
+  it("reads In the Trash for a file the note names whose own file is not on this Mac, and the real place for one that is back (plan L4b, Task 9)", async () => {
+    const t = setup(); manyVideos(t, 3);
+    /** A video of this Mac's with a recording, words and a copy for HyperFrames, each a file here. Gives it, with `put` and `take` for the three. */
+    const made = (id, text, over = {}) => {
+      const file = `${text}.mov`;
+      const found = keptVideo(t, id, text, { over: { files: { [file]: 300, [`${text}.srt`]: 40, [`${ORIGINALS_FOLDER}/${file}`]: 300 }, ...over } });
+      const own = join(episodeFilesFolder(t.home, found.name), file);
+      // A whole second, so the copy's key, made of the recording's size and time, stays the same when the recording is put back.
+      const when = new Date("2026-12-14T15:00:00Z");
+      const copy = workCopyPaths(t.home, found.name, workCopyKey({ bytes: 300, mtimeMs: when.getTime() }));
+      mkdirSync(copy.dir, { recursive: true });
+      const paths = [own, join(episodeFilesFolder(t.home, found.name), `${text}.srt`), copy.video, copy.facts];
+      const put = () => {
+        writeFileSync(own, "v".repeat(300));
+        utimesSync(own, when, when);
+        writeFileSync(paths[1], "c".repeat(40));
+        writeFileSync(copy.video, "w".repeat(20));
+        writeFileSync(copy.facts, "{}");
+      };
+      put();
+      return { ...found, put, take: () => paths.forEach((path) => rmSync(path, { force: true })) };
+    };
+    const one = made("e-20261214-c90001", "Trashed");
+    const gated = made("e-20261214-c90002", "ZZCLIENTZZ call", { ...SESSION, name: { text: "ZZCLIENTZZ call", placeholder: false } });
+    const away = made("e-20261214-c90003", "There", { local: { on: "Sallie's laptop", original: { file: "There.mov", bytes: 300, mtimeMs: 1 } } });
+    const rows = async () => rowsById((await libraryOn(t)).line);
+    const filesOf = (row) => Object.fromEntries(row.files.map((file) => [file.role, [file.place, file.where, file.bytes]]));
+    const HERE = { recording: ["here", "This Mac", 300], copy: ["here", "This Mac", 20], words: ["here", "This Mac", 40] };
+    const TRASHED = ["trash", "In the Trash", null];
+    const three = (row) => { const files = filesOf(row); return { recording: files.recording, copy: files.copy, words: files.words }; };
+    const both3 = [one, gated];
+    let byId = await rows();
+    for (const video of both3) assert.deepEqual(three(byId[video.id]), HERE, byId[video.id].name);
+    // Noted, but every file still here: each shows where it is.
+    for (const video of [...both3, away]) noteTrashed(t.home, video.id, ["recording", "copy", "words"], "2026-12-23T10:00:00-05:00");
+    byId = await rows();
+    for (const video of both3) assert.deepEqual(three(byId[video.id]), HERE, byId[video.id].name);
+    assert.equal(byId[gated.id].gated, true);
+    // Gone and noted.
+    for (const video of both3) video.take();
+    const before = both(t);
+    byId = await rows();
+    assert.deepEqual(both(t), before, "nothing is written");
+    for (const video of both3) {
+      const row = byId[video.id];
+      assert.deepEqual(three(row), { recording: TRASHED, copy: TRASHED, words: TRASHED }, row.name);
+      assert.deepEqual(row.files.filter((file) => file.place === "trash").flatMap((file) => file.actions), [], row.name);
+      assert.doesNotMatch(row.line, /undefined|Missing|In the Trash|^ · | · $| ·  · /, row.name);
+      // Its original in Dropbox still plays it, and its row there is as ever.
+      assert.deepEqual([filesOf(row).original, row.actions[0]], [["dropbox", "Dropbox", 300], PLAY(row)], row.name);
+    }
+    // Another Mac's row asks nothing of the note.
+    const there = byId[away.id];
+    assert.deepEqual([filesOf(there).recording.slice(0, 2), filesOf(there).copy], [["other", "On Sallie's laptop"], undefined]);
+    // A garbled note changes nothing: the recording is the original in Dropbox, the words are Missing, and there is no copy row.
+    const note = readFileSync(trashNoteFile(t.home), "utf8");
+    writeFileSync(trashNoteFile(t.home), note.slice(0, 40));
+    byId = await rows();
+    const IN_DROPBOX = ["dropbox", "Dropbox", 300];
+    assert.deepEqual(three(byId[one.id]), { recording: IN_DROPBOX, copy: undefined, words: ["missing", "Missing", null] });
+    // Only the roles the note names read so.
+    rmSync(trashNoteFile(t.home));
+    noteTrashed(t.home, one.id, ["copy"], "2026-12-23T11:00:00-05:00");
+    byId = await rows();
+    assert.deepEqual(three(byId[one.id]), { recording: IN_DROPBOX, copy: TRASHED, words: ["missing", "Missing", null] });
+    // Put back by hand: its real place again, whatever the note says.
+    writeFileSync(trashNoteFile(t.home), note);
+    one.put();
+    byId = await rows();
+    assert.deepEqual(three(byId[one.id]), HERE);
+    t.done();
+  });
+
   it("offers Download or Keep in the cloud only on the Original row, and Copy to… on one row of each video (plan L4b, Task 6)", async () => {
     const t = setup(); manyVideos(t, 3);
     const archived = { archived: { at: "2026-12-15T10:00:00-05:00" } };
@@ -1048,18 +1122,20 @@ describe("library: a row's details", () => {
     assert.deepEqual([byRole(row(unlisted)).original, byRole(row(unlisted)).recording], [undefined, [SHOW(row(unlisted), "recording"), COPY(row(unlisted))]]);
     assert.deepEqual([byRole(row(unlistedGone)).original, byRole(row(unlistedGone)).recording], [undefined, []]);
     assert.deepEqual([byRole(row(lost)).original, byRole(row(lost)).recording], [[], [SHOW(row(lost), "recording")]]);
-    // Only the Original, Recording and Final rows offer a job, and every job is exactly its five keys, as library.js builds it.
+    // Only the Original, Recording and Final rows offer a job, and the foot Move to Trash… alone (Task 12); every job is exactly its five keys, as
+    // library.js builds it.
     let jobs = 0;
     for (const video of line.videos) {
       for (const { at, action } of actionsOf(video).filter(({ action }) => action.do === "files")) {
-        assert.ok(["files original", "files recording", "files final"].includes(at), `${video.name}, ${at}`);
+        assert.ok(at === "actions" ? action.job === "trash" : ["files original", "files recording", "files final"].includes(at) && action.job !== "trash", `${video.name}, ${at}`);
         assert.deepEqual(Object.keys(action), ["do", "label", "job", "id", "name"], `${video.name}, ${at}`);
         assert.deepEqual(action, filesAction(action.job, video.id, video.name), `${video.name}, ${at}`);
         assert.ok(FILES_JOBS.includes(action.job) && APPROVAL.has(action.label), `${video.name}, ${at}: ${action.label}`);
         jobs += 1;
       }
     }
-    assert.equal(jobs, 14);
+    // Fourteen on the files' rows, and one Move to Trash…, on the one archived video with a file here (Put away whole).
+    assert.equal(jobs, 15);
     t.done();
   });
 
@@ -1879,6 +1955,108 @@ describe("library: where Archive is offered", () => {
     assert.deepEqual(await pressed(t), [true, true]);
     assert.equal(typeof readEpisode(found.folder).record.archived.at, "string");
     t.done();
+  });
+});
+
+// Move to Trash… (plan L4b, Task 12): the last button of the foot, offered from the record alone, on a video with a file on this Mac it could take.
+describe("library: where Move to Trash… is offered", () => {
+  const TRASH = (video) => ({ do: "files", label: "Move to Trash…", job: "trash", id: video.id, name: video.name });
+  const AT = "2026-12-15T10:00:00-05:00";
+  const ARCHIVED = { archived: { at: AT } };
+  const SESSION_HERE = { ...SESSION, local: { on: MAC }, video: { file: "s.mov", bytes: 300, seconds: 60, recorded: "2026-12-14", recordedFrom: "video" }, imported: { on: MAC, at: AT }, files: { "s.mov": 300 }, version: 6 };
+  const staging = (t, found) => mkdirSync(join(episodeWork(t.home, found.name), ".brimm-trash"), { recursive: true });
+  /** A video laid by `lay`, and its row: whether the foot has the button, which, when it is there, is the last of the foot's actions. */
+  const offered = async (lay) => {
+    const t = setup();
+    const found = lay(t);
+    const before = both(t);
+    const row = (await libraryOn(t)).line.videos.find((video) => video.id === found.id);
+    assert.deepEqual(both(t), before, "nothing is written");
+    const jobs = row.actions.filter((action) => action.job === "trash");
+    if (jobs.length) assert.deepEqual(row.actions.at(-1), TRASH(row), row.name);
+    assert.deepEqual(row.files.flatMap((file) => file.actions.filter((action) => action.job === "trash")), [], "no file's row");
+    t.done();
+    return jobs.length === 1;
+  };
+  const video = (id, over = {}, opts = {}) => (t) => {
+    const found = keptVideo(t, id, "Offer", { over: over.over, ...opts });
+    over.then?.(t, found);
+    return found;
+  };
+  const session = (over = {}, { here = true, then } = {}) => (t) => {
+    const found = episodeAs(t, { id: "e-20261214-a1b2c3", name: `2026-12-14 Session (${MAC})`, record: { ...SESSION_HERE, ...over } });
+    if (here) {
+      const own = join(episodeFilesFolder(t.home, found.name), "s.mov");
+      mkdirSync(dirname(own), { recursive: true });
+      writeFileSync(own, "v".repeat(300));
+    }
+    then?.(t, found);
+    return { ...found, id: "e-20261214-a1b2c3" };
+  };
+
+  it("is on an archived video, a handed-off one, an archived session and an archived one left alone, with a file here", async () => {
+    const left = { kind: null, answer: { state: "not for brimm-video", guess: null, seen: "", came: null, match: null }, label: `Video of 14 Dec, 10:00 (${MAC})` };
+    const got = {
+      archived: await offered(video("e-20261214-a40001", { over: ARCHIVED })),
+      "handed off": await offered(video("e-20261214-a40002", { over: { finished: handedOff("Offer", ["main"]).finished } })),
+      "archived, with only its words here": await offered(video("e-20261214-a40003", { over: { ...ARCHIVED, files: { "Offer.mov": 300, "Offer.srt": 3 } }, then: (t, found) => {
+        mkdirSync(episodeFilesFolder(t.home, found.name), { recursive: true });
+        writeFileSync(join(episodeFilesFolder(t.home, found.name), "Offer.srt"), "one");
+      } }, { mac: false })),
+      "archived session": await offered(session(ARCHIVED)),
+      "archived, left alone": await offered(video("e-20261214-a40004", { over: { ...left, ...ARCHIVED } }))
+    };
+    assert.deepEqual(got, Object.fromEntries(Object.keys(got).map((what) => [what, true])));
+  });
+
+  it("is on one whose files are all on their way to the Trash, archived or not, so that a press puts them back", async () => {
+    const got = {
+      "archived": await offered(video("e-20261214-a40005", { over: ARCHIVED, then: staging }, { mac: false })),
+      "not archived, not handed off": await offered(video("e-20261214-a40006", { then: staging }, { mac: false })),
+      "a session, not archived": await offered(session({}, { here: false, then: staging }))
+    };
+    assert.deepEqual(got, Object.fromEntries(Object.keys(got).map((what) => [what, true])));
+  });
+
+  it("is not offered for the project's own copy of the video, which the Trash never takes, but is for a working copy or a rough cut alone", async () => {
+    // Handed off, the recording released, and the main project whole: its media/recording.mp4 is what the Copy row names.
+    const at = "2026-12-15T10:00:00-05:00";
+    const project = { key: "main", name: "Offer main", madeAt: at, on: MAC, from: { file: "Offer.mov", bytes: 300, modified: at }, workingCopy: { bytes: 16, seconds: 60, fps: 30 }, opened: [at], handover: false, fromSuggestion: null, state: "opened" };
+    const over = { finished: handedOff("Offer", ["main"]).finished, app: { toolchain: PIN.version, projects: [project] } };
+    const released = (then) => video("e-20261214-a40013", { over, then: (t, found) => {
+      const work = episodeWork(t.home, found.name);
+      mkdirSync(join(work, "Offer main", "media"), { recursive: true });
+      writeFileSync(join(work, "Offer main", "media", "recording.mp4"), "the project's own");
+      mkdirSync(join(work, "working copy"), { recursive: true });
+      mkdirSync(join(work, "renders"), { recursive: true });
+      then?.(work);
+    } }, { mac: false });
+    const got = {
+      "both folders empty": await offered(released()),
+      "files the Trash does not take": await offered(released((work) => {
+        writeFileSync(join(work, "renders", "Offer – version 1.mp4"), "hers");
+        writeFileSync(join(work, "working copy", "1-2.part"), "half");
+        mkdirSync(join(work, "working copy", "3-4.mp4"));
+        symlinkSync(join(work, "Offer main", "media", "recording.mp4"), join(work, "working copy", "5-6.mp4"));
+      })),
+      "a rough cut": await offered(released((work) => writeFileSync(join(work, "renders", "Offer – version 0.mp4"), "rough"))),
+      "a working copy": await offered(released((work) => writeFileSync(join(work, "working copy", "300-1.mp4"), "copy")))
+    };
+    assert.deepEqual(got, { "both folders empty": false, "files the Trash does not take": false, "a rough cut": true, "a working copy": true });
+  });
+
+  it("is on no other video", async () => {
+    const got = {
+      "neither archived nor handed off": await offered(video("e-20261214-a40007")),
+      "a session not archived": await offered(session()),
+      "a session archived with nothing here": await offered(session(ARCHIVED, { here: false })),
+      "archived with nothing here": await offered(video("e-20261214-a40008", { over: ARCHIVED }, { mac: false })),
+      "archived, nothing here and no .brimm-trash": await offered(video("e-20261214-a40009", { over: ARCHIVED }, { mac: false })),
+      "kept on the other Mac": await offered(video("e-20261214-a40010", { over: { ...ARCHIVED, local: { on: LAPTOP } } })),
+      "its record in two copies": await offered(video("e-20261214-a40011", { over: ARCHIVED, then: (t, found) => writeFileSync(join(found.folder, "record", `0001 (${LAPTOP}'s conflicted copy 2026-12-16).json`), readFileSync(recordFile(found.folder, 1))) })),
+      "its id held by two folders": await offered(video("e-20261214-a40012", { over: ARCHIVED, then: (t) => episodeAs(t, { id: "e-20261214-a40012", name: "2026-12-14 Offer copy (Mac Studio)", record: { ...ARCHIVED, version: 6, imported: { on: MAC, at: AT }, local: { on: MAC }, files: {} } }) }))
+    };
+    assert.deepEqual(got, Object.fromEntries(Object.keys(got).map((what) => [what, false])));
   });
 });
 

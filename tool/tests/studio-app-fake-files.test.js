@@ -1,4 +1,4 @@
-// The stand-ins for cloud.js and copyout.js, tool/studio-app/dev/fake-cloud.mjs and fake-copyout.mjs, which a --fake-engine build puts in
+// The stand-ins for cloud.js, copyout.js and trash.js, tool/studio-app/dev/fake-cloud.mjs, fake-copyout.mjs and fake-trash.mjs, which a --fake-engine build puts in
 // place of those scripts so that the window's files jobs can be looked at (design 5.11, plan L4b Task 7). Their lines are held to the real
 // scripts': the shape app-only.js prints, the words of FILES_WORDS and the approval list, and each script's codes. Each run is started with
 // the test's own node and a temp folder as TMPDIR, so it reads its scenario from that folder and writes nothing outside it.
@@ -14,6 +14,7 @@ import { check, noChecker } from "./studio-app-check.js";
 
 const DEV = fileURLToPath(new URL("../studio-app/dev/", import.meta.url));
 const SCRIPTS = { down: join(DEV, "fake-cloud.mjs"), online: join(DEV, "fake-cloud.mjs"), copy: join(DEV, "fake-copyout.mjs") };
+const TRASH = join(DEV, "fake-trash.mjs");
 const LIBRARY = join(DEV, "fake-library.mjs");
 const APPROVAL = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
 const SCENARIOS = ["done", "progress", "failed"];
@@ -222,5 +223,64 @@ describe("the stand-ins for cloud.js and copyout.js", () => {
       assert.equal(read.status, 0, read.stderr);
       assert.deepEqual(read.json.map((line) => line?.words), r.lines.map((line) => line.words), verb);
     }
+  });
+});
+
+describe("the stand-in for trash.js", () => {
+  const SESSION = "s20261118-1000-k5";
+  const VIDEO = "v20261120-0900-a9";
+  /** Runs the stand-in's `verb` with `request`: its status, stdout's one line read, and the temp folder. */
+  const trash = (scenario, verb, request) => {
+    const temp = tempWith(scenario);
+    const r = spawnSync(process.execPath, [TRASH, verb], { env: { ...process.env, TMPDIR: temp }, input: `${JSON.stringify(request)}\n`, encoding: "utf8", timeout: 20000 });
+    return { status: r.status, stderr: r.stderr, line: JSON.parse(r.stdout.trim().split("\n").at(-1)), lines: r.stdout.trim().split("\n").length, temp };
+  };
+  const listed = (words) => [...APPROVAL.files.map((one) => new RegExp(`^${one.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("<name>", ".+").replace("<size>", "[\\d.]+ (bytes|KB|MB|GB|TB)").replace("<n>", "\\d+")}$`))].some((re) => re.test(words));
+
+  it("imports only node's own modules", () => {
+    const named = [...readFileSync(TRASH, "utf8").matchAll(/\bfrom\s+["']([^"']+)["']|^\s*import\s+["']([^"']+)["']/gm)].map((m) => m[1] ?? m[2]);
+    assert.ok(named.length > 0 && named.every((name) => name.startsWith("node:")), named.join());
+  });
+
+  it("answers look with trash.js's words for all four kinds of file, or for a session by its label alone, and take with its done line", () => {
+    for (const [scenario, id, name, items] of [["trash", VIDEO, "Autumn promo", 4], ["trash-session", SESSION, "Session, 2026-11-18", 2]]) {
+      const r = trash(scenario, "look", { id });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.lines, 1);
+      const look = r.line;
+      assert.deepEqual(Object.keys(look), ["files", "title", "list", "stays", "warning", "button", "keys"]);
+      assert.equal(look.files, 1);
+      assert.equal(look.title, FILES_WORDS.trash.title(name));
+      assert.equal(look.button, FILES_WORDS.trash.button);
+      assert.equal(look.list[0], FILES_WORDS.trash.these);
+      assert.equal(look.list.length, items + 1);
+      for (const line of [...look.list, look.warning]) assert.ok(listed(line), `not in files: ${line}`);
+      for (const sentence of look.stays.split(/(?<=\.) /)) assert.ok(listed(sentence), `not in files: ${sentence}`);
+      assert.ok(look.keys.length > 0 && look.keys.every((key) => /^[0-9a-f]+$/.test(key)));
+      const took = trash(scenario, "take", { id, keys: look.keys });
+      assert.deepEqual(Object.keys(took.line), ["files", "event", "ok", "code", "words"]);
+      assert.deepEqual([took.status, took.line.ok, took.line.code], [0, true, "done"]);
+      assert.ok(took.line.words.startsWith(`${name}: `) && listed(took.line.words), took.line.words);
+      const logged = readFileSync(join(took.temp, "brimm-fake-engine", "library-ran", "ran.jsonl"), "utf8");
+      assert.deepEqual(JSON.parse(logged), { argv: ["take"], request: { id, keys: look.keys } });
+      assert.equal(logged.includes("/"), false);
+    }
+  });
+
+  it("takes trash for no scenario, and ends 2 for another verb and 1 for a line that is no request", () => {
+    assert.equal(trash(undefined, "look", { id: VIDEO }).line.list.length, 5);
+    assert.equal(trash("done", "look", { id: VIDEO }).line.list.length, 5);
+    for (const [argv, input, status] of [[["sweep"], "", 2], [["look"], "not a request\n", 1], [["take"], `{"id":"${VIDEO}"}\n`, 1]]) {
+      const r = spawnSync(process.execPath, [TRASH, ...argv], { env: { ...process.env, TMPDIR: tempWith("trash") }, input, encoding: "utf8", timeout: 20000 });
+      assert.deepEqual([r.status, r.stdout, r.stderr], [status, "", ""], argv.join(" "));
+    }
+  });
+
+  it("answers a look the window reads", { skip: noChecker }, () => {
+    const r = trash("trash", "look", { id: VIDEO });
+    const read = check("trash-look", [], { input: `${JSON.stringify(r.line)}\n` });
+    assert.equal(read.status, 0, read.stderr);
+    assert.equal(read.json.sheet.title, r.line.title);
+    assert.deepEqual(read.json.sheet.keys, r.line.keys);
   });
 });

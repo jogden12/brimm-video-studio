@@ -881,6 +881,15 @@ describe("the three panes", { skip: noChecker }, () => {
     for (const bad of ["0:00", "NaN", "undefined", "ZZCLIENTZZ"]) assert.equal(text.includes(bad), false, bad);
   });
 
+  // Swift takes a place as Node words it: nothing of the window knows the places (plan L4b, Task 9).
+  it("shows a file in the Trash by Node's words, with no size", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    const files = [{ role: "recording", words: "Recording, for editing", place: "trash", where: "In the Trash", cloud: false, bytes: null, actions: [] }];
+    const row = { ...layout.videos[2], files };
+    const shown = panes(JSON.stringify({ ...layout, videos: [row] }), { view: "all", choose: row.key }).details.files;
+    assert.deepEqual(shown, [{ words: "Recording, for editing", where: "In the Trash", size: null, cloud: false, actions: [] }]);
+  });
+
   it("says sizes as layout A does, and a length as the tile does", () => {
     const layout = JSON.parse(lineOf("layout-a.json"));
     const sized = (bytes, seconds) => {
@@ -1166,9 +1175,9 @@ describe("the window's code", () => {
     // The folders and files it names are these and no others: it reads the stand-in library's folder and add's, and writes
     // library-pictures. Every other path it makes is a name joined to one of these.
     const literal = [...pictures.matchAll(/appendingPathComponent\("([^"\\]*)"\)/g)].map((m) => m[1]);
-    assert.deepEqual([...new Set(literal)].sort(), ["add", "brimm-fake-engine", "library", "library-pictures"]);
-    const asked = [...pictures.matchAll(/\b(?:text|word)\((watched|added), "([^"]*)"\)/g)].map((m) => `${m[1]}/${m[2]}`);
-    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "watched/choose", "watched/job", "watched/picture", "watched/scenario"]);
+    assert.deepEqual([...new Set(literal)].sort(), ["add", "brimm-fake-engine", "files", "library", "library-pictures"]);
+    const asked = [...pictures.matchAll(/\b(?:text|word)\((watched|added|files), "([^"]*)"\)/g)].map((m) => `${m[1]}/${m[2]}`);
+    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "files/scenario", "watched/choose", "watched/job", "watched/picture", "watched/scenario"]);
     assert.equal((pictures.match(/contentsOfFile:/g) ?? []).length, 1, "one reader, of a file it names");
     // Its one write is a PNG into library-pictures; it removes, moves, copies and starts nothing.
     assert.equal((pictures.match(/\.write\(to:/g) ?? []).length, 1);
@@ -1195,6 +1204,11 @@ describe("the window's code", () => {
     assert.match(pictures, /model\.choose\(key: /);
     assert.match(pictures, /!job\.needsFolder/);
     assert.match(pictures, /model\.startFiles\(/);
+    // Move to Trash… (plan L4b Task 12): the look is started as the button starts it, and the sheet drawn alone, by the files scenario.
+    assert.match(pictures, /model\.startTrashLook\(on: id\)/);
+    assert.match(pictures, /model\.\$trashSheet\.first\(where: /);
+    assert.match(pictures, /\\\(filesScenario\)-sheet-\\\(appearance\)\.png/);
+    assert.doesNotMatch(pictures, /model\.moveToTrash/);
     // A job that ends before it says a step is drawn too, with what it said.
     assert.match(pictures, /model\.\$filesRun\.dropFirst\(\)/);
     assert.match(pictures, /-rows-\\\(appearance\)\.png/);

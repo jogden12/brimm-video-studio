@@ -1,6 +1,6 @@
-// The window's side of the jobs a file's row offers and only the app runs, Download, Keep in the cloud only and Copy to… (design 5.11,
-// plan L4b Task 7): the command and the request of each, the lines the scripts print, what a row's line may offer, what the foot says while
-// one is under way, and where the model, the views, the quit and the log stand. Files.swift and Library.swift are asked through studio-check;
+// The window's side of the jobs a row offers and only the app runs, Download, Keep in the cloud only, Copy to… and Move to Trash… (design 5.11,
+// plan L4b Tasks 7 and 12): the command and the request of each, the lines the scripts print, what a row's line may offer, what the foot says while
+// one is under way, the Trash's sheet, and where the model, the views, the quit and the log stand. Files.swift and Library.swift are asked through studio-check;
 // what studio-check cannot compile (the model and the views) is read as text.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -52,14 +52,14 @@ const NODE = `${APP}/Contents/Resources/node/bin/node`;
 const OWN = `${APP}/Contents/Resources/Studio/tool`;
 const CHECKOUT = "/Users/jason/Claude Code/brimm-video-studio";
 const ID = "v20261201-1115-f6";
-const RUNS = { download: ["cloud.js", "down"], online: ["cloud.js", "online"], "copy-original": ["copyout.js", "copy"], "copy-final": ["copyout.js", "copy"] };
+const RUNS = { download: ["cloud.js", "down"], online: ["cloud.js", "online"], "copy-original": ["copyout.js", "copy"], "copy-final": ["copyout.js", "copy"], trash: ["trash.js", "take"] };
 const JOBS = Object.keys(RUNS);
 const FAILED = "That didn't finish. Ask Jason.";
 
 describe("the files jobs' commands and requests", { skip: noChecker }, () => {
   it("has a command for each job the rows offer, and no other", () => {
     assert.deepEqual(JOBS, [...FILES_JOBS]);
-    assert.notEqual(check("files-command", [APP, "laptop", "none", "trash"]).status, 0);
+    assert.notEqual(check("files-command", [APP, "laptop", "none", "free"]).status, 0);
   });
 
   it("runs the job's script and verb: the app's own on a laptop, the checkout's on the Mac Studio, and nothing before the checkout is known", () => {
@@ -77,7 +77,7 @@ describe("the files jobs' commands and requests", { skip: noChecker }, () => {
   });
 
   it("asks with the video's id alone, or, for a copy, the id, what to copy and the folder she chose", () => {
-    for (const job of ["download", "online"]) {
+    for (const job of ["download", "online", "trash"]) {
       assert.equal(ask("files-request", [job, ID, "none"]), `{"id":"${ID}"}`, job);
       // A folder is no part of a job that copies nothing.
       assert.equal(ask("files-request", [job, ID, "/Volumes/Stick"]), `{"id":"${ID}"}`, job);
@@ -169,6 +169,19 @@ describe("what a row's line may offer of them", { skip: noChecker }, () => {
     }
   });
 
+  it("takes Move to Trash… among a row's own actions alone, a gated row's too, and only with the row's id", () => {
+    const layout = JSON.parse(fixture("rows.json"));
+    const [open, gated] = layout.videos;
+    const trash = (label, id) => ({ do: "files", label, job: "trash", id, name: "a name" });
+    open.actions = [...open.actions, trash("Move to Trash…", ID), trash("Another row's", "v1")];
+    open.files[0].actions = [...open.files[0].actions, trash("On a file's row", ID)];
+    gated.actions = [trash("Move to Trash…", gated.id), { do: "files", label: "Download", job: "download", id: gated.id }];
+    const read = (key) => ask("files-row", [key], `${JSON.stringify(layout)}\n`);
+    assert.deepEqual(read(ID).actions, [job("Move to Trash…", "trash")]);
+    assert.equal(read(ID).files.flat().some((action) => action.job === "trash"), false);
+    assert.deepEqual(read(gated.key).actions, [job("Move to Trash…", "trash", gated.id)]);
+  });
+
   it("takes none on a gated row, and none on a row with no id", () => {
     assert.deepEqual(taken("v20261202-1610-h8").files, [[]]);
     assert.deepEqual(taken("v20261210-0900-b2").files, [[]]);
@@ -200,6 +213,17 @@ describe("one files job at work", { skip: noChecker }, () => {
     assert.ok(APPROVAL.window.includes(FAILED));
   });
 
+  it("may start, and so may a look, only while no job runs, no look runs and no sheet is up", () => {
+    const yes = ["no", "yes"];
+    const may = yes.flatMap((running) => yes.flatMap((looking) => yes.map((sheet) => [running, looking, sheet].join(" ")))).filter((state) => ask("files-may-start", state.split(" ")) === true);
+    assert.deepEqual(may, ["no no no"]);
+  });
+
+  it("gives a look or a take of the Trash 120 seconds, and the other jobs no limit", () => {
+    assert.equal(ask("files-limit", ["trash"]), 120);
+    for (const job of ["download", "online", "copy-original", "copy-final"]) assert.equal(ask("files-limit", [job]), null, job);
+  });
+
   it("is stopped once, and never Keep in the cloud only, which hears no Stop", () => {
     for (const job of ["download", "copy-original", "copy-final"]) {
       const run = told(job, "stop", "stop", end(false, "stopped", "Stopped. Nothing was left behind."));
@@ -209,6 +233,8 @@ describe("one files job at work", { skip: noChecker }, () => {
     }
     const online = told("online", "stop");
     assert.deepEqual([online.stops, online.stop], [[false], false]);
+    const trash = told("trash", "stop");
+    assert.deepEqual([trash.stops, trash.stop], [[false], false]);
   });
 
   it("keeps in the foot only what was said since it began, and a look that failed, over its own words", () => {
@@ -243,13 +269,67 @@ describe("one files job at work", { skip: noChecker }, () => {
   });
 });
 
+const LOOK = {
+  files: 1,
+  title: "Move Autumn promo to the Trash?",
+  list: ["These go to the Trash:", "The recording, 160 MB. Its original stays in Dropbox."],
+  stays: "The record and the original in Dropbox stay.",
+  warning: "To edit it again, you would need these files back from the Trash.",
+  button: "Move to Trash",
+  keys: ["0a1b2c3d4e5f", "a1b2c3d4e5f6"]
+};
+
+describe("Move to Trash…", { skip: noChecker }, () => {
+  const look = (line) => ask("trash-look", [], `${line}\n`);
+  const sheet = (over = {}) => JSON.stringify({ ...LOOK, ...over });
+
+  it("asks trash.js look before anything, by the app's own tool or the checkout's", () => {
+    assert.deepEqual(ask("trash-command", [APP, "laptop", "none"]), { program: NODE, arguments: [`${OWN}/trash.js`, "look"] });
+    assert.deepEqual(ask("trash-command", [APP, "dev", CHECKOUT]), { program: NODE, arguments: [`${CHECKOUT}/tool/trash.js`, "look"] });
+    assert.equal(ask("trash-command", [APP, "dev", "none"]), null);
+  });
+
+  it("makes the sheet of the look's words, and keeps its keys unshown", () => {
+    const { files, ...shown } = LOOK;
+    assert.deepEqual(look(sheet()), { sheet: shown });
+    assert.deepEqual(look(sheet({ warning: null })), { sheet: { ...shown, warning: null } });
+  });
+
+  it("says a refusal in the foot, and that it didn't finish for a look it can't read", () => {
+    const refused = { files: 1, error: { code: "open", words: "Quit HyperFrames first, then try again. Nothing was moved." } };
+    assert.deepEqual(look(JSON.stringify(refused)), { say: refused.error.words });
+    const bad = [
+      "", "garbled", "[]", "{}",
+      // Another version's, or one missing what the sheet shows or what take needs: no sheet.
+      sheet({ files: 2 }), sheet({ files: undefined }), sheet({ title: "" }), sheet({ list: [] }), sheet({ list: [1] }), sheet({ stays: undefined }),
+      sheet({ button: "" }), sheet({ keys: [] }), sheet({ keys: undefined }), sheet({ keys: [1] }), sheet({ keys: ["--x"] }),
+      JSON.stringify({ files: 1, error: { code: "open" } })
+    ];
+    for (const line of bad) assert.deepEqual(look(line), { say: FAILED }, line);
+    // No line at all: the script ended and said nothing.
+    assert.deepEqual(ask("trash-look", [], ""), { say: FAILED });
+  });
+
+  it("asks take for the video's keys, and for no id that is none or keys that are not there", () => {
+    const request = ask("trash-request", [ID, "0a1b2c3d4e5f", "a1b2c3d4e5f6"]);
+    assert.equal(request, `{"id":"${ID}","keys":["0a1b2c3d4e5f","a1b2c3d4e5f6"]}`);
+    assert.equal(ask("trash-request", [ID]), null);
+    for (const id of ["", "--yes", "../v1", "v 1"]) assert.equal(ask("trash-request", [id, "0a1b2c3d4e5f"]), null, id);
+    assert.equal(ask("trash-request", [ID, "--x"]), null);
+  });
+
+  it("waits for a move to the Trash to end before the app quits, and for no other job", () => {
+    for (const job of JOBS) assert.equal(ask("files-quit", [job]), job === "trash" ? "wait" : "end", job);
+  });
+});
+
 describe("the window's code for the files jobs", () => {
   const model = () => codeOf(source("AppModel.swift"));
   const views = () => codeOf(source("LibraryViews.swift"));
 
   it("names the two scripts in Files.swift alone, which imports only Foundation and is compiled into studio-check", () => {
     for (const name of readdirSync(SOURCES).filter((n) => n.endsWith(".swift"))) {
-      const named = /"(cloud|copyout)\.js"/.test(codeOf(source(name)));
+      const named = /"(cloud|copyout|trash)\.js"/.test(codeOf(source(name)));
       assert.equal(named, name === "Files.swift", name);
     }
     assert.match(source("Files.swift"), /^import Foundation$/m);
@@ -259,13 +339,16 @@ describe("the window's code for the files jobs", () => {
 
   it("starts one job at a time, on the library and before a quit, through AddClient, and says how it ended and looks again", () => {
     const start = member(model(), "    func startFiles(");
-    assert.match(start, /guard screen == \.library, filesRun == nil, !quitting/);
+    assert.match(start, /guard screen == \.library, filesMayStartNow, !quitting/);
     assert.match(start, /filesCommand\(app: app, dev: onDevMac, checkout: checkout, job: job\)/);
-    assert.match(start, /AddClient\(command: command, environment: childEnvironment\(/);
     assert.match(start, /filesRequest\(job: job, id: id, to: folder\)/);
-    assert.match(start, /libraryState\.quiet\(\)/);
     // A run that cannot start ends at once.
-    assert.match(start, /if !client\.start\(request: request\) \{ filesEnded\(-1\) \}/);
+    assert.match(start, /runFiles\(job, command: command, request: request\)/);
+    const run = member(model(), "    private func runFiles(");
+    assert.match(run, /AddClient\(command: command, environment: childEnvironment\(/);
+    assert.match(run, /libraryState\.quiet\(\)/);
+    // A run that cannot start ends at once.
+    assert.match(run, /if !client\.start\(request: request\) \{ filesEnded\(-1\) \}/);
     const ended = member(model(), "    private func filesEnded(");
     assert.match(ended, /LibraryLog\.files\(verb: run\.job\.rawValue, seconds: clock - filesBegan, code: run\.code, status: Int\(status\)\)/);
     assert.match(ended, /libraryState\.said\(run\.endWords\)/);
@@ -283,29 +366,85 @@ describe("the window's code for the files jobs", () => {
       assert.ok(asked.includes(want), want);
     }
     // The panel runs the app's loop: a quit, or a screen that changed, while it was up starts nothing.
-    assert.match(asked, /guard panel\.runModal\(\) == \.OK, let url = panel\.url, screen == \.library, filesRun == nil, !quitting else \{ return \}/);
+    assert.match(asked, /guard panel\.runModal\(\) == \.OK, let url = panel\.url, screen == \.library, filesMayStartNow, !quitting else \{ return \}/);
   });
 
   it("stops by closing the script's stdin, and only what Stop is offered for", () => {
     const stop = member(model(), "    func stopFiles()");
     assert.match(stop, /guard filesRun\?\.stop\(\) == true else \{ return \}\s*filesClient\?\.cancel\(\)/);
     assert.match(member(model(), "    func endFilesForQuit()"), /filesClient\?\.cancel\(\)/);
+    // A move to the Trash is never cut short: it is a handful of renames, and the quit waits for it.
+    assert.match(member(model(), "    func endFilesForQuit()"), /guard !filesHoldQuit else \{ return \}/);
   });
 
-  it("stops the job and goes on a quit or an update's restart, asking nothing", () => {
+  it("offers Move to Trash…'s sheet from a look, moves on its button alone, and keeps no drop behind the sheet", () => {
+    assert.match(member(model(), "    func run(_ action: LibraryAction"), /case \.files\(\.trash, let id\):\s*startTrashLook\(on: id\)\s*case \.files\(let job, let id\):/);
+    const start = member(model(), "    func startTrashLook(");
+    assert.match(start, /guard screen == \.library, filesMayStartNow, !quitting/);
+    assert.match(model(), /var filesMayStartNow: Bool \{ filesMayStart\(running: filesRun != nil, looking: trashLook != nil, sheet: trashSheet != nil\) \}/);
+    assert.match(start, /trashLookCommand\(app: app, dev: onDevMac, checkout: checkout\)/);
+    assert.match(start, /filesRequest\(job: \.trash, id: id, to: nil\)/);
+    // A look moves nothing: it is no files run, and it takes nothing on itself.
+    assert.doesNotMatch(start, /runFiles|filesRun = |trashRequest/);
+    const move = member(model(), "    func moveToTrash()");
+    assert.match(move, /trashRequest\(id: sheet\.id, keys: sheet\.look\.keys\)/);
+    assert.match(move, /filesCommand\(app: app, dev: onDevMac, checkout: checkout, job: \.trash\)/);
+    assert.match(move, /runFiles\(\.trash, command: command, request: request\)/);
+    // What she chose is never dropped without a word.
+    assert.match(move, /guard screen == \.library, filesMayStartNow, !quitting,[\s\S]*else \{\s*libraryState\.said\(LibraryWords\.filesFailed\)\s*return\s*\}/);
+    assert.match(member(model(), "    func cancelTrash()"), /trashSheet = nil/);
+    assert.match(model(), /sheetOpen: addSheet != nil \|\| addLook != nil \|\| trashSheet != nil \|\| trashLook != nil/);
+    assert.match(views(), /\.sheet\(isPresented: Binding\(get: \{ model\.trashSheet != nil \}, set: \{ if !\$0 \{ model\.cancelTrash\(\) \} \}\)\) \{\s*TrashSheetView\(model: model\)/);
+    const sheet = codeOf(source("FilesViews.swift"));
+    assert.match(sheet, /LibraryWords\.cancel\)[\s\S]*model\.cancelTrash\(\)/);
+    assert.match(sheet, /\.keyboardShortcut\(\.cancelAction\)/);
+    assert.match(sheet, /model\.moveToTrash\(\)/);
+  });
+
+  it("shows the turning mark while a look runs, and gives a look up at its limit, saying it didn't finish", () => {
+    assert.match(model(), /@Published private var trashLook: AddClient\?/);
+    assert.match(model(), /var trashLooking: Bool \{ trashLook != nil \}/);
+    assert.match(topLevel(views(), "struct LibraryFoot"), /\} else if model\.trashLooking \{\s*ProgressView\(\)\.controlSize\(\.small\)/);
+    const start = member(model(), "    func startTrashLook(");
+    assert.match(start, /if let limit = filesLimit\(for: \.trash\) \{\s*DispatchQueue\.main\.asyncAfter\(deadline: \.now\(\) \+ limit\) \{ \[weak self, weak client\] in\s*guard let self, let client, self\.trashLook === client else \{ return \}\s*self\.trashLookGivenUp\(client\)/);
+    const given = member(model(), "    private func trashLookGivenUp(");
+    for (const words of ["guard trashLook === client else { return }", "client.onLine = { _ in }", "givenUpLooks[id] = client", "client.stop()", "trashLook = nil", "libraryState.said(LibraryWords.filesFailed)", "flushDrops()"]) {
+      assert.ok(given.includes(words), words);
+    }
+  });
+
+  it("stops the job and goes on a quit or an update's restart, asking nothing, but waits out a move to the Trash", () => {
     const app = codeOf(source("AppDelegate.swift"));
     const rule = member(app, "    private func quitByRule()");
     assert.match(rule, /model\.quitAsked\(\)\s*model\.endFilesForQuit\(\)/);
+    // Only a move to the Trash holds the quit: AppKit is told to wait, and today's rule is asked when it has ended.
+    assert.match(rule, /if model\.filesHoldQuit \{\s*filesWaiting = true\s*model\.onFilesDone = \{ \[weak self\] in self\?\.filesDone\(\) \}[\s\S]*?return \.terminateLater/);
+    // A take that never answers holds no quit or logout for good.
+    assert.match(rule, /if let limit = filesLimit\(for: \.trash\) \{\s*DispatchQueue\.main\.asyncAfter\(deadline: \.now\(\) \+ limit\) \{ \[weak self\] in self\?\.filesWaitEnded\(\) \}/);
+    assert.match(member(app, "    private func filesWaitEnded()"), /guard filesWaiting, !mayQuit else \{ return \}\s*model\.letFilesGo\(\)\s*filesDone\(\)/);
+    assert.match(member(model(), "    func letFilesGo()"), /filesWaitOver = true/);
+    assert.match(model(), /var filesHoldQuit: Bool \{ !filesWaitOver && /);
+    assert.match(member(model(), "    private func runFiles("), /filesWaitOver = false/);
+    assert.match(member(app, "    private func filesDone()"), /guard filesWaiting, !mayQuit[\s\S]*quitByRule\(\) == \.terminateNow[\s\S]*quitNow\(\)/);
+    assert.match(member(app, "    func applicationShouldTerminate("), /if addWaiting \|\| filesWaiting \{ return \.terminateLater \}/);
+    assert.match(member(model(), "    private func filesEnded("), /onFilesDone\?\(\)/);
     assert.doesNotMatch(member(app, "    func applicationShouldTerminate("), /filesRun/);
     assert.match(model(), /self\.endFilesForQuit\(\)\s*self\.updater\.install\(\)/);
   });
 
-  it("turns the files buttons off while a job runs, and wraps the buttons of a file's row and of the details' foot", () => {
+  it("lets the app quit while the Trash's sheet is up, which AppKit would otherwise hold back", () => {
+    const sheet = readFileSync(new URL("../studio-app/Sources/FilesViews.swift", import.meta.url), "utf8");
+    assert.match(sheet, /window\?\.preventsApplicationTerminationWhenModal = false/);
+    assert.match(sheet, /struct TrashSheetView[\s\S]*\.background\(QuitsWithTheApp\(\)\)/);
+  });
+
+  it("turns the files buttons off while a job or a look runs, and wraps the buttons of a file's row and of the details' foot", () => {
     const details = topLevel(views(), "struct LibraryDetails");
     const table = topLevel(views(), "private struct FilesTable");
     assert.match(details, /WrappedButtons \{\s*ForEach\(Array\(row\.actions\.enumerated\(\)\)/);
     assert.match(table, /WrappedButtons \{\s*ForEach\(Array\(file\.actions\.enumerated\(\)\)/);
-    assert.match(table, /off: action\.isFiles && model\.filesRun != nil/);
+    assert.match(table, /off: action\.isFiles && !model\.filesMayStartNow/);
+    assert.match(details, /off: action\.isFiles && !model\.filesMayStartNow/);
     assert.match(topLevel(views(), "private struct LibraryButton"), /\.disabled\(off\)/);
     assert.match(topLevel(views(), "private struct WrappedButtons"), /wrappedRows\(/);
   });
