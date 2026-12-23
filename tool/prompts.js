@@ -149,7 +149,8 @@ export const NOT_HERE = freeze([
   { key: "session-out", asks: ["send a session to HeyGen", "send a session to Higgsfield"], line: "A session stays off HeyGen and Higgsfield to keep clients private." },
   { key: "opusclip", asks: ["OpusClip"], line: 'OpusClip isn\'t used anymore. Reels are made here: say "Show me the Reels".' },
   { key: "change-studio", asks: ["change Studio itself", "change Studio's settings", "change this Mac's set-up"], line: "That's Jason's to change. Tell him what you'd like." },
-  { key: "delete", asks: ["delete a video", "archive a video"], line: "That isn't ready yet. Ask Jason." },
+  { key: "delete", asks: ["delete a video"], line: "That isn't ready yet. Ask Jason." },
+  { key: "archive", asks: ["archive a video"], line: "Archive it in the library window: choose the video, then Archive." },
   // Last: what is on no list, near no prompt and on no route (prompts.md's rule 3 ends here under the strict lock; the open lock's rule 1 passes it over).
   { key: "elsewhere", asks: ["anything that isn't about your videos"], line: "Studio is only for your videos. For anything else, ask Jason." }
 ]);
