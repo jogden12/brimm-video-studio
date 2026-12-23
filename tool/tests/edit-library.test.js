@@ -769,6 +769,8 @@ const projectHere = (t, i, part = "main") => {
 };
 /** Every action a row offers, in its details and its button: { at, action }. */
 const ARCHIVE = (video) => ({ do: "run", label: "Archive", run: ["archive", video.id, "--json"], say: `What's next for “${video.name}”?` });
+const FREE = (video) => ({ do: "run", label: "Free up space", run: ["free", video.id, "--json"], say: `What's next for “${video.name}”?` });
+const PLAY = (video) => ({ do: "run", label: "Play", run: ["which", video.id, "--copy-only", "--json"], say: `What's next for “${video.name}”?` });
 const actionsOf = (video) => [
   ...video.actions.map((action) => ({ at: "actions", action })),
   ...video.files.flatMap((file) => file.actions.map((action) => ({ at: `files ${file.role}`, action }))),
@@ -895,7 +897,7 @@ describe("library: a row's details", () => {
     assert.deepEqual([byRole.record.words, byRole.record.place, byRole.record.where, byRole.record.cloud], ["Record", "dropbox", "Dropbox", false]);
     assert.ok(byRole.record.bytes > 0, String(byRole.record.bytes));
     // The row stays, and nothing plays.
-    assert.deepEqual(row.actions, [ARCHIVE(row)]);
+    assert.deepEqual(row.actions, [FREE(row), ARCHIVE(row)]);
     // Once both are there, the words are This Mac's, with their sizes added up, and the recording plays.
     writeFileSync(join(own, "Kept here.srt"), "c".repeat(20));
     writeFileSync(join(own, "Kept here.mov"), "v".repeat(300));
@@ -903,7 +905,61 @@ describe("library: a row's details", () => {
     const now = Object.fromEntries(again.files.map((file) => [file.role, file]));
     assert.deepEqual([now.recording.place, now.recording.where, now.recording.bytes], ["here", "This Mac", 300]);
     assert.deepEqual([now.words.place, now.words.where, now.words.bytes], ["here", "This Mac", 60]);
-    assert.deepEqual(again.actions, [{ do: "run", label: "Play", run: ["which", kept.record.id, "--copy-only", "--json"], say: "What's next for “Kept here”?" }, ARCHIVE(again)]);
+    assert.deepEqual(again.actions, [{ do: "run", label: "Play", run: ["which", kept.record.id, "--copy-only", "--json"], say: "What's next for “Kept here”?" }, FREE(again), ARCHIVE(again)]);
+    t.done();
+  });
+
+  it("offers Free up space between Play and Archive, only for a video of its own on this Mac that is not gated, archived, left alone, a plan or an older version (plan L4b, Task 1)", async () => {
+    const t = setup(); manyVideos(t, 10);   // the 5th is handed off
+    const ids = clientWorld(t);
+    /** Keep the episode `name`'s files on `on`, as a version 6 record says it, laid over the record it has. */
+    const keep = (name, on, over = {}) => {
+      const folder = join(t.root, "Episodes", name);
+      const { record } = readEpisode(folder);
+      const next = { ...record, ...over, local: { on } };
+      writeFileSync(recordFile(folder, record.rev), recordText({ ...next, version: Math.max(6, layoutOf(next)) }));
+    };
+    const nameOfId = (id) => readdirSync(join(t.root, "Episodes")).find((name) => readEpisode(join(t.root, "Episodes", name)).record?.id === id);
+    const record = (text) => ({ kind: "raw", answer: ANSWERED, reading: READ("raw"), name: { text, placeholder: false }, version: 6, local: { on: MAC }, video: { file: `${text}.mov`, bytes: 300, seconds: 60, recorded: "2026-12-14", recordedFrom: "video" }, imported: { on: MAC, at: "2026-12-14T10:00:00-05:00" }, files: { [`${text}.mov`]: 300 } });
+    const made = (id, text, over = {}) => episodeAs(t, { id, name: `2026-12-14 ${text} (${MAC})`, record: { ...record(text), ...over } });
+    const keptVideo = made("e-20261214-c10014", "Kept here");
+    const kept = keptVideo.record.id;
+    mkdirSync(episodeFilesFolder(t.home, keptVideo.name), { recursive: true });
+    writeFileSync(join(episodeFilesFolder(t.home, keptVideo.name), "Kept here.mov"), "v".repeat(300));
+    const archived = made("e-20261214-c10015", "Put away", { archived: { at: "2026-12-15T10:00:00-05:00" } }).record.id;
+    const away = made("e-20261214-c10016", "Kept there", { local: { on: "Sallie's laptop" } }).record.id;
+    // One from before the card, which the guide passes over (passedOverRows): it gets Archive, so this too.
+    const old = episodeAs(t, { id: "e-20261014-eeeeee", name: `2026-10-14 Old talk (${MAC})`, record: { version: 6, local: { on: MAC } } }).record.id;
+    // Each of these is kept on this Mac too, so that only what it is keeps the button off it.
+    const left = ids.left;
+    for (const id of [ids.session, ids.cleared, ids.waiting, ids.held, ids.plan, left]) keep(nameOfId(id), MAC);
+    // An older version of a video handed off again, and one Dropbox left in two copies.
+    const older = idOf(4);
+    keep(nameOfId(older), MAC);
+    const handoff = "final/Talk 5 again.brimm-ops.json";
+    const later = made("e-20261021-a5a5a5", "Talk 5 again", { versionOf: older, finished: { revision: 2, at: "2026-10-21T13:00:00-05:00", on: MAC, handoff, parts: {} } });
+    mkdirSync(join(later.folder, "final"), { recursive: true });
+    writeFileSync(join(later.folder, handoff), JSON.stringify({ format: "brimm-video hand-off", version: 2, revision: 2, video: { id: older, kind: "finished", name: "Talk 5 again" }, main: { file: "Talk 5 again.mov" } }));
+    const two = made("e-20261214-c10017", "Two copies");
+    writeFileSync(join(two.folder, "record", "0001 (Mac Studio's conflicted copy 2026-10-28).json"), recordText({ ...two.record, name: { text: "Another", placeholder: false } }));
+    const before = both(t);
+    const { line } = await libraryOn(t);
+    assert.deepEqual(both(t), before, "nothing is written");
+    const byId = rowsById(line);
+    assert.deepEqual(byId[idOf(1)].actions, [PLAY(byId[idOf(1)]), ARCHIVE(byId[idOf(1)])]);   // manyVideos' records have no `local`
+    assert.deepEqual(byId[kept].actions, [PLAY(byId[kept]), FREE(byId[kept]), ARCHIVE(byId[kept])]);
+    assert.ok(byId[later.record.id].actions.some((a) => a.label === "Free up space"), "a video handed off keeps it");
+    assert.deepEqual([byId[old].stage.id, byId[old].actions], ["before-card", [FREE(byId[old]), ARCHIVE(byId[old])]]);
+    assert.equal(byId[two.record.id].problem, "conflicted");
+    assert.deepEqual([byId[ids.plan].gated, byId[older].views.includes("handed"), byId[away].here], [false, false, false]);
+    for (const id of [ids.session, ids.cleared, ids.waiting, ids.held, ids.plan, archived, left, away, older, two.record.id]) {
+      assert.ok(byId[id], `${id} has a row`);
+      assert.ok(!byId[id].actions.some((a) => a.label === "Free up space"), id);
+    }
+    // While a folder still arrives, which may hold a version of it, a session, the row is gated: no button.
+    const coming = episodeAs(t, { id: "e-20261218-c0c0c0", name: `2026-12-18 Coming (${MAC})`, record: SESSION });
+    const arriving = rowsById((await libraryOn(t, ["library"], { isWhole: (path) => path !== recordFile(coming.folder, 1) })).line)[kept];
+    assert.deepEqual([arriving.gated, arriving.actions.map((a) => a.label)], [true, ["Play", "Archive"]]);
     t.done();
   });
 

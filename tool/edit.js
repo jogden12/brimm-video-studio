@@ -87,7 +87,7 @@ import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, wri
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName } from "./settings.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
-import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, archiveAction, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
+import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, archiveAction, freeAction, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, listsOriginal, nameIn, recordReadable } from "./originals.js";
 import { dropPosters, noSessionSeen, owePoster, posterPath } from "./posters.js";
@@ -7402,6 +7402,11 @@ function videoFieldsOf(record) {
   };
 }
 
+/** Whether a row that gets Archive gets Free up space too (5.11; plan 2026-12-22 L4b, Task 1), from its `record` alone, with nothing more looked
+    at on the disk: a video of its own, kept on this Mac (the caller has passed over another Mac's), that the library does not hold (`gated`: a
+    session, one not yet answered, one left alone, one held or that may be), not archived, and neither a plan nor footage for one. */
+const mayFree = (record, gated) => !gated && keptOnAMac(record) && !record.archived && !leftAlone(record) && !isPlannedRecord(record) && !isPart(record);
+
 /** One row of the library (library window design 5.2 Output), from one item of the guide's pass, built field by field: never from `facts`
     whole, whose `aliases`, `name` and `source` hold the file's name and a session's own name. It is named by library.js nameOf; its stage is the
     guide's (`done` for a video she said is finished), from nextFor called again with that name, so that no sentence of the guide can carry
@@ -7477,8 +7482,9 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
       next: next.done ? { text: videoLines({ facts: said, next })[0], after: "" } : { text: next.text, after: next.after || "" },
       trail: trailFor(plan ? "plan" : kind === "session" ? "session" : "video", LIBRARY_STAGES[stage.id].at),
       button: older ? null : unsureButton(unsure, name, buttonOf(id, { id: drop ? null : record.id, name, gated, session, here: !otherMac, otherMac, lead, record: drop ? null : record })),
-      // Archive beside Play (5.11): for a video kept here, whose record can be written, and never for an older version, which is out of her lists.
-      actions: drop || older || otherMac || id === "conflicted" ? details.actions : [...details.actions, archiveAction(record.id, name)],
+      // Archive beside Play (5.11), and Free up space between them (mayFree): for a video kept here, whose record can be written, and never for an
+      // older version, which is out of her lists.
+      actions: drop || older || otherMac || id === "conflicted" ? details.actions : [...details.actions, ...(mayFree(record, gated) ? [freeAction(record.id, name)] : []), archiveAction(record.id, name)],
       views: viewsOf({ stage, session }, keeper),
       files: details.files,
       projects: details.projects,
@@ -7784,7 +7790,7 @@ function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, kn
       const stageId = archived ? "archived" : s.why === "left" ? "left-alone" : "before-card";
       // Nothing of an archived video changes until it is unarchived (gate.js ARCHIVED), so nothing its details list is to open or make.
       const still = (list) => list.map((one) => ({ ...one, action: null }));
-      const more = archived ? { projects: still(details.projects), reelKit: still(details.reelKit) } : there ? {} : { actions: [...details.actions, archiveAction(r.id, name)] };
+      const more = archived ? { projects: still(details.projects), reelKit: still(details.reelKit) } : there ? {} : { actions: [...details.actions, ...(mayFree(r, gated) ? [freeAction(r.id, name)] : []), archiveAction(r.id, name)] };
       rows.push(ownRow({ id: r.id, key: r.id, name, gated, plain, session, record: r, stage: stageId, otherMac: there, button: archived ? buttonOf("archived", { id: r.id, name, gated, session, here: !there, otherMac: there }) : null, keeper: keeperOf({ record: r, facts: {} }), trail: plan ? "plan" : recordKind(r) === "session" ? "session" : "video", details: { ...details, ...more }, at: Number.isFinite(at) ? at : 0, folder: s.e.name }));
     } else if (s.why === "newer") {
       const id = typeof s.record.id === "string" && s.record.id !== "" ? s.record.id : null;

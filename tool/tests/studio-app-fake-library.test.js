@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { archiveAction, OTHER_PLACES, RUNNABLE, ROLES, STAGES, VIEWS, WORDS, buttonOf, mayRun, placeOf, playAction, revealAction, stageOf, tileOf, trailFor } from "../library.js";
+import { archiveAction, freeAction, OTHER_PLACES, RUNNABLE, ROLES, STAGES, VIEWS, WORDS, buttonOf, mayRun, placeOf, playAction, revealAction, stageOf, tileOf, trailFor } from "../library.js";
 import { check, checkerPath, noChecker } from "./studio-app-check.js";
 
 const LIBRARY = fileURLToPath(new URL("../studio-app/dev/fake-library.mjs", import.meta.url));
@@ -136,11 +136,15 @@ describe("the stand-in library", () => {
         }
         // Archive for every video kept here that is not archived.
         assert.equal(row.actions.some((action) => action.label === WORDS.archive), Boolean(row.id) && row.here && row.stage.id !== "archived", at);
+        // Free up space, just before Archive, for a video with files of its own on this Mac that is not gated, archived or a plan.
+        const freed = Boolean(row.id) && row.here && !row.gated && row.stage.id !== "archived" && row.stage.view !== "planned" && row.files.some((f) => f.place === "here");
+        assert.equal(row.actions.some((action) => action.label === WORDS.free), freed, at);
+        if (freed) assert.deepEqual(row.actions.slice(-2).map((action) => action.label), [WORDS.free, WORDS.archive], at);
         for (const run of runsOf(row)) assert.ok(mayRun(run), `${at}: ${JSON.stringify(run)}`);
         // Every run carries the sentence the window copies when its reply asks her something, as library.js builds it: Play and Show in
         // Finder Talk to Claude's, a project's Open its "Open … in HyperFrames".
         for (const action of row.actions) {
-          const own = action.label === WORDS.play ? playAction(row.id, row.name) : action.label === WORDS.archive ? archiveAction(row.id, row.name) : revealAction(row.id, action.run[2], row.name);
+          const own = action.label === WORDS.play ? playAction(row.id, row.name) : action.label === WORDS.archive ? archiveAction(row.id, row.name) : action.label === WORDS.free ? freeAction(row.id, row.name) : revealAction(row.id, action.run[2], row.name);
           assert.deepEqual(action, own, at);
         }
         for (const project of row.projects.filter((p) => p.action?.do === "run")) assert.equal(project.action.say, WORDS.openIn(row.name), at);
@@ -267,13 +271,13 @@ describe("the stand-in library", () => {
 
   it("refuses a command the window may not run, and records it", () => {
     const temp = tempWith("layout-a");
-    for (const run of [["free", "x", "--json"], ["which", "x", "--json"], ["guide", "drop", "zoom", "--json"], []]) {
+    for (const run of [["free", "x"], ["which", "x", "--json"], ["guide", "drop", "zoom", "--json"], []]) {
       const { status, json } = lineOf(temp, ...run);
       assert.equal(status, 2, run.join(" "));
       assert.equal(json.ok, false);
       assert.equal(json.code, 2);
     }
-    assert.deepEqual(ranIn(temp), [["free", "x", "--json"], ["which", "x", "--json"], ["guide", "drop", "zoom", "--json"], []]);
+    assert.deepEqual(ranIn(temp), [["free", "x"], ["which", "x", "--json"], ["guide", "drop", "zoom", "--json"], []]);
   });
 
   it("shows layout A with no scenario, or one it does not know", () => {
@@ -343,7 +347,7 @@ describe("the stand-in library", () => {
     lineOf(temp, "library");
     for (const run of SAMPLE_RUNS) lineOf(temp, ...run);
     lineOf(temp, "library", "places", "hyperframes");
-    lineOf(temp, "free", "x", "--json");
+    lineOf(temp, "free", "x");
     assert.deepEqual(listing(temp).filter((path) => !before.includes(path)).sort(), ["brimm-fake-engine/library-ran", "brimm-fake-engine/library-ran/ran.jsonl"]);
   });
 });

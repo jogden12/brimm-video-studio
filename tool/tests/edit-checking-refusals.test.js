@@ -169,7 +169,7 @@ describe("the stops, while a read run waits for its own late check (R1d)", () =>
       else assert.match(off.text, /read is running for this episode\. Say "how far is it\?"/);
       const free = await on(seeing(w), "free", FOLDER);
       assert.doesNotMatch(free.text, /Claude's reading/, free.text);
-      assert.match(free.text, /Something is still at work on/, free.text);
+      assert.match(free.text, /Studio is still at work on/, free.text);
       w.t.done();
     }
   });

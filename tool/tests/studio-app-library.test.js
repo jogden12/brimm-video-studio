@@ -508,9 +508,12 @@ describe("the window's words", () => {
     // A look that cannot run, or says nothing the window can read, is said in add.js's own line (Task 14), as add's.
     assert.ok(window.includes("Couldn't look at these videos. Ask Jason."));
     assert.ok(APPROVAL.add.includes("Couldn't look at these videos. Ask Jason."));
-    // Jason approved every L2 line word for word (18 Dec 2026): none of the window's or add's lines is pending again (plan L3, Task 0).
-    for (const line of APPROVAL.pending ?? []) {
-      assert.ok(!APPROVAL.window.includes(line), `"${line}" is no window line`);
+    // L4b's own (plan L4b, Task 1): a files job's Stop, the folder picker's button, and a script that ended with no last line.
+    for (const line of ["Stop", "Copy here", "That didn't finish. Ask Jason."]) assert.ok(window.includes(line), line);
+    // A line that awaits Jason's word is a line of some section, word for word; add's he approved (18 Dec 2026) are not pending again.
+    const sectioned = new Set(Object.entries(APPROVAL).filter(([key]) => key !== "status" && key !== "pending").flatMap(([, section]) => (Array.isArray(section) ? section : Object.values(section))));
+    for (const line of APPROVAL.pending) {
+      assert.ok(sectioned.has(line), `"${line}" is in some section`);
       assert.ok(!APPROVAL.add.includes(line), `"${line}" is no add line`);
     }
     // "Drop videos here" retires the box's old line.

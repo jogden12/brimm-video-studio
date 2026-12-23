@@ -80,6 +80,11 @@ enum LibraryWords {
     /// holds adding.lock (it ended 3), or add.js could not start or threw.
     static let addBusy = "Another add is still finishing. Try again in a moment."
     static let addFailed = "Couldn't add this video. Ask Jason."
+    /// A files job (plan L4b): the folder picker's button for Copy to…, the foot's button while a job runs, and the foot's words for one
+    /// whose script ended with no last line.
+    static let copyHere = "Copy here"
+    static let stop = "Stop"
+    static let filesFailed = "That didn't finish. Ask Jason."
     /// The Videos menu's item, ⌘O, which opens the same panel as + Add videos.
     static let addVideosMenu = "Add videos…"
     /// What a quit asks while videos are being added: its title, its words and its two choices.
@@ -125,6 +130,7 @@ let allowedForms: [[String]] = [
     ["reveal", "<id>", "<role>", "--json"],
     ["archive", "<id>", "--json"],
     ["unarchive", "<id>", "--json"],
+    ["free", "<id>", "--json"],
     ["guide", "ops", "--json"],
     ["guide", "drop", "--json"],
     ["library", "fetch", "<key>", "--json"],

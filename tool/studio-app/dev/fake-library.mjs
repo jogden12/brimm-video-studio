@@ -151,6 +151,8 @@ function row(f, thisMac) {
   const actions = [];
   if (f.play && id) actions.push({ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"], say: talkSay(f.name) });
   if (f.reveal && id && !gated) actions.push({ do: "run", label: "Show in Finder", run: ["reveal", id, f.reveal, "--json"], say: talkSay(f.name) });
+  // edit.js mayFree: a video with files of its own on this Mac, not gated, archived or a plan.
+  if (id && here && !gated && f.stage !== "archived" && known.view !== "planned" && (f.files ?? []).some(([, place]) => place === "here")) actions.push({ do: "run", label: "Free up space", run: ["free", id, "--json"], say: talkSay(f.name) });
   if (id && here && f.stage !== "archived") actions.push({ do: "run", label: "Archive", run: ["archive", id, "--json"], say: talkSay(f.name) });
   return {
     id,
@@ -374,6 +376,7 @@ const RUNNABLE = [
   ["reveal", "<id>", "<role>", "--json"],
   ["archive", "<id>", "--json"],
   ["unarchive", "<id>", "--json"],
+  ["free", "<id>", "--json"],
   ["guide", "ops", "--json"],
   ["guide", "drop", "--json"],
   ["library", "fetch", "<key>", "--json"],

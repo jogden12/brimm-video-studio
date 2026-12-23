@@ -115,7 +115,13 @@ async function worked({ handedOff = true, ...options } = {}) {
   mkdirSync(join(w.found.folder, "final"), { recursive: true });
   writeFileSync(join(w.found.folder, "final", "Pricing talk main.mp4"), "an export in final");
   // The episode is handed off, as one she frees is: a video in renders/ may be the only copy of it until it is.
-  if (handedOff) writeFileSync(join(w.found.folder, "final", "Pricing- what to charge-.brimm-ops.json"), "{}");
+  // Its part says when the export it took was made, after the draft, as finish.js writes it: free measures the drafts by it.
+  if (handedOff) {
+    writeFileSync(join(w.found.folder, "final", "Pricing- what to charge-.brimm-ops.json"), "{}");
+    const record = reread(w.found);
+    const mtimeMs = statSync(join(at, "renders", "draft.mp4")).mtimeMs + 1000;
+    writeFileSync(recordFile(w.found.folder, record.rev), recordText({ ...record, finished: { revision: 1, at: "2026-10-20T16:05:00-05:00", on: "Mac Studio", parts: { main: { v: 0, file: "final/Pricing talk main.mp4", bytes: 18, seconds: 23.4, source: { bytes: 18, mtimeMs }, project: project.name } } } }));
+  }
   w.t.started.length = 0;
   return { ...w, project, at };
 }
@@ -213,7 +219,7 @@ describe("free: an episode HyperFrames was opened on", () => {
     const r = await plain(w.t.ctx.deps, "free", FOLDER);
     assert.equal(r.code, 0, r.text);
     assert.ok(r.said[0].startsWith(`Took away the video made for HyperFrames and what HyperFrames rendered for ${NAME}. That gave back `) && r.said[0].endsWith(" on this Mac."), r.said[0]);
-    assert.deepEqual(r.said.slice(1), ["Its HyperFrames project, and everything done in it, stays.", `Say "open ${NAME} in HyperFrames" when you want it again: the video is made again then.`]);
+    assert.deepEqual(r.said.slice(1), ["Its HyperFrames project, and everything done in it, stays.", "Open it in HyperFrames when you want it again: the video is made again then."]);
     const after = treeOf(w.work);
     const gone = Object.keys(before).filter((rel) => !(rel in after)).sort();
     assert.deepEqual(gone, [
@@ -252,7 +258,7 @@ describe("free: an episode HyperFrames was opened on", () => {
     const before = treeOf(w.work);
     const asked = [];
     const r = await plain({ ...w.t.ctx.deps, running: async (name) => (asked.push(name), name === "HyperFrames") }, "free", FOLDER);
-    assert.deepEqual([r.code, r.said, asked, treeOf(w.work)], [1, ["Quit HyperFrames first, then ask again. Nothing was taken away."], ["HyperFrames"], before]);
+    assert.deepEqual([r.code, r.said, asked, treeOf(w.work)], [1, ["Quit HyperFrames first, then try again. Nothing was taken away."], ["HyperFrames"], before]);
     w.t.done();
   });
   it("refuses while the other Mac has the episode, in the words of the commands that change one, and takes nothing", async () => {
@@ -266,8 +272,8 @@ describe("free: an episode HyperFrames was opened on", () => {
   });
   it("refuses while the working copy is being made, and while any other run is at work, and takes nothing", async () => {
     for (const [lock, command, words] of [
-      [workCopyLockOf, "workcopy", `The video for HyperFrames is being made for ${NAME}. Say "how far is it?", and ask again when it is done. Nothing was taken away.`],
-      [lockOf, "finish", `Something is still at work on ${NAME}. Say "how far is it?", and ask again when it is done. Nothing was taken away.`]
+      [workCopyLockOf, "workcopy", `The video for HyperFrames is being made for ${NAME}. Try again when it is done. Nothing was taken away.`],
+      [lockOf, "finish", `Studio is still at work on ${NAME}. Try again when that is done. Nothing was taken away.`]
     ]) {
       const w = await worked();
       assert.equal(takeEpisodeLock(lock(w.t.home, FOLDER), command, () => true).taken, true);
@@ -313,7 +319,18 @@ describe("free: an episode HyperFrames was opened on", () => {
     const w = await worked({ handedOff: false });
     const before = [treeOf(w.work), listAll(w.found.folder), reread(w.found).rev];
     const r = await plain(w.t.ctx.deps, "free", FOLDER);
-    assert.deepEqual([r.code, r.said], [1, [`HyperFrames made a video for ${NAME} that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or keep that video somewhere else, then ask again.`]]);
+    assert.deepEqual([r.code, r.said], [1, [`HyperFrames made a video for ${NAME} that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or keep that video somewhere else, then try again.`]]);
+    assert.deepEqual([treeOf(w.work), listAll(w.found.folder), reread(w.found).rev], before);
+    w.t.done();
+  });
+  it("takes nothing, and says why, when a video HyperFrames rendered since the hand-off is in a project", async () => {
+    const w = await worked();
+    const took = reread(w.found).finished.parts.main.source.mtimeMs;
+    writeFileSync(join(w.at, "renders", "again.mp4"), "a newer render");
+    utimesSync(join(w.at, "renders", "again.mp4"), new Date(took + 60000), new Date(took + 60000));
+    const before = [treeOf(w.work), listAll(w.found.folder), reread(w.found).rev];
+    const r = await plain(w.t.ctx.deps, "free", FOLDER);
+    assert.deepEqual([r.code, r.said], [1, [`HyperFrames made a video for ${NAME} that may not be the one handed off, and may be kept nowhere else. Nothing was taken away. Hand it off again, or keep that video somewhere else, then try again.`]]);
     assert.deepEqual([treeOf(w.work), listAll(w.found.folder), reread(w.found).rev], before);
     w.t.done();
   });
@@ -321,7 +338,7 @@ describe("free: an episode HyperFrames was opened on", () => {
     const w = await worked();
     const before = treeOf(w.work);
     const r = await plain({ ...w.t.ctx.deps, running: async () => { throw new Error("pgrep is not there"); } }, "free", FOLDER);
-    assert.deepEqual([r.code, r.said, treeOf(w.work)], [1, ["I can't tell whether HyperFrames is open. Quit it if it is, then ask again. Nothing was taken away."], before]);
+    assert.deepEqual([r.code, r.said, treeOf(w.work)], [1, ["Studio can't tell whether HyperFrames is open. Quit it if it is, then try again. Nothing was taken away."], before]);
     w.t.done();
   });
 });
