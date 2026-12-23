@@ -18,7 +18,7 @@ import { LOCAL_ADDRESS, NUMERIC_ADDRESS } from "../fetchable.js";
 import { claudeDirName, gatedIndex, gatedPlaces, realOf } from "../places.js";
 import { gatedReadRules, guardDecision, openSettingsOf } from "../studio.js";
 import { APP_ARGS, MINIMUM, SESSION, appCopy, chatChain, openDeps, openWorld, psText, transcript } from "./open-world.js";
-import { ALLOWED, CHECKOUT, EDIT, EDIT_BARE, NODE, NODE_CASES, UNQUOTABLE_NODES, UNQUOTABLE_CHECKOUTS, spellingsOf, APP_NODE, openStartsOf, tailRefusals } from "./guard-cases.js";
+import { ALLOWED, CHECKOUT, EDIT, EDIT_BARE, NODE, NODE_CASES, UNQUOTABLE_NODES, UNQUOTABLE_CHECKOUTS, spellingsOf, APP_NODE, HOME_APP_NODE, APP_ONLY, appOnlyRuns, openStartsOf, tailRefusals } from "./guard-cases.js";
 
 const CONNECTOR = "mcp__1a59c906-04da-521d-bda7-7f71b9f9e01c__";
 
@@ -486,6 +486,18 @@ describe("the open guard, III: Bash", () => {
   });
   it("refuses any other command that names edit.js or the checkout's tool folder", async () => {
     for (const command of [`cat "${CHECKOUT}/tool/studio.js"`, `ls "${CHECKOUT}/tool"`, "python3 edit.js", `cd "${CHECKOUT}" && node tool/EDIT.JS episodes`, `cat "/System/Volumes/Data${CHECKOUT}/tool/never.js"`, `${NODE} "${CHECKOUT.replace("BRIMM video", 'BRIMM vi""deo')}/tool/ed"'it.js' episodes`, `${NODE} ${CHECKOUT.replaceAll(" ", "\\ ")}/tool/edi\\t.js episodes`]) assert.deepEqual(await bash(command), ALONE, command);
+  });
+  it("refuses the scripts only the app runs, in the one spelling it lets edit.js through in, in the background too", async () => {
+    for (const node of [NODE, APP_NODE, HOME_APP_NODE]) {
+      const context = { ...ctx, node };
+      for (const start of openStartsOf(node)) {
+        assert.equal((await bash(`${start} "${CHECKOUT}/tool/edit.js" take`, {}, context)).decision, "allow", `${start} starts edit.js`);
+        for (const command of appOnlyRuns(start)) for (const more of [{}, { run_in_background: true }]) assert.deepEqual(await bash(command, more, context), ALONE, command);
+      }
+    }
+    // Run from inside the checkout, a command can name neither edit.js nor its tool folder, and is one in the sandbox as any other is. `ps` cannot run
+    // there, so a script cannot tell whether a claude is above it: those that share app-only.js then refuse by themselves (app-only.test.js).
+    for (const name of APP_ONLY) assert.deepEqual(await bash(`cd "${CHECKOUT}" && env -u CLAUDECODE node tool/${name} take`), { decision: "allow", reason: "a command in the sandbox" }, name);
   });
   it("refuses, as a courtesy, cat, grep -r, rg and find naming a gated place", async () => {
     for (const command of [`cat "${join(w.root, "Episodes", "x", "t.txt")}"`, "grep -r secret ~/.ssh", `rg talk '${join(w.root, "Drop")}'`, "find ~/.claude -name '*.jsonl'", `ls ${join(w.root, "Episodes").replaceAll(" ", "\\ ")}`]) {

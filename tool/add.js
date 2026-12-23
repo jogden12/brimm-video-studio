@@ -10,11 +10,11 @@
 //   node add.js add     reads one line, {"files":[{index,path,key,bytes,how,anyway}]}, and prints one event a line, `done` last
 import { spawn } from "node:child_process";
 import {
-  closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, read, readFileSync, readdirSync, realpathSync,
-  renameSync, rmSync, rmdirSync, statSync, statfsSync, unlinkSync, write
+  closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync,
+  rmdirSync, statSync, statfsSync, unlinkSync
 } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
-import { promisify } from "node:util";
+import { NO_FOLLOW, NOT_OURS, checkHalf, checkMade, coded, fault, freeName, giveName, idOf, makeHalf, quietly, removeHalf, streamCopy } from "./copy-file.js";
 import { dropKey } from "./drop-key.js";
 import { cloneFile, cloneIn, isWhole, readThrough } from "./dropbox.js";
 import { episodeIndex, knownMacsOf, sessionHoldOf, spendMark, writeMark } from "./duplicates.js";
@@ -99,10 +99,6 @@ export function dropboxTop({ home, settings }) {
     if (dirname(at) === at) return null;
   }
 }
-
-/** Whether `e` is an error the system gave, with a code (ENOENT, EPERM, …): one a file or folder can meet. Anything else is a fault of
-    Studio's own, which nothing here says (an error's message may hold a path). */
-const coded = (e) => e !== null && typeof e === "object" && typeof e.code === "string";
 
 /** The place of the real path `real`, in this order: "dropbox" (Dropbox in the home, or the Dropbox that holds BRIMM Video), "downloads",
     "desktop", "drive" (under /Volumes, or on another device than the home) and "other". A device that cannot be looked at is taken as the
@@ -311,29 +307,12 @@ export function look(paths, ctx) {
 export const ROOM_SPARE = 1024 ** 3;
 /** How often a copy says how far it has got, at most: every 64 MiB, and at its end. */
 export const PROGRESS_BYTES = 64 * 1024 ** 2;
-/** How much a stream copy reads and writes at a time. */
-const CHUNK = 8 * 1024 ** 2;
-const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
-const readAt = promisify(read);
-const writeAt = promisify(write);
-
 /** A half-made folder's name, `.brimm-adding-<pid>-<n>`: a dotname, so the import, the library and the guide all pass it over (lib.js isMedia). */
 const HALF = /^\.brimm-adding-(\d+)-(\d+)$/;
 /** A run's work folder in runsFolder, for a drop folder in Dropbox: `add-<pid>`. */
 const WORK = /^add-(\d+)$/;
-/** The one name a file has in a half-made folder: `video<ext>`. */
-const HALF_FILE = /^video(\.[^/]*)?$/;
-/** How many names a file may take in the drop folder: its own, then "<stem> 2<ext>" and so on, up to "<stem> 99<ext>". */
-const NAMES = 99;
 /** The code of the error addFiles throws when another add holds adding.lock. */
 const BUSY = "EADDBUSY";
-/** The code of an error of add.js's own: a folder or a file it made is no longer the one it made. */
-const NOT_OURS = "EUNPINNED";
-
-/** A file's device and inode, "<dev>:<ino>". */
-const idOf = (s) => `${s.dev}:${s.ino}`;
-/** An error with the code `code`. */
-const fault = (code) => Object.assign(new Error(code), { code });
 
 /** How far a copy has got, as a row says it: "1.2 of 4.2 GB", both in the unit of the total, each as kinds.js sizeText writes a size. */
 export function partWords(done, total) {
@@ -357,40 +336,6 @@ function folderAt(dir) {
     if (coded(e)) return null;
     throw e;
   }
-}
-
-/** Run `fn`, letting an error the system gave go: what it was doing is left as it is. */
-const quietly = (fn) => {
-  try {
-    fn();
-  } catch (e) {
-    if (!coded(e)) throw e;
-  }
-};
-
-/** Inside a pin: whether the half-made folder `half` ({ name, id }) is still the folder add.js made, no link. Throws NOT_OURS if not. */
-function checkHalf(half) {
-  const s = lstatSync(half.name);
-  if (!s.isDirectory() || idOf(s) !== half.id) throw fault(NOT_OURS);
-}
-
-/** Inside a pin: whether the file at `name` is still the file add.js made, `id`, a regular file and no link. Throws NOT_OURS if not. */
-function checkMade(name, id) {
-  const s = lstatSync(name);
-  if (!s.isFile() || idOf(s) !== id) throw fault(NOT_OURS);
-}
-
-/** Inside a pin: remove the half-made folder at `path` when lstat shows a folder, not a link, holding only regular files named video<ext>:
-    each is unlinked, if it is still the file looked at, and the folder rmdir'd. Anything else is left. */
-function removeHalf(path) {
-  if (!lstatSync(path).isDirectory()) return;
-  const inside = readdirSync(path).map((name) => [`${path}/${name}`, name, lstatSync(`${path}/${name}`)]);
-  if (!inside.every(([, name, s]) => HALF_FILE.test(name) && s.isFile())) return;
-  for (const [at, , s] of inside) {
-    checkMade(at, idOf(s));
-    unlinkSync(at);
-  }
-  rmdirSync(path);
 }
 
 /** The sweep, at the start of every add: what a run that is no longer running left half-made. In a drop folder of this Mac's own (never one
@@ -424,120 +369,6 @@ function sweep(run) {
       }
     }, { root: runs.id })
   );
-}
-
-/** Inside a pin: the first name in the folder the process is in that nothing has: `name` itself, then "<stem> 2<ext>" up to "<stem>
-    99<ext>". lstat, so a link, even one to nothing, takes its name. Throws EEXIST when all are taken. Only a look: Node has no RENAME_EXCL,
-    so a copy is given its name by giveName, which refuses a name taken since; a Move by one rename (moveIn) is given the name looked at. */
-function freeName(name) {
-  const ext = extname(name);
-  const stem = ext ? name.slice(0, -ext.length) : name;
-  for (let n = 1; n <= NAMES; n++) {
-    const candidate = n === 1 ? name : `${stem} ${n}${ext}`;
-    try {
-      lstatSync(candidate);
-    } catch (e) {
-      if (e?.code === "ENOENT") return candidate;
-      throw e;
-    }
-  }
-  throw fault("EEXIST");
-}
-
-/** What a hard link fails with on a disk that makes none: there the copy is renamed in, as before. */
-const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "EMLINK"]);
-
-/** Inside a pin: put add.js's own finished copy, `temp` in its half-made folder in the drop folder, in place under the first free name for
-    `name` in the drop folder (freeName), the folder the process is in (Jason, 18 Dec 2026: the hard link allowed). A rename would write over
-    a file Finder moved in under that name since the look; a hard link refuses a taken name (EEXIST), and the next free name is tried. Both names
-    are in the drop folder, on its one disk. Gives { free, linked }: `linked` true when `temp` keeps its name too, for the caller to take
-    away once it has checked the file; false on a disk that makes no hard link, where the copy is renamed in, a name taken in that instant
-    being the known risk there. */
-function giveName(temp, name) {
-  for (let n = 1; n <= NAMES; n++) {
-    const free = freeName(name);
-    try {
-      linkSync(temp, free);
-      return { free, linked: true };
-    } catch (e) {
-      if (e?.code === "EEXIST") continue;
-      if (!NO_HARD_LINKS.has(e?.code)) throw e;
-      renameSync(temp, free);
-      return { free, linked: false };
-    }
-  }
-  throw fault("EEXIST");
-}
-
-/** Inside a pin: a new private half-made folder, `.brimm-adding-<pid>-<n>`, made by mkdirSync (which is exclusive: a name taken is passed
-    over) and looked at: { name, id }. */
-function makeHalf(next) {
-  for (;;) {
-    const name = `.brimm-adding-${process.pid}-${next()}`;
-    try {
-      mkdirSync(name, { mode: 0o700 });
-    } catch (e) {
-      if (e?.code === "EEXIST") continue;
-      throw e;
-    }
-    const s = lstatSync(name);
-    if (!s.isDirectory()) throw fault(NOT_OURS);
-    return { name, id: idOf(s) };
-  }
-}
-
-/** A stream copy of the file at `real` into `to`, a name in the half-made folder `half` of the folder `into` pins: the original is opened
-    O_RDONLY|O_NOFOLLOW and must be `own` (its fstat's device and inode), and the copy is made O_CREAT|O_EXCL|O_NOFOLLOW inside the pin and
-    written through its descriptor after it, to the original's end, so a file that grows is copied whole and its size then tells. `made(s)`
-    is given the new file's fstat once it is made, so that what is removed afterwards is only it. `tell(done)` is called as it goes; `stopping()`
-    is asked between reads. Gives "copied", "stopped", or the failure's code: "changed" (the original is not the one looked at), `readCode` (it
-    could not be read), "room" (the disk filled) or "drop" (the copy could not be written). */
-async function streamCopy({ real, own, into, half, to, made, tell, stopping, readCode }) {
-  let src = null;
-  let dst = null;
-  try {
-    try {
-      src = openSync(real, constants.O_RDONLY | NO_FOLLOW);
-    } catch (e) {
-      if (!coded(e)) throw e;
-      return e.code === "ENOENT" || e.code === "ELOOP" ? "changed" : readCode;
-    }
-    const s = fstatSync(src);
-    if (s.dev !== own.dev || s.ino !== own.ino) return "changed";
-    into(() => {
-      checkHalf(half);
-      dst = openSync(to, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_FOLLOW, 0o600);
-      made(fstatSync(dst));
-    });
-    const buffer = Buffer.allocUnsafe(CHUNK);
-    let done = 0;
-    for (;;) {
-      if (stopping()) return "stopped";
-      let got;
-      try {
-        ({ bytesRead: got } = await readAt(src, buffer, 0, CHUNK, null));
-      } catch (e) {
-        if (coded(e)) return readCode;
-        throw e;
-      }
-      if (got === 0) break;
-      for (let at = 0; at < got; ) {
-        try {
-          at += (await writeAt(dst, buffer, at, got - at, null)).bytesWritten;
-        } catch (e) {
-          if (coded(e)) return e.code === "ENOSPC" ? "room" : "drop";
-          throw e;
-        }
-      }
-      done += got;
-      tell(done);
-    }
-    tell(done, true);
-    return "copied";
-  } finally {
-    if (src !== null) closeSync(src);
-    if (dst !== null) closeSync(dst);
-  }
 }
 
 /** Whether the file at `real` may be renamed or put in the Trash: a regular file, no link, still `own` (its device and inode as first seen),
@@ -789,7 +620,7 @@ async function addOne(file, run) {
   };
   try {
     into(() => {
-      half = makeHalf(run.next);
+      half = makeHalf(run.next, ".brimm-adding-");
     });
 
     // 6. A clone on the same disk, into a name that is not there; else, or when the clone fails, a stream copy, once there is room (F8).
@@ -814,7 +645,7 @@ async function addOne(file, run) {
       if (!copied) {
         cleanUp();
         into(() => {
-          half = makeHalf(run.next);
+          half = makeHalf(run.next, ".brimm-adding-");
         });
         if (!roomy()) {
           cleanUp();

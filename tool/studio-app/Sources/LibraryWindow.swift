@@ -180,6 +180,12 @@ enum LibraryLog {
         libraryLogger.log("run \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, code \(code, privacy: .public), exit \(status, privacy: .public)")
     }
 
+    /// One files job (design 5.11): its name (FilesJob), how long it took, its last line's code, "none" without one, and node's exit
+    /// status (-1 when it could not be started). Never its words, which name a video.
+    static func files(verb: String, seconds: Double, code: String, status: Int) {
+        libraryLogger.log("files \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, \(code, privacy: .public), exit \(status, privacy: .public)")
+    }
+
     /// One run of `add.js add` (design 5.9): how long it took, its code (addRunCode: done's counts and add.js's own failure codes,
     /// never its words) and node's exit status (-1 when it could not be started; 3 when another add held adding.lock).
     static func added(seconds: Double, code: String, status: Int) {
@@ -287,6 +293,13 @@ final class LibraryKeys {
 /// chosen, Add is chosen (for `progress`, the paths are then dropped again and Add chosen once more, so that a second Add waits its
 /// turn), and after add.js's first event the window is drawn into library-pictures/<add scenario>-rows-<light|dark>.png; `progress` is
 /// then stopped, and once its rows have ended the window is drawn into library-pictures/progress-stopped-<light|dark>.png.
+///
+/// A row's details and a files job (plan L4b Task 7): library/choose, a row's key, chooses that row after the first look, in the view
+/// that shows it, and the window is drawn into library-pictures/<key>-<light|dark>.png. With library/job too, download or online (a job
+/// that asks no folder), that job is started on the row, and the window is drawn into library-pictures/<job>-<light|dark>.png once it
+/// has said a step, or at once for one that says none, or once it has ended without either. The stand-in cloud.js answers it by the
+/// scenario files/scenario. With library/job trash, the look is started on the row as Move to Trash… starts it, and once the sheet is up
+/// it is drawn alone into library-pictures/<files scenario>-sheet-<light|dark>.png; its button is never chosen.
 final class LibraryPictures {
     private let window: NSWindow
     private let model: AppModel
@@ -296,6 +309,10 @@ final class LibraryPictures {
     /// add/drop's made-up paths, nil when it is not there, and add's scenario.
     private let drop: [String]?
     private let addScenario: String
+    /// The row library/choose names, by its key, and the job library/job starts on it; nil when not asked.
+    private let choose: String?
+    private let job: FilesJob?
+    private let filesScenario: String
     private var asked = false
     private var watching: [AnyCancellable] = []
 
@@ -304,6 +321,7 @@ final class LibraryPictures {
         let folder = (temp as NSString).appendingPathComponent("brimm-fake-engine")
         let watched = (folder as NSString).appendingPathComponent("library")
         let added = (folder as NSString).appendingPathComponent("add")
+        let files = (folder as NSString).appendingPathComponent("files")
         let text = { (dir: String, name: String) in
             try? String(contentsOfFile: (dir as NSString).appendingPathComponent(name), encoding: .utf8)
         }
@@ -316,6 +334,9 @@ final class LibraryPictures {
         self.scenario = Self.plain(word(watched, "scenario")) ?? "layout-a"
         self.drop = text(added, "drop").map { Self.madeUp($0, under: added) }
         self.addScenario = Self.plain(word(added, "scenario")) ?? "mixed"
+        self.choose = Self.plain(word(watched, "choose"))
+        self.job = word(watched, "job").flatMap(FilesJob.init(rawValue:)).flatMap { job in !job.needsFolder ? job : nil }
+        self.filesScenario = Self.plain(word(files, "scenario")) ?? "trash"
         NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
     }
 
@@ -341,9 +362,10 @@ final class LibraryPictures {
         guard !asked else { return }
         asked = true
         guard let drop else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                guard let self else { return }
-                drawWindow(as: "\(scenario)-\(appearance).png")
+            if let choose, let row = model.libraryState.list?.videos.first(where: { $0.key == choose }) {
+                drawChosen(row)
+            } else {
+                drawSoon(as: "\(scenario)-\(appearance).png", after: 1.5)
             }
             return
         }
@@ -355,6 +377,50 @@ final class LibraryPictures {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.drawSheet() }
         }.store(in: &watching)
         model.dropped(drop)
+    }
+
+    /// The whole window, `seconds` on.
+    private func drawSoon(as name: String, after seconds: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self else { return }
+            drawWindow(as: name)
+        }
+    }
+
+    /// `row`, chosen in the view that shows it, and then its job, when one is asked: drawn once it has said a step, or, for one that
+    /// says none, a moment after it began; one that ends first is drawn with what it said.
+    private func drawChosen(_ row: LibraryRow) {
+        model.choose(view: viewShowing(row.key, in: model.libraryState.list))
+        model.choose(key: row.key)
+        guard let job, let id = row.id else {
+            drawSoon(as: "\(row.key)-\(appearance).png", after: 1.5)
+            return
+        }
+        if job == .trash {
+            drawTrashSheet(on: id)
+            return
+        }
+        let name = "\(job.rawValue)-\(appearance).png"
+        // Past the value held before the job: from then on, none again means it has ended.
+        model.$filesRun.dropFirst().first(where: { run in run.map { $0.progress != nil || !$0.job.hearsStop } ?? true }).sink { [weak self] _ in
+            guard let self else { return }
+            self.watching.removeAll()
+            drawSoon(as: name, after: 1)
+        }.store(in: &watching)
+        model.startFiles(job, on: id)
+    }
+
+    /// The Trash's sheet for the video `id`, drawn a moment after its look has given it. Nothing is moved.
+    private func drawTrashSheet(on id: String) {
+        model.$trashSheet.first(where: { $0 != nil }).sink { [weak self] _ in
+            guard let self else { return }
+            self.watching.removeAll()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, let sheet = window.attachedSheet, let frame = sheet.contentView?.superview else { return }
+                write(frame, as: "\(filesScenario)-sheet-\(appearance).png")
+            }
+        }.store(in: &watching)
+        model.startTrashLook(on: id)
     }
 
     /// The sheet the window holds, alone; then, for progress and failed, the Add that makes their rows.

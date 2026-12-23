@@ -85,6 +85,19 @@ const ROLES = {
   final: "Final video and hand-off"
 };
 
+/** library.js FILES_JOBS and filesAction: the words of each job a file's row offers that only the app runs. */
+const JOBS = { download: "Download", online: "Keep in the cloud only", "copy-original": "Copy to…", "copy-final": "Copy to…" };
+
+/** The jobs edit.js offers on the FILES row of `role` (libraryDetails), for a video this Mac keeps that is not gated: Download while the original is online
+    only, Keep in the cloud only once this Mac's own copy of the recording is gone (`macCopy`), then Copy to…; Copy to… on the recording when there is no
+    original (`listed`), and on the final video. None on a row whose file is missing. */
+function jobsOf(role, place, cloud, { macCopy, listed }) {
+  if (place === "missing" || place === "trash") return [];
+  if (role === "original") return [...(cloud ? ["download"] : macCopy ? [] : ["online"]), "copy-original"];
+  if (role === "recording") return listed ? [] : ["copy-original"];
+  return role === "final" ? ["copy-final"] : [];
+}
+
 /** A Mac as Studio speaks it (kinds.js spokenMac): "Sallie's laptop", "the Mac Studio". */
 const spoken = (mac) => (/['’]s\b/.test(mac) ? mac : `the ${mac}`);
 
@@ -93,7 +106,7 @@ const macView = (mac) => `mac:${mac.toLowerCase().replace(/[^a-z0-9]+/g, "-").re
 
 /** A file's place in words (placeOf). */
 function placeWords(place, mac) {
-  return { here: "This Mac", dropbox: "Dropbox", downloads: "Downloads", other: `On ${spoken(mac)}`, missing: "Missing", arriving: "Arriving from Dropbox…" }[place];
+  return { here: "This Mac", dropbox: "Dropbox", downloads: "Downloads", other: `On ${spoken(mac)}`, missing: "Missing", trash: "In the Trash", arriving: "Arriving from Dropbox…" }[place];
 }
 
 /** A length in seconds as the tile says it (lengthWords): "" for no length. */
@@ -148,10 +161,18 @@ function row(f, thisMac) {
     : { id: f.stage, words: known.words, view: known.view };
   const id = f.id ?? null;
   const tile = session ? { kind: "session", words: "S" } : gated ? { kind: "unanswered", words: "?" } : { kind: "length", words: lengthWords(f.seconds) };
+  // What the file rows' jobs go by (jobsOf): whether this Mac has its own copy of the recording, and whether there is an Original row.
+  const has = { macCopy: (f.files ?? []).some(([role, place]) => role === "recording" && place === "here"), listed: (f.files ?? []).some(([role]) => role === "original") };
+  const jobsFor = (role, place, cloud) => (id && here && !gated ? jobsOf(role, place, cloud, has).map((job) => ({ do: "files", label: JOBS[job], job, id, name: f.name })) : []);
   const actions = [];
   if (f.play && id) actions.push({ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"], say: talkSay(f.name) });
   if (f.reveal && id && !gated) actions.push({ do: "run", label: "Show in Finder", run: ["reveal", id, f.reveal, "--json"], say: talkSay(f.name) });
+  // edit.js mayFree: a video with files of its own on this Mac, not gated, archived or a plan.
+  if (id && here && !gated && f.stage !== "archived" && known.view !== "planned" && (f.files ?? []).some(([, place]) => place === "here")) actions.push({ do: "run", label: "Free up space", run: ["free", id, "--json"], say: talkSay(f.name) });
   if (id && here && f.stage !== "archived") actions.push({ do: "run", label: "Archive", run: ["archive", id, "--json"], say: talkSay(f.name) });
+  // edit.js mayTrash: the last button, on an archived or handed-off video with a file here the Trash could take.
+  const takes = ([role, place]) => place === "here" && (role === "recording" || role === "copy" || (role === "words" && f.stage === "archived"));
+  if (id && here && (f.stage === "archived" || f.stage === "ops") && (f.files ?? []).some(takes)) actions.push({ do: "files", label: "Move to Trash…", job: "trash", id, name: f.name });
   return {
     id,
     key: f.key ?? id,
@@ -173,7 +194,7 @@ function row(f, thisMac) {
     button: buttonOf(f.stage, { id, name: f.name, gated, session, otherMac }),
     actions,
     views: stage.view === "archived" ? ["archived"] : [...(stage.view ? [stage.view] : []), ...(session ? ["sessions"] : []), "all", macView(here ? thisMac : otherMac)],
-    files: (f.files ?? []).map(([role, place, bytes, cloud = false]) => ({ role, words: ROLES[role], place, where: placeWords(place, mac), cloud, bytes: bytes ?? null, actions: [] })),
+    files: (f.files ?? []).map(([role, place, bytes, cloud = false]) => ({ role, words: ROLES[role], place, where: placeWords(place, mac), cloud, bytes: bytes ?? null, actions: jobsFor(role, place, cloud) })),
     projects: gated ? [] : (f.projects ?? []).map((p) => (p.action?.do === "run" ? { ...p, action: { ...p.action, say: openInSay(f.name) } } : p)),
     reelKit: gated ? [] : (f.reelKit ?? []),
     ops: f.ops ?? null,
@@ -265,7 +286,7 @@ function layoutA(otherMac) {
     },
     { id: "p20261218-0000-g7", name: "Client stories", stage: "film", kind: "Planned video", line: ["2 shots"], next: "Film it, then drop the footage in." },
     { id: "v20261202-1610-h8", name: "Video of 2 Dec", stage: "left-alone", gated: true, seconds: 95, bytes: 140000000, recorded: "2026-12-02", line: ["2 min"], play: true, files: [["original", "dropbox", 140000000, true]] },
-    { id: "v20261120-0900-a9", name: "Autumn promo", stage: "archived", kind: "Short video", seconds: 41, bytes: 160000000, recorded: "2026-11-20", line: ["short video"], play: true, files: [["original", "dropbox", 160000000, true]] },
+    { id: "v20261120-0900-a9", name: "Autumn promo", stage: "archived", kind: "Short video", seconds: 41, bytes: 160000000, recorded: "2026-11-20", line: ["short video"], play: true, files: [["original", "dropbox", 160000000, true], ["recording", "trash"], ["copy", "here", 210000000]] },
     { id: "v20261211-1300-j9", name: "Studio tour", stage: "in-app", mac: otherMac, seconds: 400, bytes: 900000000, recorded: "2026-12-11", line: ["main video"], next: `It is on ${spoken(otherMac)}. Carry on there.`, files: [["original", "other", 900000000]] }
   ];
 }
@@ -374,6 +395,7 @@ const RUNNABLE = [
   ["reveal", "<id>", "<role>", "--json"],
   ["archive", "<id>", "--json"],
   ["unarchive", "<id>", "--json"],
+  ["free", "<id>", "--json"],
   ["guide", "ops", "--json"],
   ["guide", "drop", "--json"],
   ["library", "fetch", "<key>", "--json"],

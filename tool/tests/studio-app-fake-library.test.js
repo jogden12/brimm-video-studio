@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { archiveAction, OTHER_PLACES, RUNNABLE, ROLES, STAGES, VIEWS, WORDS, buttonOf, mayRun, placeOf, playAction, revealAction, stageOf, tileOf, trailFor } from "../library.js";
+import { archiveAction, filesAction, freeAction, OTHER_PLACES, RUNNABLE, ROLES, STAGES, VIEWS, WORDS, buttonOf, mayRun, placeOf, playAction, revealAction, stageOf, tileOf, trailFor } from "../library.js";
 import { check, checkerPath, noChecker } from "./studio-app-check.js";
 
 const LIBRARY = fileURLToPath(new URL("../studio-app/dev/fake-library.mjs", import.meta.url));
@@ -136,11 +136,20 @@ describe("the stand-in library", () => {
         }
         // Archive for every video kept here that is not archived.
         assert.equal(row.actions.some((action) => action.label === WORDS.archive), Boolean(row.id) && row.here && row.stage.id !== "archived", at);
+        // Free up space, just before Archive, for a video with files of its own on this Mac that is not gated, archived or a plan.
+        const freed = Boolean(row.id) && row.here && !row.gated && row.stage.id !== "archived" && row.stage.view !== "planned" && row.files.some((f) => f.place === "here");
+        assert.equal(row.actions.some((action) => action.label === WORDS.free), freed, at);
+        if (freed) assert.deepEqual(row.actions.filter((action) => action.do !== "files").slice(-2).map((action) => action.label), [WORDS.free, WORDS.archive], at);
+        // Move to Trash…, last, for an archived or handed-off video with a file here the Trash could take (edit.js mayTrash).
+        const takes = (f) => f.place === "here" && (f.role === "recording" || f.role === "copy" || (f.role === "words" && row.stage.id === "archived"));
+        const trashed = Boolean(row.id) && row.here && ["archived", "ops"].includes(row.stage.id) && row.files.some(takes);
+        assert.equal(row.actions.some((action) => action.job === "trash"), trashed, at);
+        if (trashed) assert.equal(row.actions.at(-1).label, WORDS.moveToTrash, at);
         for (const run of runsOf(row)) assert.ok(mayRun(run), `${at}: ${JSON.stringify(run)}`);
         // Every run carries the sentence the window copies when its reply asks her something, as library.js builds it: Play and Show in
         // Finder Talk to Claude's, a project's Open its "Open … in HyperFrames".
         for (const action of row.actions) {
-          const own = action.label === WORDS.play ? playAction(row.id, row.name) : action.label === WORDS.archive ? archiveAction(row.id, row.name) : revealAction(row.id, action.run[2], row.name);
+          const own = action.do === "files" ? filesAction("trash", row.id, row.name) : action.label === WORDS.play ? playAction(row.id, row.name) : action.label === WORDS.archive ? archiveAction(row.id, row.name) : action.label === WORDS.free ? freeAction(row.id, row.name) : revealAction(row.id, action.run[2], row.name);
           assert.deepEqual(action, own, at);
         }
         for (const project of row.projects.filter((p) => p.action?.do === "run")) assert.equal(project.action.say, WORDS.openIn(row.name), at);
@@ -155,9 +164,24 @@ describe("the stand-in library", () => {
         for (const file of row.files) {
           assert.equal(file.words, ROLES.find((r) => r.id === file.role).words, at);
           assert.equal(file.where, placeOf(file.place, { mac: row.mac }), at);
+          // Download, Keep in the cloud only and Copy to…, as edit.js offers them (mayOfferFiles), each as library.js builds it: on a video of this Mac
+          // that is not gated, and never of a file that is missing.
+          const macCopy = row.files.some((f) => f.role === "recording" && f.place === "here");
+          const listed = row.files.some((f) => f.role === "original");
+          const jobs = !row.id || !row.here || row.gated || ["missing", "trash"].includes(file.place) ? []
+            : file.role === "original" ? [...(file.cloud ? ["download"] : macCopy ? [] : ["online"]), "copy-original"]
+              : file.role === "recording" && !listed ? ["copy-original"]
+                : file.role === "final" ? ["copy-final"] : [];
+          assert.deepEqual(file.actions, jobs.map((job) => filesAction(job, row.id, row.name)), `${at} ${file.role}`);
         }
       }
     }
+  });
+
+  it("shows a recording she moved to the Trash on layout A's archived video, with no size and no button (plan L4b, Task 9)", () => {
+    const put = libraryIn("layout-a").videos.find((video) => video.stage.id === "archived");
+    const recording = put.files.find((file) => file.role === "recording");
+    assert.deepEqual([recording.place, recording.where, recording.bytes, recording.actions], ["trash", "In the Trash", null, []]);
   });
 
   it("gives the window's sample scenarios what they are for", () => {
@@ -169,6 +193,10 @@ describe("the stand-in library", () => {
     assert.ok(layout.videos.length >= 8, "layout A has a row of each kind");
     assert.equal(layout.dev, false);
     assert.equal(layout.update.ready, false);
+    // Layout A has an Original row in each state, for the window's pictures: online only (Download), whole with this Mac's copy there (Copy to… alone),
+    // and whole with it gone (Keep in the cloud only); and a Final row, and a row whose Recording row is the one to copy from.
+    const offered = new Set(layout.videos.flatMap((r) => r.files).map((f) => `${f.role}: ${f.actions.map((a) => a.job).join(" ")}`));
+    for (const state of ["original: download copy-original", "original: copy-original", "original: online copy-original", "final: copy-final"]) assert.ok(offered.has(state), `${state} in ${[...offered].join("; ")}`);
     // Every lifecycle view, Sessions and Archived has a row in layout A; the gated scenario has an archived session.
     assert.ok(libraryIn("gated").videos.some((r) => r.session && r.stage.id === "archived"));
     for (const view of VIEWS) assert.ok(layout.views.find((v) => v.id === view.id).count > 0, view.id);
@@ -267,13 +295,13 @@ describe("the stand-in library", () => {
 
   it("refuses a command the window may not run, and records it", () => {
     const temp = tempWith("layout-a");
-    for (const run of [["free", "x", "--json"], ["which", "x", "--json"], ["guide", "drop", "zoom", "--json"], []]) {
+    for (const run of [["free", "x"], ["which", "x", "--json"], ["guide", "drop", "zoom", "--json"], []]) {
       const { status, json } = lineOf(temp, ...run);
       assert.equal(status, 2, run.join(" "));
       assert.equal(json.ok, false);
       assert.equal(json.code, 2);
     }
-    assert.deepEqual(ranIn(temp), [["free", "x", "--json"], ["which", "x", "--json"], ["guide", "drop", "zoom", "--json"], []]);
+    assert.deepEqual(ranIn(temp), [["free", "x"], ["which", "x", "--json"], ["guide", "drop", "zoom", "--json"], []]);
   });
 
   it("shows layout A with no scenario, or one it does not know", () => {
@@ -343,7 +371,7 @@ describe("the stand-in library", () => {
     lineOf(temp, "library");
     for (const run of SAMPLE_RUNS) lineOf(temp, ...run);
     lineOf(temp, "library", "places", "hyperframes");
-    lineOf(temp, "free", "x", "--json");
+    lineOf(temp, "free", "x");
     assert.deepEqual(listing(temp).filter((path) => !before.includes(path)).sort(), ["brimm-fake-engine/library-ran", "brimm-fake-engine/library-ran/ran.jsonl"]);
   });
 });

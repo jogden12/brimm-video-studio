@@ -1,0 +1,220 @@
+{
+ "library": 1,
+ "at": "2026-12-16T10:42:00-05:00",
+ "mac": "Mac Studio",
+ "views": [
+  {
+   "id": "all",
+   "words": "All",
+   "count": 3
+  }
+ ],
+ "videos": [
+  {
+   "key": "v20261201-1115-f6",
+   "name": "Winter workshop",
+   "gated": false,
+   "line": "a line",
+   "views": [
+    "all"
+   ],
+   "files": [
+    {
+     "role": "original",
+     "words": "original",
+     "place": "dropbox",
+     "where": "Dropbox",
+     "cloud": true,
+     "bytes": 1000,
+     "actions": [
+      {
+       "do": "run",
+       "label": "Show in Finder",
+       "run": [
+        "reveal",
+        "v20261201-1115-f6",
+        "original",
+        "--json"
+       ],
+       "say": "s"
+      },
+      {
+       "do": "files",
+       "label": "Download",
+       "job": "download",
+       "id": "v20261201-1115-f6"
+      },
+      {
+       "do": "files",
+       "label": "Unknown job",
+       "job": "move",
+       "id": "v20261201-1115-f6"
+      },
+      {
+       "do": "files",
+       "label": "Another row's id",
+       "job": "download",
+       "id": "v20261210-0900-b2"
+      },
+      {
+       "do": "files",
+       "label": "A run beside it",
+       "job": "download",
+       "id": "v20261201-1115-f6",
+       "run": [
+        "free",
+        "v20261201-1115-f6",
+        "--yes",
+        "--json"
+       ]
+      },
+      {
+       "do": "files",
+       "label": "A path beside it",
+       "job": "download",
+       "id": "v20261201-1115-f6",
+       "path": "/Users/x/y.mov"
+      },
+      {
+       "do": "files",
+       "label": "A null path beside it",
+       "job": "download",
+       "id": "v20261201-1115-f6",
+       "path": null
+      },
+      {
+       "do": "files",
+       "label": "No id",
+       "job": "download"
+      },
+      {
+       "do": "files",
+       "label": "No job",
+       "id": "v20261201-1115-f6"
+      },
+      {
+       "do": "files",
+       "job": "download",
+       "id": "v20261201-1115-f6"
+      },
+      {
+       "do": "files",
+       "label": "Keep in the cloud only",
+       "job": "online",
+       "id": "v20261201-1115-f6"
+      },
+      {
+       "do": "files",
+       "label": "Copy to…",
+       "job": "copy-original",
+       "id": "v20261201-1115-f6"
+      }
+     ]
+    },
+    {
+     "role": "final",
+     "words": "final",
+     "place": "dropbox",
+     "where": "Dropbox",
+     "cloud": true,
+     "bytes": 1000,
+     "actions": [
+      {
+       "do": "files",
+       "label": "Copy to…",
+       "job": "copy-final",
+       "id": "v20261201-1115-f6"
+      }
+     ]
+    }
+   ],
+   "id": "v20261201-1115-f6",
+   "button": {
+    "do": "files",
+    "label": "On the row's button",
+    "job": "download",
+    "id": "v20261201-1115-f6"
+   },
+   "actions": [
+    {
+     "do": "files",
+     "label": "Among the row's actions",
+     "job": "download",
+     "id": "v20261201-1115-f6"
+    }
+   ],
+   "projects": [
+    {
+     "words": "A project",
+     "action": {
+      "do": "files",
+      "label": "On a project",
+      "job": "download",
+      "id": "v20261201-1115-f6"
+     }
+    }
+   ]
+  },
+  {
+   "key": "v20261202-1610-h8",
+   "name": "Video of 2 Dec",
+   "gated": true,
+   "line": "a line",
+   "views": [
+    "all"
+   ],
+   "files": [
+    {
+     "role": "original",
+     "words": "original",
+     "place": "dropbox",
+     "where": "Dropbox",
+     "cloud": true,
+     "bytes": 1000,
+     "actions": [
+      {
+       "do": "files",
+       "label": "Download",
+       "job": "download",
+       "id": "v20261202-1610-h8"
+      },
+      {
+       "do": "files",
+       "label": "Copy to…",
+       "job": "copy-original",
+       "id": "v20261202-1610-h8"
+      }
+     ]
+    }
+   ],
+   "id": "v20261202-1610-h8"
+  },
+  {
+   "key": "v20261210-0900-b2",
+   "name": "Spring offer",
+   "gated": false,
+   "line": "a line",
+   "views": [
+    "all"
+   ],
+   "files": [
+    {
+     "role": "original",
+     "words": "original",
+     "place": "dropbox",
+     "where": "Dropbox",
+     "cloud": true,
+     "bytes": 1000,
+     "actions": [
+      {
+       "do": "files",
+       "label": "Download",
+       "job": "download",
+       "id": "v20261210-0900-b2"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

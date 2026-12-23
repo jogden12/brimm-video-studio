@@ -30,6 +30,10 @@ struct LibraryPage: View {
             }
             Rectangle().fill(Brand.line).frame(height: 1)
             LibraryFoot(model: model)
+                // Move to Trash…'s sheet (design 5.11), on the foot since the window's own sheet is the Add sheet's.
+                .sheet(isPresented: Binding(get: { model.trashSheet != nil }, set: { if !$0 { model.cancelTrash() } })) {
+                    TrashSheetView(model: model)
+                }
         }
         .font(LibraryFont.ui)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -133,11 +137,12 @@ struct ButtonWords: View {
 }
 
 /// A button of the window's: its words in capitals, the main style when `primary`, else the window's own outlined style, and its
-/// own words for VoiceOver.
+/// own words for VoiceOver. One that is `off` is dimmed and cannot be pressed.
 private struct LibraryButton: View {
     let model: AppModel
     let words: String
     var primary = false
+    var off = false
     let act: () -> Void
 
     var body: some View {
@@ -146,11 +151,13 @@ private struct LibraryButton: View {
                 .buttonStyle(MainButtonStyle())
                 .accessibilityLabel(words)
                 .modifier(TellsFocus(model: model))
+                .disabled(off)
         } else {
             Button(action: act) { ButtonWords(words: words) }
                 .buttonStyle(SecondaryButtonStyle())
                 .accessibilityLabel(words)
                 .modifier(TellsFocus(model: model))
+                .disabled(off)
         }
     }
 }
@@ -167,6 +174,36 @@ struct TellsFocus: ViewModifier {
             .focused($focused)
             .onChange(of: focused) { now in model.buttonFocus.changed(now) }
             .onDisappear { if focused { model.buttonFocus.changed(false) } }
+    }
+}
+
+/// Buttons side by side, going onto as many lines as the pane's width takes (wrappedRows), each at its own size.
+private struct WrappedButtons: Layout {
+    private let spacing: CGFloat = 8
+
+    private func arranged(_ subviews: Subviews, width: CGFloat) -> (sizes: [CGSize], lines: [[Int]]) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return (sizes, wrappedRows(sizes.map { Double($0.width) }, spacing: Double(spacing), width: Double(width)))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (sizes, lines) = arranged(subviews, width: proposal.width ?? .infinity)
+        let widths = lines.map { line in line.reduce(0) { $0 + sizes[$1].width } + spacing * CGFloat(line.count - 1) }
+        let heights = lines.map { line in line.map { sizes[$0].height }.max() ?? 0 }
+        return CGSize(width: widths.max() ?? 0, height: heights.reduce(0, +) + spacing * CGFloat(max(lines.count - 1, 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (sizes, lines) = arranged(subviews, width: bounds.width)
+        var y = bounds.minY
+        for line in lines {
+            var x = bounds.minX
+            for at in line {
+                subviews[at].place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(sizes[at]))
+                x += sizes[at].width + spacing
+            }
+            y += (line.map { sizes[$0].height }.max() ?? 0) + spacing
+        }
     }
 }
 
@@ -548,9 +585,9 @@ struct LibraryDetails: View {
                         }
                     }
                     if !row.actions.isEmpty {
-                        HStack(spacing: 8) {
+                        WrappedButtons {
                             ForEach(Array(row.actions.enumerated()), id: \.offset) { _, action in
-                                LibraryButton(model: model, words: action.label) { model.run(action, on: row) }
+                                LibraryButton(model: model, words: action.label, off: action.isFiles && !model.filesMayStartNow) { model.run(action, on: row) }
                             }
                         }
                     }
@@ -650,9 +687,11 @@ private struct FilesTable: View {
                     }
                     .font(LibraryFont.small)
                     if !file.actions.isEmpty {
-                        HStack(spacing: 8) {
+                        WrappedButtons {
                             ForEach(Array(file.actions.enumerated()), id: \.offset) { _, action in
-                                LibraryButton(model: model, words: action.label) { model.run(action, on: row) }
+                                LibraryButton(model: model, words: action.label, off: action.isFiles && !model.filesMayStartNow) {
+                                    model.run(action, on: row)
+                                }
                             }
                         }
                     }
@@ -667,9 +706,12 @@ private struct FilesTable: View {
 
 // MARK: The foot
 
-/// The foot, one line: this Mac's free space and Studio's version on the left, one notice in the middle, shown with its failure mark
-/// when the last look failed, and Studio Status… on the right, after "A new version is ready" and Restart to update while upkeep has
+/// The foot: this Mac's free space and Studio's version on the left, one notice in the middle of up to two lines (what was said of a
+/// button is shown whole, on as many as it needs), shown with its
+/// failure mark when the last look failed, and Studio Status… on the right, after "A new version is ready" and Restart to update while upkeep has
 /// found a newer build (design 5.6). Restart to update starts the app's own Check for Updates, which waits until nothing is at work.
+/// While a files job runs (design 5.11), the middle holds its words, or a turning mark before it has said any, with Stop for one that
+/// hears it, and under them only what was said since it began.
 struct LibraryFoot: View {
     @ObservedObject var model: AppModel
 
@@ -680,13 +722,31 @@ struct LibraryFoot: View {
                 Text(left).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
             }
             Spacer(minLength: 12)
-            if let notice = state.footNotice {
-                if state.footFault {
-                    Label(notice, systemImage: "exclamationmark.circle").font(LibraryFont.small).lineLimit(1)
-                } else {
-                    Text(notice).font(LibraryFont.small).lineLimit(1)
+            VStack(spacing: 4) {
+                if let run = model.filesRun {
+                    HStack(spacing: 8) {
+                        if let words = run.progress {
+                            // Cut in the middle, so that how far it has got is still read after a long name.
+                            Text(words).font(LibraryFont.small).lineLimit(2).truncationMode(.middle)
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
+                        if run.offersStop {
+                            LibraryButton(model: model, words: LibraryWords.stop) { model.stopFiles() }
+                        }
+                    }
+                } else if model.trashLooking {
+                    ProgressView().controlSize(.small)
+                }
+                if let notice = model.filesRun == nil ? state.footNotice : state.footNoticeWhileWorking {
+                    if state.footFault {
+                        Label(notice, systemImage: "exclamationmark.circle").font(LibraryFont.small).lineLimit(state.footNoticeLines).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(notice).font(LibraryFont.small).lineLimit(state.footNoticeLines).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
+            .multilineTextAlignment(.center)
             Spacer(minLength: 12)
             if state.footUpdate {
                 Text(LibraryWords.updateReady).font(LibraryFont.small).lineLimit(1)

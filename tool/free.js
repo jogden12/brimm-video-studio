@@ -1,8 +1,8 @@
 // Giving an episode's room back on this Mac (architecture 2026-10-27: sections 6.1 and 7.4, and risk 10; plan PR 15). A working copy is
 // a second copy of the video, and the app and its agent write renders into a project all day, so an old episode takes room on the
 // Mac's own disk. `free` takes the working copy and the renders away and nothing else: a project's text files, `brimm/`,
-// `.hyperframes/` and every export stay, and so does the episode in Dropbox, so the video is made again when she opens the project
-// (app.js puts it back).
+// `.hyperframes/`, every export and the app's note of it stay, and so does the episode in Dropbox, so the video is made again when she
+// opens the project (app.js puts it back).
 //
 // It deletes files, so it takes nothing it has not named, and names nothing it has not looked at:
 //   - The paths are named: the episode's folder of copies (workcopy.js workCopyDir), and for each project of the record's
@@ -10,7 +10,10 @@
 //     is the one project `app` puts the video back into (an explainer's, PR H6, holds media/voiceover.m4a instead, and one in a HeyGen
 //     voice no video at all: app.js mediaOf). A Reel's video, and a kept project's, stay on purpose (Jason, 2026-12-15): it is
 //     small, and it might not be made again as it was (app-reel.js makes a Reel once and opens it as it is), and it says so. Nothing is found by listing a folder or by
-//     a pattern, so a file that only looks like one of them stays. A session clip's project is not named at all (`clips … done` is
+//     a pattern, so a file that only looks like one of them stays; but a project's renders/ is listed for the notes the app keeps there
+//     of its exports (exports.js isExportRecord), and where one is, each other thing in it goes by itself, and the notes and the folder
+//     stay: such a note is the one way Studio finds an export she saved under a name of her own, or in a folder of her own, and she may not
+//     have handed it off yet. A session clip's project is not named at all (`clips … done` is
 //     its way out), and neither is a folder the record does not list. The record comes from Dropbox, where the other Mac writes it,
 //     so a project's name that is not one plain folder name (app.js plainName) is left out and never joined to a path, and a folder
 //     is told from a session clip's by what it is on the volume, not by how the record spells its name: a volume that ignores case,
@@ -21,12 +24,15 @@
 //     (the others), not a link. A path that is not there is skipped. Anything else refuses the whole command. And it is looked at
 //     again just before it goes, since the disk is not still while the others go: a video is removed without the option that goes
 //     into a folder, so that a folder put in its place is not taken; and what is removed is the real path just looked at, so a link
-//     in the way cannot lead the removal elsewhere.
+//     in the way cannot lead the removal elsewhere. Each thing taken out of a renders/ by itself is looked at again and removed the same
+//     way, and a link there goes without what it leads to.
 //   - It refuses before it takes anything: while the other Mac has the episode, while HyperFrames is running or cannot be told (its
 //     project may be open on the video), while a run is at work on the episode, when a project's renders holds a video and the
 //     episode is not handed off yet (a render the agent made lands there, and may be the only copy: architecture 8.1 takes such a
-//     file only with her yes), and when the video could not be made again (the recording is not in the episode, or has changed since
-//     the project was made from it: that video would be gone for good).
+//     file only with her yes), when it is handed off and a project's renders holds a video changed since the export its hand-off took
+//     from that very project, or any video when it took none from it (it may be kept nowhere else: plan 2026-12-22 L4b), and when the video
+//     could not be made again (the recording is not in the episode, or has changed since the project was made from it: that video
+//     would be gone for good).
 // It writes no record, takes no claim and starts nothing: it is a Mac's own business, and `app` finds a project's video gone by
 // looking for the file.
 //
@@ -36,9 +42,10 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
-import { byReelKit, changedSince, isMain, mediaOf, plainName } from "./app.js";
+import { KEPT, byReelKit, changedSince, isMain, mediaOf, plainName } from "./app.js";
 import { runningCommand } from "./detached.js";
 import { heldText, shownName } from "./episode.js";
+import { isExportRecord } from "./exports.js";
 import { sizeText } from "./kinds.js";
 import { episodeWork, workFolder } from "./settings.js";
 import { workCopyDir, workCopyLockOf } from "./workcopy.js";
@@ -52,12 +59,17 @@ const APP_PROGRAM = "HyperFrames";
 
 // --- What is said ---
 
-const QUIT = "Quit HyperFrames first, then ask again. Nothing was taken away.";
-const CANT_TELL = "I can't tell whether HyperFrames is open. Quit it if it is, then ask again. Nothing was taken away.";
-const beingMade = (name) => `The video for HyperFrames is being made for ${name}. Say "how far is it?", and ask again when it is done. Nothing was taken away.`;
-const stillAtWork = (name) => `Something is still at work on ${name}. Say "how far is it?", and ask again when it is done. Nothing was taken away.`;
+const QUIT = "Quit HyperFrames first, then try again. Nothing was taken away.";
+const CANT_TELL = "Studio can't tell whether HyperFrames is open. Quit it if it is, then try again. Nothing was taken away.";
+const beingMade = (name) => `The video for HyperFrames is being made for ${name}. Try again when it is done. Nothing was taken away.`;
+const stillAtWork = (name) => `Studio is still at work on ${name}. Try again when that is done. Nothing was taken away.`;
 const notAsMade = (name) => `The folder for ${name} on this Mac is not as it was made, so nothing was taken away. Ask Jason.`;
-const renderKept = (name) => `HyperFrames made a video for ${name} that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or keep that video somewhere else, then ask again.`;
+/** A video HyperFrames rendered that may be the only copy, of `what`: the video by its name, or "Reel 2 of" it. Each line says only what clears it. A
+    hand-off takes an export, and a render only when she names its file, so handing the same export off again would not clear it; a copy of the render kept
+    somewhere else would not either; and in a project no hand-off takes from any more (canBeHandedOff), only moving the video out does. */
+const renderKept = (what) => `HyperFrames made a video for ${what} that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or move that video out of its project, then try again.`;
+const renderSince = (what) => `HyperFrames made a video for ${what} that may not be the one handed off, and may be kept nowhere else. Nothing was taken away. Export it from HyperFrames and hand it off again, or move that video out of its project, then try again.`;
+const renderUnused = (what) => `HyperFrames made a video for ${what} that may be kept nowhere else, in a project that is no longer in use. Nothing was taken away. Move that video out of that project, then try again.`;
 const notThere = (name) => `The recording of ${name} is not in its folder, so the video made from it could not be made again. Nothing was taken away.`;
 const changed = (name) => `The recording of ${name} has changed since its HyperFrames project was made, so the video made from it could not be made again as it was. Nothing was taken away.`;
 const nothing = (name) => `There is nothing to take away for ${name} on this Mac.`;
@@ -145,8 +157,9 @@ function identityOf(path) {
   }
 }
 
-/** Look at the disk for the paths `free` has named: { targets, stays }, each of `targets` { path, type, what, project } with `path`
-    the real path to remove, `type` "file" or "folder", and `what` "video" (a project's), "renders" or "copies"; and `stays` the
+/** Look at the disk for the paths `free` has named: { targets, stays }, each of `targets` { path, type, what, project, key } with
+    `path` the real path to remove, `type` "file" or "folder", `what` "video" (a project's), "renders" or "copies", and `project` and `key`
+    its project's name and key (null for the copies); and `stays` the
     media/recording.mp4 of the other projects that are there, which are left; or { bad: true } when anything is not as it was made.
     Videos come first, then renders, then the folder of copies, and a path that is not there is left out. The work folder is looked
     at first: one that is not there has nothing to take. A project whose folder is a session clip's folder on the volume, whatever
@@ -176,9 +189,9 @@ function lookAt(ctx, paths) {
     if (!(there.id && clipIds.has(there.id))) named.push(project);
   }
   const wanted = [
-    ...named.filter((p) => p.video !== null).map((p) => ({ path: p.video, type: "file", what: "video", project: p.name })),
-    ...named.map((p) => ({ path: p.renders, type: "folder", what: "renders", project: p.name })),
-    { path: paths.copies, type: "folder", what: "copies", project: null }
+    ...named.filter((p) => p.video !== null).map((p) => ({ path: p.video, type: "file", what: "video", project: p.name, key: p.key })),
+    ...named.map((p) => ({ path: p.renders, type: "folder", what: "renders", project: p.name, key: p.key })),
+    { path: paths.copies, type: "folder", what: "copies", project: null, key: null }
   ];
   const targets = [];
   for (const want of wanted) {
@@ -191,14 +204,14 @@ function lookAt(ctx, paths) {
     if (there.bad) return { bad: true };
     if (there.missing) continue;
     if (there.type !== want.type) return { bad: true };
-    targets.push({ path: join(parent.path, basename(want.path)), type: want.type, what: want.what, project: want.project });
+    targets.push({ path: join(parent.path, basename(want.path)), type: want.type, what: want.what, project: want.project, key: want.key });
   }
   const stays = named.filter((p) => p.stays !== null && !kindOf(p.stays).missing).map((p) => p.stays);
   return { targets, stays };
 }
 
 /** Look again at a path just before it goes, as it was looked at first: the real path of its folder is that folder's own path (no
-    link has been put in the way since, the work folder's included), and it is still a file, or a folder, as it was. { still: true };
+    link has been put in the way since, the work folder's included), and it is still a file, a folder or neither, as it was. { still: true };
     { gone: true } when it is no longer there; { bad: true } when it is not what it was, or cannot be looked at. */
 function lookAgain(target) {
   const parent = realOf(dirname(target.path));
@@ -234,15 +247,59 @@ const VIDEO = /\.(?:mp4|mov|m4v|webm)$/i;
 
 /** Whether a folder holds a video at any depth: a file whose name ends as a video's does. A link is neither looked into nor counted,
     since what it leads to is not in the folder. A folder that cannot be read is taken to hold one: the question is asked to keep
-    what may be the only copy. `list(path)` is how a folder is read, as readdirSync with its entries as Dirents: a test gives another. */
-function holdsVideo(path, list) {
+    what may be the only copy. `list(path)` is how a folder is read, as readdirSync with its entries as Dirents: a test gives another.
+    `counts(path)` says whether a video found counts: every one, unless it is given. */
+function holdsVideo(path, list, counts = () => true) {
   let entries;
   try {
     entries = list(path);
   } catch (e) {
     return true;
   }
-  return entries.some((entry) => !entry.isSymbolicLink() && (entry.isDirectory() ? holdsVideo(join(path, entry.name), list) : entry.isFile() && VIDEO.test(entry.name)));
+  return entries.some((entry) => !entry.isSymbolicLink() && (entry.isDirectory() ? holdsVideo(join(path, entry.name), list, counts) : entry.isFile() && VIDEO.test(entry.name) && counts(join(path, entry.name))));
+}
+
+/** Whether a project's renders (`target`, lookAt's) may hold the only copy of a video once the episode is handed off: a video changed since the
+    export the hand-off's part of that project's key was made from (`source.mtimeMs`, finish.js), at any depth; or any video at all when no part
+    is of that very project (the part says its `project`: one kept for an earlier kind has none, since another took its key, and so has a project
+    whose key was handed off from a Reel Kit edit) or none says its time, or when a video's own time cannot be read. The finish's own `at` is
+    not asked: a spelling corrected in the hand-off moves it on, past a render made since. `look(path)` is a video's stat, as lstatSync. */
+function holdsLaterVideo(target, record, list, look) {
+  const part = record.finished?.parts?.[target.key];
+  const took = part?.project === target.project ? part.source?.mtimeMs : undefined;
+  return holdsVideo(target.path, list, (path) => {
+    if (!Number.isFinite(took)) return true;
+    try {
+      return !(look(path).mtimeMs <= took);
+    } catch (e) {
+      return true;
+    }
+  });
+}
+
+/** Whether the next hand-off can take an export of the project `target` is of (lookAt's), as exports.js exportsFound has it: the main project in use, or a
+    Reel's that is not kept for an earlier kind, of a Reel not dropped since. */
+function canBeHandedOff(target, record) {
+  const listed = record.app.projects;
+  if (target.key === "main") return listed.find((project) => Boolean(project) && isMain(project))?.name === target.project;
+  const dropped = Array.isArray(record.reels) && record.reels.some((reel) => reel?.status === "dropped" && `reel ${reel.n}` === target.key);
+  return !dropped && listed.some((project) => project?.key === target.key && project.name === target.project && project.state !== KEPT);
+}
+
+/** What goes of a project's renders (`target`, lookAt's), as targets: the folder itself; or, when the app's note of an export is straight in it
+    (exports.js isExportRecord, and a file: a folder or a link of such a name is no note), each other thing in it by itself, so that the notes
+    stay, and the folder with them. Each of those is as `target` but for its `path` and its `type`: "file", "folder", or "other" for a link and
+    anything else. null when the folder cannot be read (`list`, as holdsVideo's). */
+function rendersToGo(target, list) {
+  let entries;
+  try {
+    entries = list(target.path);
+  } catch (e) {
+    return null;
+  }
+  const isNote = (entry) => entry.isFile() && isExportRecord(entry.name);
+  if (!entries.some(isNote)) return [target];
+  return entries.filter((entry) => !isNote(entry)).map((entry) => ({ ...target, path: join(target.path, entry.name), type: entry.isFile() ? "file" : entry.isDirectory() ? "folder" : "other" }));
 }
 
 /** Whether the episode in `folder` has been handed off to BRIMM Ops, for sure: its record says it was finished, or a hand-off
@@ -277,10 +334,11 @@ const both = (things) => things.join(" and ");
     machine, root, alive, say, stat }; `found` is { name, folder }, the name of the episode's folder in Episodes and its path; and
     `record` is the episode's record. The order of what it does is the head of this file's. `deps`: `running(name)` says whether the
     program of that name is running (true or false, as a promise or not; a throw, or anything else, is that it cannot be told),
-    `rm(path, options)` removes one path (rmSync): with `recursive` for a folder, and without it for a file; and `list(path)` reads a
-    folder of renders to see whether it holds a video (readdirSync, with its entries as Dirents). */
+    `rm(path, options)` removes one path (rmSync): with `recursive` for a folder, and without it for a file or a link; `list(path)` reads
+    a folder of renders to see whether it holds a video, and what of it goes (readdirSync, with its entries as Dirents); and `look(path)`
+    a video's stat there (lstatSync). */
 export async function freeEpisode(ctx, { found, record }, deps = {}) {
-  const { running = () => hyperFramesRunning(), rm = rmSync, list = (path) => readdirSync(path, { withFileTypes: true }) } = deps;
+  const { running = () => hyperFramesRunning(), rm = rmSync, list = (path) => readdirSync(path, { withFileTypes: true }), look = lstatSync } = deps;
   const { home, say } = ctx;
   const name = shownName(record);
   const stop = (why) => {
@@ -318,7 +376,14 @@ export async function freeEpisode(ctx, { found, record }, deps = {}) {
   }
 
   // A render the app's agent made lands in a project's renders/, and may be the only copy of it until the episode is handed off.
-  if (!handedOffForSure(found.folder, record) && targets.some((target) => target.what === "renders" && holdsVideo(target.path, list))) return stop(renderKept(name));
+  // Once it is, a render made since the export the hand-off took may be too: she can edit a video again after its hand-off.
+  // The first project that holds one is the one it names.
+  const handedOff = handedOffForSure(found.folder, record);
+  const only = targets.find((target) => target.what === "renders" && (handedOff ? holdsLaterVideo(target, record, list, look) : holdsVideo(target.path, list)));
+  if (only) {
+    const what = only.key === "main" ? name : `Reel ${only.key.slice(5)} of ${name}`;
+    return stop(!canBeHandedOff(only, record) ? renderUnused(what) : handedOff ? renderSince(what) : renderKept(what));
+  }
 
   // Only renders can be taken without the recording: the video is made again from it, and from nothing else.
   if (targets.some((target) => target.what !== "renders")) {
@@ -331,9 +396,13 @@ export async function freeEpisode(ctx, { found, record }, deps = {}) {
     if (listed.some((project) => Boolean(project) && taken.has(project.name) && changedSince(project, { found, record, ctx }))) return stop(changed(name));
   }
 
+  // Every path that goes is named before the first one does: a project's renders by what is in them, where the notes of its exports stay.
+  const going = targets.map((target) => (target.what === "renders" ? rendersToGo(target, list) : [target]));
+  if (going.includes(null)) return stop(notAsMade(name));
+
   let bytes = 0;
   const gone = [];
-  for (const target of targets) {
+  for (const target of going.flat()) {
     const again = lookAgain(target);
     if (again.gone) continue;
     if (again.bad) return stop(stuck(bytes));
@@ -353,11 +422,11 @@ export async function freeEpisode(ctx, { found, record }, deps = {}) {
   }
 
   const video = gone.some((target) => target.what !== "renders");
-  const renders = gone.some((target) => target.what === "renders");
+  const rendered = gone.some((target) => target.what === "renders");
   const touched = new Set(gone.filter((target) => target.project !== null).map((target) => target.project));
-  say(`Took away ${both([...(video ? ["the video made for HyperFrames"] : []), ...(renders ? ["what HyperFrames rendered"] : [])])} for ${name}. That gave back ${sizeText(bytes)} on this Mac.`);
+  say(`Took away ${both([...(video ? ["the video made for HyperFrames"] : []), ...(rendered ? ["what HyperFrames rendered"] : [])])} for ${name}. That gave back ${sizeText(bytes)} on this Mac.`);
   if (touched.size) say(touched.size === 1 ? "Its HyperFrames project, and everything done in it, stays." : "Its HyperFrames projects, and everything done in them, stay.");
-  if (gone.some((target) => target.what === "video")) say(`Say "open ${name} in HyperFrames" when you want it again: the video is made again then.`);
+  if (gone.some((target) => target.what === "video")) say("Open it in HyperFrames when you want it again: the video is made again then.");
   if (stays.length) say(STAYS);
   return 0;
 }

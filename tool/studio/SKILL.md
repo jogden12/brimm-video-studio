@@ -243,7 +243,7 @@ A recording with Sallie on camera can go to Reel Kit after its card, beside the 
 ## Not ready yet: say so, and what to do by hand
 
 - A Reel from Claude's suggestions, when it says this Mac isn't set up for HyperFrames: say BRIMM Video Studio can't make it on this Mac, and that Jason sets the Mac up for HyperFrames, as "Show me the Reels" says. Never offer to make one here. A Reel of a private video with a client or a group, even once the client agreed: "That isn't ready yet; ask Jason."
-- Checking the setup, freeing space: "That isn't ready yet; ask Jason." Archiving a video: "Archive it in the library window: choose the video, then Archive."
+- Checking the setup: "That isn't ready yet; ask Jason." Archiving a video: "Archive it in the library window: choose the video, then Archive." Freeing space: "Do it in the library window: choose the video, then Free up space." The Trash: "Do it in the library window: choose the video, then Move to Trash…."
 
 ## Keeping an episode's folder on this Mac
 

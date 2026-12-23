@@ -43,6 +43,7 @@ Mistakes made or nearly made on Studio, and how not to repeat them. Seeded on 20
 ## Dropbox and Finder
 
 - **Dropbox may bring back part of a trashed folder minutes later**: check a minute or two after a move to the Trash that the folder stays gone.
+- **The Trash cannot be looked in, and a rename into it says nothing when it replaces a file.** macOS shields `~/.Trash` (`take-over-copies.js`), so "a free name there" cannot be looked for. A folder's rename refuses a folder that holds anything (`ENOTEMPTY`), so what goes to the Trash goes as one folder, renamed whole, trying the next number (`trash.js`).
 - **`ditto` writes a temporary `.BC.T_…` file in the destination and renames it over the final name**, for a new file and an old one alike, so it never copies into a Dropbox folder, the releases backup included; nor do `rsync` or `cp -R`. Put each file in as `dropbox.js` does: deleted first, cloned in with `/bin/cp -c` on one disk, and checked again at least 15 minutes later (found by the release 2 rules sweep, 3 Dec).
 - **Free space**: the Move to Studio app's look under-counts (purgeable space); HyperFrames' doctor and Studio's guide said about twice as much.
 - **On this macOS, `cp -X` and `ditto --noqtn` keep the quarantine flag**; only a redirect copy drops it. Zip with `ditto --norsrc --noextattr`, or `._` files get in.

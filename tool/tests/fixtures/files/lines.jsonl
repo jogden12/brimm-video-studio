@@ -1,0 +1,4 @@
+{"files":1,"event":"progress","done":0,"total":4509715660,"words":"Bringing it from Dropbox · 0.0 of 4.2 GB"}
+{"files":1,"event":"progress","done":1288490189,"total":4509715660,"words":"Copying Talk 1 · 1.2 of 4.2 GB"}
+{"files":1,"event":"done","ok":true,"code":"done","words":"Copied Talk 1."}
+{"files":1,"event":"done","ok":false,"code":"not-uploaded","words":"Dropbox hasn't said Talk 1 is uploaded yet, so it stays on this Mac."}
