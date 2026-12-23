@@ -304,7 +304,14 @@ function unlinkRecording(ctx, dir, seenAs) {
     } catch (e) {
       if (e.code !== "ENOENT") throw e;
     }
-    if (there(name)) throw changed();
+    // The unlink worked, so only a file that is seen there is a failure: one that cannot be looked at is taken as gone.
+    let left = null;
+    try {
+      left = lstatSync(name);
+    } catch (e) {
+      // gone, or not to be looked at
+    }
+    if (left) throw changed();
   }, { root: seenAs.folder });
 }
 
@@ -320,12 +327,16 @@ function remove(ctx, video, items, { deps }) {
   const writer = { home: ctx.home, machine: ctx.machine, now: ctx.now, deps: ctx.deps };
   const said = (what, e) => log(`${who}: ${what} (${(e && e.code) || "an error"}).`);
 
+  const { recording, poster, copy } = items;
+  // Of a file already gone at the look, a run that fails may not say it is still in Dropbox.
+  const stopped = (code) => done(recording.gone && (code === "failed" || code === "partial") ? "unfinished" : code, video.name);
+
   const was = readDeletedNote(ctx.home).videos[id];
   try {
     noteDeleted(ctx.home, id, { at, rev: record.rev + 1 });
   } catch (e) {
     said("its recording could not be noted as deleted, so nothing was deleted", e);
-    return done("failed", video.name);
+    return stopped("failed");
   }
   after("noted");
 
@@ -333,12 +344,11 @@ function remove(ctx, video, items, { deps }) {
     (deps.writeDeleted || writeDeleted)(writer, { folder: found.folder, name: found.name, read, at });
   } catch (e) {
     said("its record could not be written, so nothing was deleted", e);
-    if (!noteBack(ctx.home, id, was)) return done("partial", video.name);
-    return done(e.code === "CHANGED" || e.code === "CONFLICTED" ? "changed" : "failed", video.name);
+    if (!noteBack(ctx.home, id, was)) return stopped("partial");
+    return stopped(e.code === "CHANGED" || e.code === "CONFLICTED" ? "changed" : "failed");
   }
   after("written");
 
-  const { recording, poster, copy } = items;
   if (!recording.gone) {
     try {
       unlinkRecording(ctx, join(found.folder, ORIGINALS_FOLDER), recording);

@@ -203,7 +203,67 @@ describe("the Trash, for a recording she deleted from Dropbox (plan L4c)", () =>
       const one = gone(t, over);
       const r = await look(t, one, { deps: { uploaded: () => false } });
       assert.equal(r.last.warning, warning(), r.out);
+      assert.ok(r.last.list.includes(W()["recording-gone"](sizeOf(one, "recording"))), r.out);
+      t.done();
+    }
+  });
+
+  /** Neither of the two claims that Dropbox holds the original, which a deleted recording's sheet may not make. */
+  const claimsNone = (r) => assert.doesNotMatch(`${r.last.list.join(" ")} ${r.last.stays}`, /Its original stays in Dropbox|the original in Dropbox/, r.out);
+  const older = (one) => {
+    const at = join(one.folder, "history", "2026-10-20", one.file);
+    mkdirSync(dirname(at), { recursive: true });
+    writeFileSync(at, "x".repeat(300));
+  };
+
+  it("names no original in Dropbox: archived, handed off with a final and without one, and with an older copy in history/", async () => {
+    for (const [over, stays, also] of [
+      [{ archived: ARCHIVED }, "stays-gone"],
+      [{ finished: MAIN }, "stays-final-gone"],
+      [{ finished: REELS }, "stays-handoff-gone"],
+      [{ finished: MAIN }, "stays-final-gone", older]
+    ]) {
+      const t = setup();
+      const one = gone(t, over);
+      also?.(one);
+      const r = await look(t, one);
+      claimsNone(r);
+      assert.ok(r.last.list.includes(W()["recording-gone"](sizeOf(one, "recording"))), r.out);
+      assert.ok(r.last.stays.startsWith(W()[stays]), r.out);
+      t.done();
+    }
+  });
+
+  it("names none when the recording is not among what goes, or Original files can't be looked at", async () => {
+    const t = setup();
+    const one = gone(t, { finished: MAIN });
+    rmSync(join(one.work, "video", one.file));
+    const r = await look(t, one);
+    claimsNone(r);
+    assert.ok(r.last.stays.startsWith(W()["stays-final-gone"]), r.out);
+    t.done();
+    const u = setup();
+    const two = gone(u, { finished: MAIN });
+    // A file where the folder was: what is in it can't be looked at, and the look fails with ENOTDIR, not ENOENT.
+    rmSync(dirname(two.original), { recursive: true, force: true });
+    writeFileSync(dirname(two.original), "not a folder");
+    const s = await look(u, two);
+    claimsNone(s);
+    assert.ok(s.last.stays.startsWith(W()["stays-final-gone"]), s.out);
+    u.done();
+  });
+
+  it("keeps today's lines for a recording she did not delete, and for a deleted one that is in Original files again", async () => {
+    for (const back of [false, true]) {
+      const t = setup();
+      const one = back ? gone(t, { finished: MAIN }) : video(t, 1, { over: { finished: MAIN } });
+      if (back) {
+        mkdirSync(dirname(one.original), { recursive: true });
+        writeFileSync(one.original, "x".repeat(300));
+      }
+      const r = await look(t, one);
       assert.ok(r.last.list.includes(W().recording(sizeOf(one, "recording"))), r.out);
+      assert.ok(r.last.stays.startsWith(W()["stays-final"]), r.out);
       t.done();
     }
   });

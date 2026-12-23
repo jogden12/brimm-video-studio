@@ -222,12 +222,25 @@ function putBackLeftover(ctx, video, { rename }) {
 }
 
 /** What stays of `video`, in one line, each sentence only when it is true of what is there. Its projects are not said of a gated video. */
+/** Whether the sheet may not say its original is in Dropbox: she deleted the recording from there, and Original files is not seen to hold it,
+    whether nothing is there or it can't be looked at. */
+function originalUnsaid(ctx, { found, record }) {
+  if (!deletedOnPurpose(ctx.home, record)) return false;
+  try {
+    lstatSync(join(found.folder, ORIGINALS_FOLDER, record.video.file));
+    return false;
+  } catch (e) {
+    return true;
+  }
+}
+
 function staysOf(ctx, video, { captions }) {
   const { found, record } = video;
   const main = record.finished?.parts?.main?.file;
   const handedOff = Number.isInteger(record.finished?.revision);
   const final = handedOff && typeof main === "string" && ctx.stat(join(found.folder, main))?.isFile();
-  const lines = [!handedOff ? W.stays : final ? W["stays-final"] : W["stays-handoff"]];
+  const stays = !handedOff ? "stays" : final ? "stays-final" : "stays-handoff";
+  const lines = [W[originalUnsaid(ctx, video) ? `${stays}-gone` : stays]];
   if (video.gated === false) {
     if (projectsOf(record).some((project) => !byReelKit(project))) lines.push(W.projects);
     if (projectsOf(record).some(byReelKit)) lines.push(W["reel-kit"]);
@@ -264,7 +277,7 @@ async function look({ ctx, request, deps }) {
   const roles = ROLES.filter((role) => seen.items.some((item) => item.role === role));
   return {
     title: W.title(video.name),
-    list: [W.these, ...roles.map((role) => W[role](sizeText(bytesOf(seen.items.filter((item) => item.role === role)))))],
+    list: [W.these, ...roles.map((role) => W[role === "recording" && originalUnsaid(ctx, video) ? "recording-gone" : role](sizeText(bytesOf(seen.items.filter((item) => item.role === role)))))],
     stays: staysOf(ctx, video, seen),
     warning: [video.record.archived && W.warning, lastCopy(ctx, video, seen.items) && W["last-copy"]].filter(Boolean).join(" ") || null,
     button: W.button,

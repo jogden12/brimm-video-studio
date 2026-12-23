@@ -1012,6 +1012,56 @@ describe("dropdelete.js take", () => {
     t.done();
   });
 
+  it("never says it is still in Dropbox of a recording that was already gone at the look, when nothing could be written", SKIP_ROOT, async () => {
+    const unfinished = [false, "unfinished", "That didn't finish. Ask Jason."];
+    for (const [shut, deps] of [
+      [null, () => ({ writeDeleted: thrown("FAULT") })],
+      ["noted", () => ({ writeDeleted: thrown("FAULT") })],
+      ["before", () => ({})]
+    ]) {
+      const t = world();
+      const found = kept(t);
+      rmSync(found.original);
+      const keys = await keysFor(t);
+      let last;
+      try {
+        if (shut === "before") {
+          mkdirSync(noteDir(t), { recursive: true });
+          chmodSync(noteDir(t), 0o500);
+        }
+        last = await take(t, ID, keys, { deps: { ...deps(), after: (step) => step === shut && chmodSync(noteDir(t), 0o500) } });
+      } finally {
+        if (shut) chmodSync(noteDir(t), 0o700);
+      }
+      assert.deepEqual([...answered(last), last.words], unfinished, `${shut}: ${logOf(t).join("\n")}`);
+      t.done();
+    }
+  });
+
+  it("says deleted when the unlink worked and what is there cannot be looked at after it", async () => {
+    const t = world();
+    const found = kept(t);
+    const keys = await keysFor(t);
+    const real = fs.lstatSync;
+    let unlinked = false;
+    fs.lstatSync = (path, ...rest) => (unlinked && String(path) === FILE ? thrown("EACCES")() : real(path, ...rest));
+    syncBuiltinESMExports();
+    let last;
+    try {
+      last = await withUnlink((path, unlink) => {
+        unlink(path);
+        unlinked = true;
+      }, () => take(t, ID, keys));
+    } finally {
+      fs.lstatSync = real;
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual(answered(last), [true, "deleted"]);
+    assert.ok(reread(found).originalDeleted && noteOf(t), "marked and noted");
+    assert.equal(existsSync(found.original), false);
+    t.done();
+  });
+
   it("keeps the first mark and note when a recording that came back cannot be unlinked", async () => {
     const t = world();
     const found = kept(t);

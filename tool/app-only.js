@@ -72,11 +72,16 @@ export const FILES_WORDS = Object.freeze({
     these: "These go to the Trash:",
     copy: (size) => `The copy for HyperFrames, ${size}`,
     recording: (size) => `The recording, ${size}. Its original stays in Dropbox.`,
+    /** `recording` and the three `stays`, when she deleted the recording from Dropbox and no original is seen there: none is claimed (plan L4c). */
+    "recording-gone": (size) => `The recording, ${size}.`,
     rough: (size) => `The rough cut, ${size}`,
     words: (size) => `Claude's working files, ${size}`,
     stays: "The record and the original in Dropbox stay.",
     "stays-final": "The record, the final video and the original in Dropbox stay.",
     "stays-handoff": "The record, the hand-off and the original in Dropbox stay.",
+    "stays-gone": "The record stays.",
+    "stays-final-gone": "The record and the final video stay.",
+    "stays-handoff-gone": "The record and the hand-off stay.",
     projects: "Its HyperFrames projects stay too.",
     "reel-kit": "Its Reel Kit edits stay too.",
     captions: "Its captions and Claude's notes stay on this Mac.",
@@ -113,6 +118,8 @@ export const FILES_WORDS = Object.freeze({
     changed: (name) => `The recording of ${name} changed while you were looking. Nothing was deleted. Try again.`,
     failed: (name) => `Couldn't delete the recording of ${name}. It is still in Dropbox.`,
     partial: (name) => `The recording of ${name} couldn't be deleted and is still in Dropbox. Try again. If it says this again, ask Jason.`,
+    /** For `failed` and `partial` of a file that was already gone at the look, which may not be said to be still in Dropbox: the window's own line. */
+    unfinished: "That didn't finish. Ask Jason.",
     nothing: (name) => `No recording of ${name} is in Dropbox.`
   }),
   "at-work": atWorkWords,

@@ -52,9 +52,9 @@ enum FilesJob: String {
 /// Whether the app's quit waits for `job` to end rather than asks it to stop: a move to the Trash or a delete, which is soon over.
 func quitWaits(for job: FilesJob) -> Bool { job.looksFirst }
 
-/// The longest `job` may be waited for, in seconds: a look, its take, and the quit that waits for a take, of a move to the Trash or a
-/// delete. A look or a take that never answers, on a drive that slept or Dropbox not answering, would else hold the button, the drops
-/// and the quit for good. Nil for every other job, which may rightly take long.
+/// The longest `job` may be waited for, in seconds: the look of a move to the Trash or a delete, and the quit that waits for its take. A look
+/// that never answers, on a drive that slept or Dropbox not answering, would else hold the button and the drops for good, and a take the
+/// quit. A take that never answers while the app stays open is not given up. Nil for every other job, which may rightly take long.
 func filesLimit(for job: FilesJob) -> Double? { job.looksFirst ? 120 : nil }
 
 /// Whether a files job, or a look, may start: only while no job runs, no look runs and no sheet is up, so that no sheet
