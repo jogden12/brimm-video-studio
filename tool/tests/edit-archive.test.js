@@ -1,0 +1,145 @@
+// `archive` and `unarchive` (library window design 5.11, L4a): each writes the record's `archived` mark, or clears it, and changes nothing else.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { HELP, editMain } from "../edit.js";
+import { newPlannedEpisode, recordFile, recordText } from "../episode.js";
+import { ARCHIVED_WHY } from "../gate.js";
+import { lockOf, takeEpisodeLock } from "../detached.js";
+import { workCopyLockOf } from "../workcopy.js";
+import { episodeWork } from "../settings.js";
+import { enqueue } from "../reel-kit-worker.js";
+import { setup, episodeAs, listAll, reread } from "./episodes.js";
+
+const AT = "2026-10-22T10:00:00-05:00";
+const LABEL = "Video of 22 Oct, 09:12 (Mac Studio)";
+const answered = (state = "answered") => ({ state, guess: null, seen: "", came: "camera", by: "Sallie Ogden", on: "Mac Studio", at: AT, private: "no" });
+const NAME = { text: "Pricing", placeholder: false };
+const ALL = {
+  raw: { kind: "raw", answer: answered(), name: NAME },
+  finished: { kind: "finished", answer: answered(), name: NAME },
+  unanswered: { version: 3, kind: null, answer: { state: "needs your answer", guess: "raw", seen: "", came: "camera", match: null }, label: LABEL },
+  left: { version: 3, kind: null, answer: answered("not for brimm-video"), label: LABEL },
+  session: { kind: "session", answer: { ...answered(), private: "yes" }, label: "Session, 22 Oct", session: { marked: AT, on: "Mac Studio", teachings: null, cleared: null } }
+};
+async function run(t, argv, over = {}) {
+  const said = [];
+  const code = await editMain(argv, { ...t.ctx.deps, ...over, say: (line) => said.push(line) });
+  return { code, text: said.join("\n") };
+}
+const ID = "e-20261022-aaaaa1";
+const made = (t, record, id = ID, name = "2026-10-22 ZZCLIENTZZ (Mac Studio)") => episodeAs(t, { id, name, record });
+const planAs = (t, id, title, over = {}) => {
+  const folder = join(t.root, "Episodes", `2026-11-04 ${id}`);
+  mkdirSync(join(folder, "record"), { recursive: true });
+  const record = { ...newPlannedEpisode({ id, machine: "Mac Studio", at: "2026-11-04T09:12:00-05:00", title, route: "script", voice: null, writer: { commit: "c709b57", on: "Mac Studio" } }), rev: 1, ...over };
+  writeFileSync(recordFile(folder, 1), recordText(record));
+  return { folder, name: `2026-11-04 ${id}`, record };
+};
+/** A record without what every write changes. */
+const same = ({ rev, writer, archived, ...rest }) => rest;
+
+describe("archive and unarchive", () => {
+  for (const [what, record] of Object.entries(ALL)) {
+    it(`archives a video (${what}) and brings it back as it was, writing only its record`, async () => {
+      const t = setup();
+      const found = made(t, record);
+      const before = listAll(found.folder).filter((f) => !f.startsWith("record/"));
+      const said = await run(t, ["archive", ID]);
+      const name = ["raw", "finished"].includes(what) ? "Pricing" : record.label;
+      assert.equal(said.code, 0, said.text);
+      assert.match(said.text, / is archived\. Unarchive brings it back\.$/);
+      assert.ok(said.text.includes(name) && !said.text.includes("ZZCLIENTZZ"), said.text);
+      const now = reread(found);
+      assert.equal(typeof now.archived.at, "string");
+      assert.equal(now.rev, 2);
+      assert.deepEqual(same(now), same(found.record));
+      const again = await run(t, ["archive", ID]);
+      assert.equal(again.code, 0);
+      assert.match(again.text, / is archived already\.$/);
+      assert.equal(reread(found).rev, 2);
+      const back = await run(t, ["unarchive", ID]);
+      assert.equal(back.code, 0, back.text);
+      assert.match(back.text, / is back in your videos\.$/);
+      assert.equal(reread(found).archived, null);
+      assert.deepEqual(same(reread(found)), same(found.record));
+      const not = await run(t, ["unarchive", ID]);
+      assert.equal(not.code, 0);
+      assert.match(not.text, / isn't archived\.$/);
+      assert.equal(reread(found).rev, 3);
+      assert.deepEqual(listAll(found.folder).filter((f) => !f.startsWith("record/")), before);
+    });
+  }
+  it("refuses while a run is at work on the video, its HyperFrames copy's and Reel Kit's too, and writes nothing", async () => {
+    for (const hold of [
+      (t, f) => takeEpisodeLock(lockOf(t.home, f.name), "read", () => true),
+      (t, f) => takeEpisodeLock(lockOf(t.home, f.name), "finish", () => true),
+      (t, f) => takeEpisodeLock(workCopyLockOf(t.home, f.name), "workcopy", () => true),
+      (t, f) => enqueue(t.home, { id: "q1", episode: ID, key: "main", version: null, mode: "lofi", job: "edit", at: "now", pid: 4242 }, () => true)
+    ]) {
+      const t = setup();
+      const found = made(t, ALL.raw);
+      mkdirSync(episodeWork(t.home, found.name), { recursive: true });
+      hold(t, found);
+      const said = await run(t, ["archive", ID], { alive: () => true });
+      assert.equal(said.code, 1, said.text);
+      assert.match(said.text, /^Studio is still at work on .*Pricing.*\. Archive it when that is done\.$/);
+      assert.equal(reread(found).rev, 1);
+    }
+  });
+  it("refuses a footage part on its own", async () => {
+    const t = setup();
+    const found = made(t, { version: 5, kind: null, label: LABEL, answer: answered("part"), partOf: { id: "e-20261104-ccccc1", as: "talking", shot: null, client: false } });
+    const said = await run(t, ["archive", ID]);
+    assert.deepEqual(said, { code: 1, text: `${LABEL} is footage for a planned video, so it isn't archived on its own.` });
+    assert.equal(reread(found).rev, 1);
+  });
+  it("archives a plan as `plan … drop` does, and refuses one that has footage", async () => {
+    const t = setup();
+    const plan = planAs(t, "e-20261104-ccccc1", "Too many SKUs");
+    assert.deepEqual(await run(t, ["archive", plan.record.id]), { code: 0, text: "Too many SKUs is archived. Unarchive brings it back." });
+    assert.equal((await run(t, ["plan", plan.record.id])).text, 'The plan for "Too many SKUs" was dropped.');
+    assert.deepEqual(await run(t, ["unarchive", plan.record.id]), { code: 0, text: "Too many SKUs is back in your videos." });
+    made(t, { version: 5, kind: null, label: LABEL, answer: answered("part"), partOf: { id: plan.record.id, as: "talking", shot: null, client: false } });
+    const said = await run(t, ["archive", plan.record.id]);
+    assert.equal(said.code, 1);
+    assert.match(said.text, /^"Too many SKUs" has footage: /);
+    assert.equal(reread(plan).archived, null);
+  });
+  it("brings no plan back while another holds its title", async () => {
+    const t = setup();
+    const old = planAs(t, "e-20261104-ccccc1", "Too many SKUs", { archived: { at: AT } });
+    planAs(t, "e-20261104-ccccc2", "too many  SKUs");
+    assert.deepEqual(await run(t, ["unarchive", old.record.id]), { code: 1, text: "Another plan is called Too many SKUs now, so this one can't come back under that name." });
+    assert.equal(reread(old).rev, 1);
+  });
+  it("refuses another Mac's video, and one Dropbox left in two copies, writing nothing", async () => {
+    const t = setup();
+    const away = made(t, { ...ALL.raw, version: 6, local: { on: "Sallie's laptop" } });
+    const said = await run(t, ["archive", ID]);
+    assert.equal(said.code, 1);
+    assert.match(said.text, /Sallie's laptop/);
+    assert.equal(reread(away).rev, 1);
+    const u = setup();
+    const two = made(u, ALL.raw);
+    writeFileSync(join(two.folder, "record", "0001 (Mac Studio's conflicted copy 2026-10-28).json"), readFileSync(recordFile(two.folder, 1), "utf8").replace("Pricing", "Prices"));
+    const files = listAll(two.folder);
+    assert.equal((await run(u, ["archive", ID])).code, 1);
+    assert.deepEqual(listAll(two.folder), files);
+  });
+  it("keeps every other command off an archived video", async () => {
+    const t = setup();
+    const found = made(t, { ...ALL.raw, archived: { at: AT } });
+    assert.deepEqual(await run(t, ["name", ID, "Another name"]), { code: 1, text: ARCHIVED_WHY });
+    assert.equal(reread(found).rev, 1);
+  });
+  it("is in the help, and gives it for words it does not know", async () => {
+    const t = setup();
+    for (const name of ["archive", "unarchive"]) {
+      assert.match(HELP, new RegExp(`node edit\\.js ${name} "<video>"`));
+      assert.equal((await run(t, [name])).code !== 0, true);
+      assert.equal((await run(t, [name, ID, "extra"])).code, 2);
+    }
+  });
+});

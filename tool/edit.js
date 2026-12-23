@@ -152,7 +152,7 @@ import { lookAt, referencesAsked, sayReferences, useIn } from "./references.js";
 import { currentDesign, freshDesign } from "./design-store.js";
 import { designLine, kitLine } from "./kit-check.js";
 import { applyRestyle, restyleCurrent, restyleDone, restyleFailed, restyleNoProject, restyleNoProjectYet, restyleNotAsMade, restyleNotFresh, restylePlan, restyleReelKit, restyleUnreadable, restyleWould } from "./restyle.js";
-import { PLAN_FILE_NAMES, newPlan, planAsked, planFilesFrom, planFor, plannedLine, textArg } from "./plan.js";
+import { PLAN_FILE_NAMES, dropPlan, newPlan, plannedWith, planAsked, planFilesFrom, planFor, plannedLine, textArg } from "./plan.js";
 import { HAND_EDITED, scriptHandEdited } from "./plan-script.js";
 import { SHOT_SAID } from "./sentences.js";
 import { footageAsked, footageCards, footageCounts, footageFor, labelOf as partLabelOf, partRefused, waitsForClient, partsOf as partsOfPlan, partsReader, planTitleOf } from "./footage.js";
@@ -243,6 +243,9 @@ export const HELP = `The command line for episodes on this Mac. Claude runs it f
                                         mark: it asks on a dialog on this Mac, and only her click clears it. A raw video not
                                         on this Mac yet is read here only with --here, which brings it all over first
   node edit.js leave "<video>"          leave a video that is not for BRIMM Video Studio: it is not asked about again
+  node edit.js archive "<video>"        take a video out of every list but the library window's Archived; nothing of it is
+                                        moved or deleted. A planned video is dropped, as plan … drop does
+  node edit.js unarchive "<video>"      bring an archived video back as it was
   node edit.js which "<video>"          open the video in QuickTime Player on this Mac, to see which one it is
   node edit.js reveal "<video>" [recording|original|copy|final]
                                         show in Finder its recording (when no role is given), its original in Original
@@ -6297,6 +6300,64 @@ export async function leaveCommand(ctx, rest) {
   }
 }
 
+/** Whether a run is at work on the episode `found` with this `record`, on this Mac: one that holds its lock (a reading, a hand-off, its original's
+    copy), the copy for HyperFrames being made, or Reel Kit, queued, working or rendering. */
+function atWorkOn(ctx, found, record) {
+  if (runningCommand(ctx.home, found.name, ctx.alive) || runningCommand(ctx.home, found.name, ctx.alive, workCopyLockOf(ctx.home, found.name))) return true;
+  return guideReelKit(ctx, found, record).some((edit) => ["queued", "working", "rendering"].includes(edit.state));
+}
+
+/** The `archived` mark written or cleared (library window design 5.11), as `command` says: the record under the answer lock, read again there, and
+    `next(record, found, name)`, which gives { why }, refused; { said }, nothing to do; { code }, written already; or { archived, done }, to write. */
+async function markArchived(ctx, rest, command, next) {
+  const { words, flags } = flagsOf(rest, []);
+  if (words.length > 1 || Object.keys(flags).length) {
+    ctx.say(helpOf(command));
+    return 2;
+  }
+  const got = episodeFor(ctx, words, { newerEnds: 1, codes: true });
+  if (!got.found) return got.code;
+  const { found } = got;
+  const lock = takeAnswerLock(ctx, found.name, command);
+  if (!lock) return refuse(ctx, busyWhy(namedAs(found, got.record)));
+  try {
+    const read = readEpisode(found.folder);
+    if (!read.record) return refuse(ctx, notRead(ctx, { ...found, read }));
+    if (read.newer) return refuse(ctx, newerWhy(read.record, ctx.build));
+    const { record } = read;
+    const to = next(record, found, namedAs(found, record));
+    if (to.why) return refuse(ctx, to.why);
+    if (to.said) ctx.say(to.said);
+    if (to.said || Number.isInteger(to.code)) return to.code || 0;
+    return await save(ctx, { ...found, record }, { ...record, archived: to.archived }, to.done);
+  } finally {
+    releaseEpisodeLock(lock.file, lock.text);
+  }
+}
+
+/** `archive "<video>"`: the video leaves every list but the library's Archived, and only its record is written. Any video can be, one not answered,
+    left alone or a session too; a footage part is not, on its own, nor a video a run is at work on. A plan is archived as `plan … drop` does. */
+function archiveCommand(ctx, rest) {
+  return markArchived(ctx, rest, "archive", (record, found, name) => {
+    if (record.archived) return { said: `${name} is archived already.` };
+    if (isPart(record)) return { why: `${name} is footage for a planned video, so it isn't archived on its own.` };
+    if (atWorkOn(ctx, found, record)) return { why: `Studio is still at work on ${name}. Archive it when that is done.` };
+    const done = `${name} is archived. Unarchive brings it back.`;
+    if (isPlannedRecord(record)) return { code: dropPlan(ctx, { found, record }, done) };
+    return { archived: { at: localStamp(new Date(ctx.now())) }, done };
+  });
+}
+
+/** `unarchive "<video>"`: an archived video is back in the lists as it was. A plan is not, while another plan holds its title (plan.js plannedWith,
+    which passes over an archived one). */
+function unarchiveCommand(ctx, rest) {
+  return markArchived(ctx, rest, "unarchive", (record, found, name) => {
+    if (!record.archived) return { said: `${name} isn't archived.` };
+    if (isPlannedRecord(record) && (plannedWith(ctx, record.planned.title) || plannedWith(ctx, shownName(record)))) return { why: `Another plan is called ${name} now, so this one can't come back under that name.` };
+    return { archived: null, done: `${name} is back in your videos.` };
+  });
+}
+
 /** Clone the file at `from` to `to` (copyFileSync with COPYFILE_FICLONE, which calls clonefile(2)), and never by copying its bytes:
     a clone is made only on one disk, so it throws when the two are on different disks, as onSameDisk tells (COPYFILE_FICLONE would
     copy a video of gigabytes byte by byte there; COPYFILE_FICLONE_FORCE is not there on macOS). `ctx.deps` may give stand-ins. */
@@ -8738,7 +8799,7 @@ async function joinCommand(ctx, rest) {
 /** The commands, by the word a person's request is run with. `read` is a detached run's alone (`kind` and `teachings` start it),
     and so are `workcopy` (`kind` and `app` start it) and `join` (`plan … join` starts it): all three are in no help. `library` is the library
     window's read, which runMain runs apart (runLibrary). */
-const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, which: whichCommand, reveal, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }), restyle, library: libraryCommand };
+const COMMANDS = { episodes: (ctx) => episodes(ctx), guide: guideCommand, prompts: promptsCommand, kind: kindCommand, leave: leaveCommand, archive: archiveCommand, unarchive: unarchiveCommand, which: whichCommand, reveal, read, workcopy, join: joinCommand, open, app, bring, status, retry, look, name, title, reel, reels, ask, finish, show, behind: (ctx) => behind(ctx), update: updateCommand, resolve: resolveConflict, free, spell, graphic, teachings: teachingsCommand, principles, ideas, refs, plan, footage, reelkit: (ctx, rest) => reelkitCommand(ctx, rest, { help: HELP, episodeFor, save }), restyle, library: libraryCommand };
 /** The commands' names. Sallie's skill runs only these (tests/studio.test.js). */
 export const COMMAND_NAMES = Object.keys(COMMANDS);
 
