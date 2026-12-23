@@ -411,7 +411,7 @@ Claude's calls, from the build; Jason may overturn any:
 
 - The button is offered only where the look's own record checks can pass, and it is taken by the window on the foot alone.
 - A project's folder, or a folder of the work folder that is a link or resolves into Dropbox, refuses the whole move: "Something went wrong with the files of <name>. Ask Jason."
-- A quit waits for a move under way; with only the sheet up, the app quits and the sheet goes with it.
+- A quit waits for a move under way, 120 s at most, and leaves it running; with only the sheet up, the app quits and the sheet goes with it.
 
 ## Library L3a (18 Dec 2026)
 
