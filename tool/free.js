@@ -66,7 +66,7 @@ const stillAtWork = (name) => `Studio is still at work on ${name}. Try again whe
 const notAsMade = (name) => `The folder for ${name} on this Mac is not as it was made, so nothing was taken away. Ask Jason.`;
 /** A video HyperFrames rendered that may be the only copy, of `what`: the video by its name, or "Reel 2 of" it. Each line says only what clears it. A
     hand-off takes an export, and a render only when she names its file, so handing the same export off again would not clear it; a copy of the render kept
-    somewhere else would not either; and in a project no hand-off takes from any more (inUse), only moving the video out does. */
+    somewhere else would not either; and in a project no hand-off takes from any more (canBeHandedOff), only moving the video out does. */
 const renderKept = (what) => `HyperFrames made a video for ${what} that may be kept nowhere else, and the episode is not handed off yet. Nothing was taken away. Hand it off first, or move that video out of its project, then try again.`;
 const renderSince = (what) => `HyperFrames made a video for ${what} that may not be the one handed off, and may be kept nowhere else. Nothing was taken away. Export it from HyperFrames and hand it off again, or move that video out of its project, then try again.`;
 const renderUnused = (what) => `HyperFrames made a video for ${what} that may be kept nowhere else, in a project that is no longer in use. Nothing was taken away. Move that video out of that project, then try again.`;
@@ -279,7 +279,7 @@ function holdsLaterVideo(target, record, list, look) {
 
 /** Whether the next hand-off can take an export of the project `target` is of (lookAt's), as exports.js exportsFound has it: the main project in use, or a
     Reel's that is not kept for an earlier kind, of a Reel not dropped since. */
-function inUse(target, record) {
+function canBeHandedOff(target, record) {
   const listed = record.app.projects;
   if (target.key === "main") return listed.find((project) => Boolean(project) && isMain(project))?.name === target.project;
   const dropped = Array.isArray(record.reels) && record.reels.some((reel) => reel?.status === "dropped" && `reel ${reel.n}` === target.key);
@@ -382,7 +382,7 @@ export async function freeEpisode(ctx, { found, record }, deps = {}) {
   const only = targets.find((target) => target.what === "renders" && (handedOff ? holdsLaterVideo(target, record, list, look) : holdsVideo(target.path, list)));
   if (only) {
     const what = only.key === "main" ? name : `Reel ${only.key.slice(5)} of ${name}`;
-    return stop(!inUse(only, record) ? renderUnused(what) : handedOff ? renderSince(what) : renderKept(what));
+    return stop(!canBeHandedOff(only, record) ? renderUnused(what) : handedOff ? renderSince(what) : renderKept(what));
   }
 
   // Only renders can be taken without the recording: the video is made again from it, and from nothing else.
