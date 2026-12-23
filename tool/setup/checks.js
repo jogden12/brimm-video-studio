@@ -1,7 +1,7 @@
 // What the setup engine can tell about this Mac and its own copy of BRIMM Video Studio: whether the copy is whole, and which kind
 // of Mac this is (fresh, takeover, installed, dev, or one whose settings cannot be read). It reads, and runs only ffmpeg's lists and
 // codesign's check; it writes nothing.
-import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { userInfo } from "node:os";
 import { join } from "node:path";
@@ -10,23 +10,15 @@ import { devMarked, machineFault, readSettings, rootGone, sameFolder, settingsFi
 import { HELPERS } from "../helpers.js";
 import { readSetUp } from "../set-up.js";
 import { hasFilters, hasHwaccel } from "../workcopy.js";
+import { claudeIn, runnable, versionAtLeast } from "../claude-at.js";
+
+export { versionAtLeast };
 
 /** The programs the app carries in its tools folder (--tools): install.sh's TOOLS_PROGRAMS, then each of Studio's compiled helpers. */
 export const PROGRAMS = ["node", "npm", "ffmpeg", "ffprobe", "whisper-cli", ...HELPERS.map((name) => `brimm-${name}`)];
 
 /** What a person is told of a copy that is not whole: install.sh's DAMAGED. */
 export const DAMAGED = "This copy of BRIMM Video Studio may be damaged: download it again, then open it and choose Repair.";
-
-/** Whether `file` is a regular file that may be run. */
-function runnable(file) {
-  try {
-    if (!statSync(file).isFile()) return false;
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
 
 /** What ffmpeg prints for one list, asked as install.sh asks. */
 const listOf = (ffmpeg, flag) => {
@@ -88,21 +80,6 @@ export function peekAt(place, folder) {
 
 /** The floor for Claude Code's version: install.sh's GUARD_CLAUDE, what her folder's guard needs. */
 export const GUARD_CLAUDE = "2.1.295";
-
-/** The three numbers of a version, or null when `text` holds none. */
-const numbersOf = (text) => {
-  const found = /(\d+)\.(\d+)\.(\d+)/.exec(typeof text === "string" ? text : "");
-  return found ? [Number(found[1]), Number(found[2]), Number(found[3])] : null;
-};
-
-/** Whether `version` is `floor` or later, comparing the three numbers. A version with no three numbers is not. */
-export function versionAtLeast(version, floor) {
-  const have = numbersOf(version);
-  const need = numbersOf(floor);
-  if (!have || !need) return false;
-  for (let i = 0; i < 3; i++) if (have[i] !== need[i]) return have[i] > need[i];
-  return true;
-}
 
 /** This Mac's ComputerName, trimmed, as a name to suggest, or "" when scutil fails or the name is one a Mac cannot have. */
 export function nameSuggestion({ programs }) {
@@ -207,13 +184,11 @@ export function appsHere({ home, system = "/Applications" }) {
   return here;
 }
 
-/** Where Claude Code is, looked for as install.sh's find_claude looks: in `tools`, in each of `system`, and in the home's .local/bin,
-    for a file named claude that may be run. Homebrew's folder is not looked in. Null when it is not found. */
+/** Where Claude Code is, by the one finder all of Studio uses (claude-at.js claudeIn): in `tools`, in each of `system`, in Homebrew's
+    folders on this Mac's own account, and in the home's .local/bin, for a file named claude that may be run. install.sh is told what is
+    found here (BRIMM_CLAUDE, install.js), so that the two agree. Null when it is not found. */
 export function claudeAt({ home, tools, system = ["/usr/bin", "/bin"] }) {
-  for (const folder of [tools, ...system, join(home, ".local", "bin")]) {
-    if (runnable(join(folder, "claude"))) return join(folder, "claude");
-  }
-  return null;
+  return claudeIn({ home, first: [tools], path: system });
 }
 
 /** The environment Claude Code is run with, built from scratch: its home, the app's tools folder and the system's, a locale, and USER

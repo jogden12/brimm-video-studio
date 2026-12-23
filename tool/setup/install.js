@@ -437,19 +437,30 @@ export function installerArgs(answers, { app, tools, print = false, fromUpkeep =
   return answers.kind === "fresh" ? [...head, "--drop-folder", answers.drop, "--exports-folder", answers.exports, answers.root] : [...head, answers.root];
 }
 
-/** The installer's environment, built from scratch: never the whole of `base`. */
-export function installerEnv(home, base = process.env) {
+/** The installer's environment, built from scratch: never the whole of `base`. `claude`, when Studio's one finder found Claude Code
+    (claude-at.js), is given as BRIMM_CLAUDE, which install.sh's own find_claude takes before any folder, so that the shell and Studio
+    name the same program. */
+export function installerEnv(home, base = process.env, claude = null) {
   const env = { HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8", NPM_CONFIG_UPDATE_NOTIFIER: "false" };
   for (const name of ["TMPDIR", "USER", "LOGNAME"]) if (base[name]) env[name] = base[name];
+  if (claude !== null) env.BRIMM_CLAUDE = claude;
   return env;
 }
+
+/** The tools folder the installer is told of (--tools), or null. */
+const toolsIn = (args) => {
+  const at = args.indexOf("--tools");
+  return at >= 0 ? args[at + 1] ?? null : null;
+};
 
 /** Runs the installer to its end: its exit code, and what it printed as one text, through quiet. It has no time limit and is never
     ended by the engine: half an install is worse than a late answer to a cancel. */
 export function runInstaller({ args, home, programs }) {
   return new Promise((resolve) => {
     const [program, ...first] = programs.installer;
-    const child = spawn(program, [...first, ...args], { env: installerEnv(home), stdio: ["ignore", "pipe", "pipe"] });
+    const tools = toolsIn(args);
+    const claude = tools === null ? null : claudeAt({ home, tools });
+    const child = spawn(program, [...first, ...args], { env: installerEnv(home, process.env, claude), stdio: ["ignore", "pipe", "pipe"] });
     let printed = "";
     child.stdout.setEncoding("utf8").on("data", (chunk) => (printed += chunk));
     child.stderr.setEncoding("utf8").on("data", (chunk) => (printed += chunk));
