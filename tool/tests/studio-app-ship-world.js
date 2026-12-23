@@ -355,6 +355,10 @@ echo "cf r2 objects put \\"releases/${ZIP}\\" --bucket-name brimm-studio-updates
   const shipText = readFileSync(shipSh, "utf8");
   const coreText = readFileSync(coreSwift, "utf8");
   git("init", "-q", "-b", "main");
+  // No automatic maintenance: once a world held enough loose objects, git would repack it in the background, and the cleanup would find
+  // the folder written to as it was removed.
+  git("config", "maintenance.auto", "false");
+  git("config", "gc.auto", "0");
   const early = commit("early", () => writeFileSync(join(tool, "tests", "ok.test.js"), okTest("early")));
   const noShip = commit("no ship.sh", () => rmSync(shipSh));
   const badWords = commit("launch words", () => {
