@@ -16,9 +16,9 @@
 #   --print        says what it would do, and does none of it.
 #   --fake-engine  puts the stand-in engine (dev/fake-engine.mjs) in place of Studio's tool, for looking at the windows, with the real
 #                  Getting Started guide's page beside it (sample-guide.js), filled with sample details, and the stand-in library,
-#                  add.js and settings (dev/fake-library.mjs, dev/fake-add.mjs, dev/fake-settings.mjs) as edit.js, add.js and
-#                  settings.js. Such a build holds no installer, so it can set up, stop or run nothing, and it is never signed
-#                  with the Developer ID.
+#                  add.js, cloud.js, copyout.js and settings (dev/fake-library.mjs, dev/fake-add.mjs, dev/fake-cloud.mjs,
+#                  dev/fake-copyout.mjs, dev/fake-settings.mjs) as edit.js, add.js, cloud.js, copyout.js and settings.js. Such a build
+#                  holds no installer, so it can set up, stop or run nothing, and it is never signed with the Developer ID.
 # What goes into the bundle comes from the commit. This script's own helpers (build-info.js, vendor.js, sample-guide.js, common.zsh)
 # are run from its own folder. Notarizing sends the app to Apple, so this script never does it: it prints the commands for the by-hand
 # step.
@@ -105,7 +105,7 @@ if (( print_only )); then
   say "  6. Info.plist, with the feed and the update key's public half, checked with plutil."
   say "  7. The app's program, compiled with swiftc from the commit's Sources and linked to Sparkle."
   say "  8. The library window's fonts, Bodoni Moda and Josefin Sans, from the commit's tool/brand/fonts into Contents/Resources/Fonts, and their licences."
-  if (( fake )); then say "  9. The stand-in engine, library, add.js and settings in place of Studio's tool, with the real guide's page filled with sample details."; else say "  9. (No stand-in engine.)"; fi
+  if (( fake )); then say "  9. The stand-in engine, library, add.js, cloud.js, copyout.js and settings in place of Studio's tool, with the real guide's page filled with sample details."; else say "  9. (No stand-in engine.)"; fi
   if (( sign )); then
     say "  10. Each program under node, then Sparkle's parts in Sparkle's own order, then the app, signed with the hardened runtime as $identity."
   else
@@ -192,6 +192,8 @@ if (( fake )); then
   cp -X $work/sample-guide.html $tool/setup/sample-guide.html || stop "The real guide's page could not be copied."
   cp -X $from/dev/fake-library.mjs $tool/edit.js || stop "The stand-in library could not be copied."
   cp -X $from/dev/fake-add.mjs $tool/add.js || stop "The stand-in add.js could not be copied."
+  cp -X $from/dev/fake-cloud.mjs $tool/cloud.js || stop "The stand-in cloud.js could not be copied."
+  cp -X $from/dev/fake-copyout.mjs $tool/copyout.js || stop "The stand-in copyout.js could not be copied."
   cp -X $from/dev/fake-settings.mjs $tool/settings.js || stop "The stand-in settings could not be copied."
   # FAKE-ENGINE.txt is what tells the app it is a stand-in, which turns off the move to Applications and Uninstall.
   say "This build's setup is a stand-in: it is for looking at the windows, and sets up nothing." > $res/FAKE-ENGINE.txt || stop "FAKE-ENGINE.txt could not be written."

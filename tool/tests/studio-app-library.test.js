@@ -1168,7 +1168,7 @@ describe("the window's code", () => {
     const literal = [...pictures.matchAll(/appendingPathComponent\("([^"\\]*)"\)/g)].map((m) => m[1]);
     assert.deepEqual([...new Set(literal)].sort(), ["add", "brimm-fake-engine", "library", "library-pictures"]);
     const asked = [...pictures.matchAll(/\b(?:text|word)\((watched|added), "([^"]*)"\)/g)].map((m) => `${m[1]}/${m[2]}`);
-    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "watched/picture", "watched/scenario"]);
+    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "watched/choose", "watched/job", "watched/picture", "watched/scenario"]);
     assert.equal((pictures.match(/contentsOfFile:/g) ?? []).length, 1, "one reader, of a file it names");
     // Its one write is a PNG into library-pictures; it removes, moves, copies and starts nothing.
     assert.equal((pictures.match(/\.write\(to:/g) ?? []).length, 1);
@@ -1191,6 +1191,11 @@ describe("the window's code", () => {
     assert.match(pictures, /model\.choose\(view: "progress"\)/);
     assert.match(pictures, /model\.startAdding\(\)/);
     assert.match(pictures, /model\.\$adds\b/);
+    // A row it is told to choose is chosen, and a job that asks no folder is started on it and drawn once it says a step (plan L4b Task 7).
+    assert.match(pictures, /model\.choose\(key: /);
+    assert.match(pictures, /!job\.needsFolder/);
+    assert.match(pictures, /model\.startFiles\(/);
+    assert.match(pictures, /model\.\$filesRun\b/);
     assert.match(pictures, /-rows-\\\(appearance\)\.png/);
     // progress drops its paths again while its first Add runs and chooses Add once more, so that its rows picture shows a row add.js
     // has not reached yet and an Add waiting its turn (Jason's L2b answers, 18 Dec 2026).

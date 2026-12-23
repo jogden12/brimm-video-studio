@@ -1,0 +1,322 @@
+// The window's side of the jobs a file's row offers and only the app runs, Download, Keep in the cloud only and Copy to… (design 5.11,
+// plan L4b Task 7): the command and the request of each, the lines the scripts print, what a row's line may offer, what the foot says while
+// one is under way, and where the model, the views, the quit and the log stand. Files.swift and Library.swift are asked through studio-check;
+// what studio-check cannot compile (the model and the views) is read as text.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
+import { EventEmitter } from "node:events";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { appMain } from "../app-only.js";
+import { FILES_JOBS } from "../library.js";
+import { setup } from "./episodes.js";
+import { check, noChecker, SOURCE_NAMES } from "./studio-app-check.js";
+
+const APPROVAL = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
+const FIXTURES = fileURLToPath(new URL("./fixtures/files/", import.meta.url));
+const fixture = (name) => readFileSync(join(FIXTURES, name), "utf8");
+const SOURCES = fileURLToPath(new URL("../studio-app/Sources/", import.meta.url));
+const source = (name) => readFileSync(join(SOURCES, name), "utf8");
+/** `text` without its comments, so that only code is asked. */
+const codeOf = (text) =>
+  text
+    .split("\n")
+    .map((line) => line.replace(/\/\/.*$/, ""))
+    .join("\n");
+/** The text of `text` from `start`, a member of a type, to the next line that is its closing brace. */
+function member(text, start) {
+  const at = text.indexOf(start);
+  assert.ok(at >= 0, `there is no ${start}`);
+  const end = text.indexOf("\n    }\n", at);
+  return text.slice(at, end < 0 ? undefined : end);
+}
+/** The text of `text` from `start` to the next line that is a brace alone. */
+function topLevel(text, start) {
+  const at = text.indexOf(start);
+  assert.ok(at >= 0, `there is no ${start}`);
+  const end = text.indexOf("\n}\n", at);
+  return text.slice(at, end < 0 ? undefined : end);
+}
+
+/** studio-check's answer to `command`, which must have ended with 0. */
+function ask(command, args = [], input = "") {
+  const ran = check(command, args, { input });
+  assert.equal(ran.status, 0, `studio-check ${command} ${args.join(" ")} ended with ${ran.status}: ${ran.stderr}`);
+  return ran.json;
+}
+
+const APP = "/Applications/BRIMM Video Studio.app";
+const NODE = `${APP}/Contents/Resources/node/bin/node`;
+const OWN = `${APP}/Contents/Resources/Studio/tool`;
+const CHECKOUT = "/Users/jason/Claude Code/brimm-video-studio";
+const ID = "v20261201-1115-f6";
+const RUNS = { download: ["cloud.js", "down"], online: ["cloud.js", "online"], "copy-original": ["copyout.js", "copy"], "copy-final": ["copyout.js", "copy"] };
+const JOBS = Object.keys(RUNS);
+const FAILED = "That didn't finish. Ask Jason.";
+
+describe("the files jobs' commands and requests", { skip: noChecker }, () => {
+  it("has a command for each job the rows offer, and no other", () => {
+    assert.deepEqual(JOBS, [...FILES_JOBS]);
+    assert.notEqual(check("files-command", [APP, "laptop", "none", "trash"]).status, 0);
+  });
+
+  it("runs the job's script and verb: the app's own on a laptop, the checkout's on the Mac Studio, and nothing before the checkout is known", () => {
+    for (const job of JOBS) {
+      const [script, verb] = RUNS[job];
+      const own = { program: NODE, arguments: [`${OWN}/${script}`, verb] };
+      assert.deepEqual(ask("files-command", [APP, "laptop", "none", job]), own, job);
+      // A laptop never learns a checkout, and runs its own copy whatever it is given.
+      assert.deepEqual(ask("files-command", [APP, "laptop", CHECKOUT, job]), own, job);
+      assert.deepEqual(ask("files-command", [APP, "dev", CHECKOUT, job]), { program: NODE, arguments: [`${CHECKOUT}/tool/${script}`, verb] }, job);
+      assert.equal(ask("files-command", [APP, "dev", "none", job]), null, job);
+      assert.equal(ask("files-command", [APP, "dev", "Claude Code/brimm-video-studio", job]), null, job);
+      assert.equal(ask("files-command", ["/Volumes/a:b/BRIMM Video Studio.app", "laptop", "none", job]), null, job);
+    }
+  });
+
+  it("asks with the video's id alone, or, for a copy, the id, what to copy and the folder she chose", () => {
+    for (const job of ["download", "online"]) {
+      assert.equal(ask("files-request", [job, ID, "none"]), `{"id":"${ID}"}`, job);
+      // A folder is no part of a job that copies nothing.
+      assert.equal(ask("files-request", [job, ID, "/Volumes/Stick"]), `{"id":"${ID}"}`, job);
+    }
+    const folder = "/Volumes/Stick/For Sallie's \"talk\"";
+    for (const [job, what] of [["copy-original", "original"], ["copy-final", "final"]]) {
+      const request = ask("files-request", [job, ID, folder]);
+      assert.equal(request, `{"id":"${ID}","to":${JSON.stringify(folder)},"what":"${what}"}`, job);
+      assert.equal(request.includes("\n"), false);
+    }
+  });
+
+  it("makes no request for what is not an id, or for a copy with no folder", () => {
+    for (const id of ["", "--yes", "-v1", "../v1", "v 1", "v1/x", "v1\n", "é1"]) {
+      for (const job of JOBS) assert.equal(ask("files-request", [job, id, "/Volumes/Stick"]), null, `${job} ${JSON.stringify(id)}`);
+    }
+    for (const job of ["copy-original", "copy-final"]) {
+      for (const folder of ["none", "", "Stick", "./Stick"]) assert.equal(ask("files-request", [job, ID, folder]), null, `${job} ${folder}`);
+    }
+  });
+});
+
+describe("the lines the files scripts print", { skip: noChecker }, () => {
+  it("reads a step's words and an end's ok, code and words", () => {
+    assert.deepEqual(ask("files-line", [], fixture("lines.jsonl")), [
+      { event: "progress", words: "Bringing it from Dropbox · 0.0 of 4.2 GB" },
+      { event: "progress", words: "Copying Talk 1 · 1.2 of 4.2 GB" },
+      { event: "done", ok: true, code: "done", words: "Copied Talk 1." },
+      { event: "done", ok: false, code: "not-uploaded", words: "Dropbox hasn't said Talk 1 is uploaded yet, so it stays on this Mac." }
+    ]);
+  });
+
+  it("reads a garbled, empty or unknown line as nothing, and takes no code that is not a plain word", () => {
+    const lines = fixture("not-lines.txt").split("\n").slice(0, -1);
+    assert.equal(lines[0], "", "the first is empty");
+    assert.deepEqual(ask("files-line", [], fixture("not-lines.txt")), lines.map(() => null));
+  });
+
+  it("reads the lines app-only.js's appMain prints, as it prints them", async () => {
+    const t = setup();
+    const START = "Thu Dec 17 09:00:00 2026";
+    const ps = () => [`    1     0 ${START} /sbin/launchd`, `${String(process.pid).padStart(5)}     1 ${START} node copyout.js copy`, ""].join("\n");
+    const stdin = new PassThrough();
+    let out = "";
+    const stdout = { write: (chunk) => ((out += chunk), true) };
+    const go = async ({ tell }) => {
+      tell({ done: 1, total: 4, words: "Copying Talk 1 · 1 of 4 MB" });
+      return { ok: true, code: "done", words: "Copied Talk 1." };
+    };
+    const running = appMain(["go"], { verbs: { go }, home: t.home, env: {}, stdin, stdout, deps: { ...t.ctx.deps, ps, signals: new EventEmitter() } });
+    stdin.write(`{"id":"${ID}"}\n`);
+    assert.equal(await running, 0);
+    stdin.destroy();
+    assert.deepEqual(ask("files-line", [], out), [
+      { event: "progress", words: "Copying Talk 1 · 1 of 4 MB" },
+      { event: "done", ok: true, code: "done", words: "Copied Talk 1." }
+    ]);
+    t.done();
+  });
+});
+
+describe("what a row's line may offer of them", { skip: noChecker }, () => {
+  const taken = (key) => ask("files-row", [key], `${JSON.stringify(JSON.parse(fixture("rows.json")))}\n`);
+  const job = (label, name, id = ID) => ({ label, job: name, id });
+
+  it("takes a job it knows, with the row's own id and nothing beside it, on a file's row", () => {
+    const row = taken(ID);
+    assert.deepEqual(row.files, [
+      [
+        { label: "Show in Finder", run: ["reveal", ID, "original", "--json"] },
+        job("Download", "download"),
+        job("Keep in the cloud only", "online"),
+        job("Copy to…", "copy-original")
+      ],
+      [job("Copy to…", "copy-final")]
+    ]);
+    // None is a run, so none is refused and noted, and none is a command the window could run.
+    assert.deepEqual(row.refused, []);
+    assert.deepEqual(row.runs, [["reveal", ID, "original", "--json"]]);
+  });
+
+  it("takes none anywhere but a file's row: not as the row's button, among its actions or on a project", () => {
+    const row = taken(ID);
+    assert.equal(row.button, null);
+    assert.deepEqual(row.actions, []);
+    assert.deepEqual(row.projects, [null]);
+    for (const words of ["On the row's button", "Among the row's actions", "On a project", "Unknown job", "Another row's id", "A run beside it", "A path beside it", "A null path beside it"]) {
+      assert.equal(row.words.includes(words), false, words);
+    }
+  });
+
+  it("takes none on a gated row, and none on a row with no id", () => {
+    assert.deepEqual(taken("v20261202-1610-h8").files, [[]]);
+    assert.deepEqual(taken("v20261210-0900-b2").files, [[]]);
+  });
+});
+
+describe("one files job at work", { skip: noChecker }, () => {
+  const step = (words) => JSON.stringify({ files: 1, event: "progress", done: 1, total: 2, words });
+  const end = (ok, code, words) => JSON.stringify({ files: 1, event: "done", ok, code, words });
+  const told = (job, ...steps) => ask("files-run", [job], steps.map((s) => `${s}\n`).join(""));
+
+  it("says each step's words and offers Stop, and ends with the last line's words and code", () => {
+    assert.deepEqual(told("download"), { words: null, stop: true, stops: [], end: FAILED, code: "none" });
+    assert.equal(told("download", step("Bringing it from Dropbox · 0.1 of 2 GB"), "not a line", step("Bringing it from Dropbox · 1 of 2 GB")).words, "Bringing it from Dropbox · 1 of 2 GB");
+    assert.deepEqual(told("copy-original", step("Copying Talk 1 · 1 of 2 GB"), end(true, "done", "Copied Talk 1."), step("late"), end(false, "failed", "late")), {
+      words: "Copying Talk 1 · 1 of 2 GB",
+      stop: false,
+      stops: [],
+      end: "Copied Talk 1.",
+      code: "done"
+    });
+  });
+
+  it("says That didn't finish when it ends with no last line, whatever it said before", () => {
+    for (const job of JOBS) {
+      const run = told(job, step("Copying Talk 1 · 1 of 2 GB"), "{", end(true, "/x", "Copied Talk 1."));
+      assert.deepEqual([run.end, run.code], [FAILED, "none"], job);
+    }
+    assert.ok(APPROVAL.window.includes(FAILED));
+  });
+
+  it("is stopped once, and never Keep in the cloud only, which hears no Stop", () => {
+    for (const job of ["download", "copy-original", "copy-final"]) {
+      const run = told(job, "stop", "stop", end(false, "stopped", "Stopped. Nothing was left behind."));
+      assert.deepEqual([run.stops, run.stop, run.end], [[true, false], false, "Stopped. Nothing was left behind."], job);
+      // Nothing is left to stop once it has said how it ended.
+      assert.deepEqual(told(job, end(true, "done", "Done."), "stop").stops, [false], job);
+    }
+    const online = told("online", "stop");
+    assert.deepEqual([online.stops, online.stop], [[false], false]);
+  });
+
+  it("keeps in the foot only what was said since it began, and a look that failed, over its own words", () => {
+    const layout = JSON.parse(fixture("rows.json"));
+    const list = JSON.stringify({ ...layout, notes: ["A note of the list's."] });
+    const foot = (args, ...lines) => ask("files-foot", args, lines.map((line) => `${line}\n`).join(""));
+    assert.deepEqual(foot([], list), { idle: "A note of the list's.", working: null });
+    assert.deepEqual(foot(["--said", "Copied: a sentence"], list), { idle: "Copied: a sentence", working: "Copied: a sentence" });
+    const failed = foot([], list, "garbled");
+    assert.equal(failed.working, failed.idle);
+    assert.match(failed.working, /^Couldn't look again/);
+  });
+
+  it("puts buttons side by side and on to another line when the pane is too narrow", () => {
+    const wrap = (width, ...widths) => ask("wrap", [String(width), "8", ...widths.map(String)]);
+    assert.deepEqual(wrap(320), []);
+    assert.deepEqual(wrap(320, 100, 100, 100), [[0, 1, 2]]);
+    assert.deepEqual(wrap(320, 130, 190, 90), [[0], [1, 2]]);
+    assert.deepEqual(wrap(320, 150, 162), [[0, 1]], "exactly the width fits");
+    assert.deepEqual(wrap(320, 150, 163), [[0], [1]]);
+    assert.deepEqual(wrap(100, 150, 40, 40, 200), [[0], [1, 2], [3]], "one wider than the pane has a line of its own");
+    assert.deepEqual(wrap("none", 300, 300, 300), [[0, 1, 2]]);
+  });
+});
+
+describe("the window's code for the files jobs", () => {
+  const model = () => codeOf(source("AppModel.swift"));
+  const views = () => codeOf(source("LibraryViews.swift"));
+
+  it("names the two scripts in Files.swift alone, which imports only Foundation and is compiled into studio-check", () => {
+    for (const name of readdirSync(SOURCES).filter((n) => n.endsWith(".swift"))) {
+      const named = /"(cloud|copyout)\.js"/.test(codeOf(source(name)));
+      assert.equal(named, name === "Files.swift", name);
+    }
+    assert.match(source("Files.swift"), /^import Foundation$/m);
+    assert.equal(/^import (?!Foundation$)/m.test(source("Files.swift")), false);
+    assert.ok(SOURCE_NAMES.includes("Files.swift"));
+  });
+
+  it("starts one job at a time, on the library and before a quit, through AddClient, and says how it ended and looks again", () => {
+    const start = member(model(), "    func startFiles(");
+    assert.match(start, /guard screen == \.library, filesRun == nil, !quitting/);
+    assert.match(start, /filesCommand\(app: app, dev: onDevMac, checkout: checkout, job: job\)/);
+    assert.match(start, /AddClient\(command: command, environment: childEnvironment\(/);
+    assert.match(start, /filesRequest\(job: job, id: id, to: folder\)/);
+    assert.match(start, /libraryState\.quiet\(\)/);
+    // A run that cannot start ends at once.
+    assert.match(start, /if !client\.start\(request: request\) \{ filesEnded\(-1\) \}/);
+    const ended = member(model(), "    private func filesEnded(");
+    assert.match(ended, /LibraryLog\.files\(verb: run\.job\.rawValue, seconds: clock - filesBegan, code: run\.code, status: Int\(status\)\)/);
+    assert.match(ended, /libraryState\.said\(run\.endWords\)/);
+    assert.match(ended, /refresh\.event\(now: clock\)/);
+    assert.match(member(model(), "    func run(_ action: LibraryAction"), /case \.files\(let job, let id\):\s*startFiles\(job, on: id\)/);
+    // It is apart from a row's command: neither waits for the other.
+    assert.doesNotMatch(start, /rowRunning/);
+  });
+
+  it("asks for one folder, which the panel may make, before a copy and for nothing else", () => {
+    const start = member(model(), "    func startFiles(");
+    const asked = start.slice(start.indexOf("if job.needsFolder {"), start.indexOf("filesRequest("));
+    assert.ok(asked.length > 0, "startFiles never asks whether the job needs a folder");
+    for (const want of ["NSOpenPanel()", "canChooseDirectories = true", "canChooseFiles = false", "canCreateDirectories = true", "allowsMultipleSelection = false", "prompt = LibraryWords.copyHere", "runModal() == .OK"]) {
+      assert.ok(asked.includes(want), want);
+    }
+    // The panel runs the app's loop: a quit, or a screen that changed, while it was up starts nothing.
+    assert.match(asked, /guard panel\.runModal\(\) == \.OK, let url = panel\.url, screen == \.library, filesRun == nil, !quitting else \{ return \}/);
+  });
+
+  it("stops by closing the script's stdin, and only what Stop is offered for", () => {
+    const stop = member(model(), "    func stopFiles()");
+    assert.match(stop, /guard filesRun\?\.stop\(\) == true else \{ return \}\s*filesClient\?\.cancel\(\)/);
+    assert.match(member(model(), "    func endFilesForQuit()"), /filesClient\?\.cancel\(\)/);
+  });
+
+  it("stops the job and goes on a quit or an update's restart, asking nothing", () => {
+    const app = codeOf(source("AppDelegate.swift"));
+    const rule = member(app, "    private func quitByRule()");
+    assert.match(rule, /model\.quitAsked\(\)\s*model\.endFilesForQuit\(\)/);
+    assert.doesNotMatch(member(app, "    func applicationShouldTerminate("), /filesRun/);
+    assert.match(model(), /self\.endFilesForQuit\(\)\s*self\.updater\.install\(\)/);
+  });
+
+  it("turns the files buttons off while a job runs, and wraps the buttons of a file's row and of the details' foot", () => {
+    const details = topLevel(views(), "struct LibraryDetails");
+    const table = topLevel(views(), "private struct FilesTable");
+    assert.match(details, /WrappedButtons \{\s*ForEach\(Array\(row\.actions\.enumerated\(\)\)/);
+    assert.match(table, /WrappedButtons \{\s*ForEach\(Array\(file\.actions\.enumerated\(\)\)/);
+    assert.match(table, /off: action\.isFiles && model\.filesRun != nil/);
+    assert.match(topLevel(views(), "private struct LibraryButton"), /\.disabled\(off\)/);
+    assert.match(topLevel(views(), "private struct WrappedButtons"), /wrappedRows\(/);
+  });
+
+  it("shows the job's words in the foot with Stop, a turning mark before any words, and two lines for a long notice", () => {
+    const foot = topLevel(views(), "struct LibraryFoot");
+    assert.match(foot, /if let run = model\.filesRun/);
+    assert.match(foot, /if let words = run\.progress/);
+    assert.match(foot, /ProgressView\(\)\.controlSize\(\.small\)/);
+    assert.match(foot, /if run\.offersStop \{\s*LibraryButton\(model: model, words: LibraryWords\.stop\) \{ model\.stopFiles\(\) \}/);
+    assert.match(foot, /model\.filesRun == nil \? state\.footNotice : state\.footNoticeWhileWorking/);
+    assert.match(foot, /\.lineLimit\(2\)/);
+  });
+
+  it("logs a files job's name, seconds, code and exit status and nothing else", () => {
+    const window = codeOf(source("LibraryWindow.swift"));
+    const logged = member(window, "    static func files(verb: String, seconds: Double, code: String, status: Int)");
+    const lines = logged.split("\n").filter((line) => /\blog\("/.test(line));
+    assert.equal(lines.length, 1);
+    const parts = [...lines[0].matchAll(/\\\(((?:[^()]|\([^()]*\))*)\)/g)].map((m) => m[1].split(",")[0].trim());
+    assert.deepEqual(parts, ["verb", "seconds", "code", "status"]);
+  });
+});

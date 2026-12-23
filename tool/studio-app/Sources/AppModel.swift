@@ -102,6 +102,12 @@ final class AppModel: ObservableObject {
     var onAddingDone: (() -> Void)?
     /// When the running run of add.js add began, for its log line.
     private var addBegan = 0.0
+    /// The one files job under way (design 5.11, Files.swift), or nil: its words for the foot and whether the foot offers Stop. While
+    /// one runs, the files buttons are off. It is apart from a row's command (rowRunning).
+    @Published private(set) var filesRun: FilesRun?
+    /// Its script, from its start until its end, kept here since its own callbacks hold it weakly, and when it began, for its log line.
+    private var filesClient: AddClient?
+    private var filesBegan = 0.0
 
     /// When the library looks again (library window design 5.3).
     private(set) var refresh = RefreshClock()
@@ -598,6 +604,8 @@ final class AppModel: ObservableObject {
         switch action.kind {
         case .say(let sentence):
             say(sentence)
+        case .files(let job, let id):
+            startFiles(job, on: id)
         case .run(let words):
             guard allowedRun(words), !rowRunning else { return }
             rowRunning = true
@@ -629,6 +637,62 @@ final class AppModel: ObservableObject {
             self.libraryState.said(said)
         }
         if !started { rowRunning = false }
+    }
+
+    // MARK: A file's jobs (library window design 5.11)
+
+    /// Download, Keep in the cloud only or Copy to… on the video `id`: the job's script is run through an AddClient with its one request
+    /// line, and the foot says its words until it ends. One runs at a time. A copy first asks for one folder, which the panel may make;
+    /// nothing is kept of it but what the request sends.
+    func startFiles(_ job: FilesJob, on id: String) {
+        guard screen == .library, filesRun == nil, !quitting,
+            let command = filesCommand(app: app, dev: onDevMac, checkout: checkout, job: job)
+        else { return }
+        var folder: String?
+        if job.needsFolder {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.prompt = LibraryWords.copyHere
+            // The panel runs the app's loop while it is up, so what was so before it is asked again.
+            guard panel.runModal() == .OK, let url = panel.url, screen == .library, filesRun == nil, !quitting else { return }
+            folder = url.path
+        }
+        guard let request = filesRequest(job: job, id: id, to: folder) else { return }
+        // What was said of an earlier button is let go, so that the foot says this job's words.
+        libraryState.quiet()
+        filesRun = FilesRun(job: job)
+        filesBegan = clock
+        let client = AddClient(command: command, environment: childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app))
+        client.onLine = { [weak self] line in self?.filesRun?.took(line) }
+        client.onEnd = { [weak self] status in self?.filesEnded(status) }
+        filesClient = client
+        if !client.start(request: request) { filesEnded(-1) }
+    }
+
+    /// The job's script ended, with `status`, or never started (-1): its log line is written, the foot says its last words, or that it
+    /// didn't finish, and the library looks again.
+    private func filesEnded(_ status: Int32) {
+        filesClient = nil
+        guard let run = filesRun else { return }
+        filesRun = nil
+        LibraryLog.files(verb: run.job.rawValue, seconds: clock - filesBegan, code: run.code, status: Int(status))
+        libraryState.said(run.endWords)
+        refresh.event(now: clock)
+    }
+
+    /// Stop, in the foot: the script is asked to stop by closing its stdin, and says what it left.
+    func stopFiles() {
+        guard filesRun?.stop() == true else { return }
+        filesClient?.cancel()
+    }
+
+    /// The app is about to go, by a quit or an update's restart: the job under way is asked to stop, and nothing is asked of her, since
+    /// nothing can be lost. A script that hears no Stop ends by itself.
+    func endFilesForQuit() {
+        filesClient?.cancel()
     }
 
     // MARK: Adding videos (library window design 5.9)
@@ -1145,6 +1209,7 @@ final class AppModel: ObservableObject {
                     self.update = .installing
                     // Installing begins anew, so its marker lapses half an hour on if the installer never ends the app.
                     self.began = self.clock
+                    self.endFilesForQuit()
                     self.updater.install()
                     self.replyToQuit()
                 }
