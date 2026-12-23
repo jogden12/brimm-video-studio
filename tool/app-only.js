@@ -25,8 +25,9 @@ import { jsonLine, readerOf } from "./setup/protocol.js";
 import { underClaude } from "./under-claude.js";
 import { keptOnAMac } from "./where.js";
 
-/** Every line the scripts can say, by the verb that says it and the code it is said with, those any of them says at the top. One with a name, a part
-    or a file's ending in it is a function: `name` is the library's name for the video (videoOf), and `part` how much is done (add.js partWords). */
+/** Every line the scripts can say, by the verb that says it and the code it is said with; a line any of them can say stands by its code alone. One with
+    a name, a part or a file's ending in it is a function: `name` is the library's name for the video (videoOf), and `part` how much is done (add.js
+    partWords). */
 export const FILES_WORDS = Object.freeze({
   // Download: cloud.js down.
   down: Object.freeze({

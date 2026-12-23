@@ -1,23 +1,27 @@
 // What the scripts only the app runs share (tool/app-only.js; spec 2026-12-16-library-window-design 5.11, plan 2026-12-22-library-window-l4b, Task 2):
 // how each is kept from her chat, the lines in and out, the stop, the one video a request names, when it may be used, whether a check of it
 // is still owed, and every line they can say. Each test is in a made-up home of its own (episodes.js, library-world.js), with a stand-in for the
-// process table and the signals; the scripts themselves (cloud.js, copyout.js, trash.js) have tests of their own. No test here reads the real `ps`.
+// process table and the signals; the scripts themselves (cloud.js, copyout.js, trash.js) have tests of their own. No test here reads this Mac's own
+// table: a claude is above this process when Claude runs the suite, and none is when Jason does.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { addMain } from "../add.js";
 import { FILES_WORDS, appMain, mayUse, pendingState, videoOf } from "../app-only.js";
 import { UPDATING, UPDATING_HOLD_MS, UPDATING_UNTOLD, markUpdating } from "../busy.js";
+import { lockOf, takeEpisodeLock } from "../detached.js";
 import { atWorkOn, editMain, episodeAt, episodeAtForTest, takeAnswerLock, unsureNow } from "../edit.js";
 import { layoutOf, readEpisode, recordFile, recordText } from "../episode.js";
 import { PENDING_KINDS, removePending, writePending } from "../filing.js";
-import { pendingFolder, settingsFile } from "../settings.js";
+import { enqueue } from "../reel-kit-worker.js";
+import { episodeWork, pendingFolder, settingsFile } from "../settings.js";
 import { underClaude } from "../under-claude.js";
+import { workCopyLockOf } from "../workcopy.js";
 import { ID, episodeAs, setup } from "./episodes.js";
 import { idOf, manyVideos, snapshotOf } from "./library-world.js";
 import { watched } from "./watched-fs.js";
@@ -926,15 +930,39 @@ describe("what the scripts say", () => {
 });
 
 describe("what edit.js gives the scripts", () => {
-  it("exports what they ask with, as each is: whether a run is at work, whether the library is unsure, and the lock an answer holds", () => {
+  it("answers a script from its own context and what videoOf gives: whether a run is at work on the video, and whether the library is unsure of it", async () => {
+    const OF_IT = { ...SESSION, versionOf: "e-20261014-c10001" };
+    for (const [why, begin, code] of [
+      ["nothing is at work", () => {}, "false,false"],
+      ["a run holds its lock", (t, { name }) => void takeEpisodeLock(lockOf(t.home, name), "read", () => true), "true,false"],
+      ["its copy for HyperFrames is being made", (t, { name }) => void takeEpisodeLock(workCopyLockOf(t.home, name), "workcopy", () => true), "true,false"],
+      ["a Reel Kit edit of it is queued", (t, { id }) => enqueue(t.home, { id: "q1", episode: id, key: "main", version: null, mode: "lofi", job: "edit", at: "now", pid: 4242 }, () => true), "true,false"],
+      ["Dropbox has not brought another video down", (t) => {
+        const file = recordFile(video(t, 2, OF_IT).folder, 1);
+        return { isWhole: (path) => path !== file };
+      }, "false,true"]
+    ]) {
+      const t = setup();
+      const one = video(t, 1);
+      mkdirSync(episodeWork(t.home, one.name), { recursive: true });
+      const deps = begin(t, one) || {};
+      const go = async ({ ctx, request }) => {
+        const { found, record } = videoOf(ctx, request.id);
+        return { ok: true, code: String([atWorkOn(ctx, found, record), unsureNow(ctx, found, record)]), words: "" };
+      };
+      const r = await appOn(t, { go }, ["go"], { line: JSON.stringify({ id: one.id }), deps: { alive: () => true, ...deps } });
+      assert.deepEqual([r.code, r.last?.code], [0, code], why);
+      t.done();
+    }
+  });
+
+  it("gives them the lock an answer holds, one at a time, and episodeAt by the name its tests knew too", () => {
     const t = setup();
-    const one = video(t, 1);
-    const { found, record } = videoOf(t.ctx, one.id);
-    assert.equal(episodeAt, episodeAtForTest, "the name the tests knew it by stays");
-    assert.deepEqual([atWorkOn(t.ctx, found, record), unsureNow(t.ctx, found, record)], [false, false]);
+    const { found } = videoOf(t.ctx, video(t, 1).id);
     const lock = takeAnswerLock(t.ctx, found.name, "trash");
-    assert.equal(basename(lock.file), "answer.lock");
-    assert.equal(takeAnswerLock(t.ctx, found.name, "trash"), null, "one answer at a time");
+    assert.equal(lock.file, join(episodeWork(t.home, found.name), "answer.lock"));
+    assert.equal(takeAnswerLock(t.ctx, found.name, "trash"), null);
+    assert.equal(episodeAt, episodeAtForTest);
     t.done();
   });
 });
