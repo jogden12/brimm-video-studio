@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { OTHER_PLACES, RUNNABLE, ROLES, STAGES, VIEWS, WORDS, buttonOf, mayRun, placeOf, playAction, revealAction, stageOf, tileOf, trailFor } from "../library.js";
+import { archiveAction, OTHER_PLACES, RUNNABLE, ROLES, STAGES, VIEWS, WORDS, buttonOf, mayRun, placeOf, playAction, revealAction, stageOf, tileOf, trailFor } from "../library.js";
 import { check, checkerPath, noChecker } from "./studio-app-check.js";
 
 const LIBRARY = fileURLToPath(new URL("../studio-app/dev/fake-library.mjs", import.meta.url));
@@ -126,16 +126,21 @@ describe("the stand-in library", () => {
         assert.deepEqual(row.tile, tileOf({ gated: row.gated, session: row.session, seconds: row.seconds }), at);
         assert.deepEqual(row.trail, trailFor(trailKind(row), STAGES[row.stage.id].at), at);
         assert.deepEqual(row.button, buttonOf(row.stage.id, { id: row.id, name: row.name, gated: row.gated, session: row.session, here: row.here, otherMac }), at);
-        // A row is in its lifecycle view, Sessions when it is one, All, and its Mac's view.
-        const lifecycle = row.stage.view ? [row.stage.view] : [];
-        assert.deepEqual(row.views.slice(0, -2), [...lifecycle, ...(row.session ? ["sessions"] : [])], at);
-        assert.equal(row.views.at(-2), "all", at);
-        assert.match(row.views.at(-1), /^mac:/, at);
+        // A row is in its lifecycle view, Sessions when it is one, All, and its Mac's view; an archived one is in Archived alone.
+        if (row.stage.id === "archived") assert.deepEqual(row.views, ["archived"], at);
+        else {
+          const lifecycle = row.stage.view ? [row.stage.view] : [];
+          assert.deepEqual(row.views.slice(0, -2), [...lifecycle, ...(row.session ? ["sessions"] : [])], at);
+          assert.equal(row.views.at(-2), "all", at);
+          assert.match(row.views.at(-1), /^mac:/, at);
+        }
+        // Archive for every video kept here that is not archived.
+        assert.equal(row.actions.some((action) => action.label === WORDS.archive), Boolean(row.id) && row.here && row.stage.id !== "archived", at);
         for (const run of runsOf(row)) assert.ok(mayRun(run), `${at}: ${JSON.stringify(run)}`);
         // Every run carries the sentence the window copies when its reply asks her something, as library.js builds it: Play and Show in
         // Finder Talk to Claude's, a project's Open its "Open … in HyperFrames".
         for (const action of row.actions) {
-          const own = action.label === WORDS.play ? playAction(row.id, row.name) : revealAction(row.id, action.run[2], row.name);
+          const own = action.label === WORDS.play ? playAction(row.id, row.name) : action.label === WORDS.archive ? archiveAction(row.id, row.name) : revealAction(row.id, action.run[2], row.name);
           assert.deepEqual(action, own, at);
         }
         for (const project of row.projects.filter((p) => p.action?.do === "run")) assert.equal(project.action.say, WORDS.openIn(row.name), at);
@@ -164,7 +169,8 @@ describe("the stand-in library", () => {
     assert.ok(layout.videos.length >= 8, "layout A has a row of each kind");
     assert.equal(layout.dev, false);
     assert.equal(layout.update.ready, false);
-    // Every lifecycle view and Sessions has a row in layout A.
+    // Every lifecycle view, Sessions and Archived has a row in layout A; the gated scenario has an archived session.
+    assert.ok(libraryIn("gated").videos.some((r) => r.session && r.stage.id === "archived"));
     for (const view of VIEWS) assert.ok(layout.views.find((v) => v.id === view.id).count > 0, view.id);
     assert.equal(libraryIn("three-hundred").videos.length, 300);
     const arriving = libraryIn("arriving");
