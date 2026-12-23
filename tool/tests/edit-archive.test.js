@@ -188,6 +188,35 @@ describe("archive and unarchive", () => {
     assert.equal((await run(t, ["plan", plan.record.id, "drop"])).code, 0);
     assert.deepEqual(await run(t, ["status"]), { code: 0, text: oldLine });
   });
+  it("is not named among the videos there are when no name fits what she said, and is again once it is back", async () => {
+    const t = setup();
+    const old = made(t, ALL.raw);
+    const kept = made(t, { ...ALL.raw, name: { text: "Budget", placeholder: false } }, "e-20261023-bbbbb2", "2026-10-23 clip two (Mac Studio)");
+    made(t, ALL.left, "e-20261024-ddddd3", "2026-10-24 clip three (Mac Studio)");
+    const left = `${LABEL} (ddddd3)`;
+    const plan = planAs(t, "e-20261104-ccccc1", "Too many SKUs");
+    // What each command says of a name that fits none: the same for one an archived video takes, and for unarchive.
+    const says = async (names, what) => {
+      const text = names ? `No episode fits "nothing fits this". The episodes are: ${names}.` : "There are no episodes yet.";
+      for (const words of [["name", "nothing fits this", "x"], ["which", "nothing fits this"], ["archive", "nothing fits this"], ["unarchive", "nothing fits this"]]) assert.deepEqual(await run(t, words), { code: 1, text }, `${what}: ${words[0]}`);
+    };
+    await says(`${plan.name}, ${left}, ${kept.name} and ${old.name}`, "none archived");
+    assert.equal((await run(t, ["archive", ID])).code, 0);
+    await says(`${plan.name}, ${left} and ${kept.name}`, "a video archived");
+    // Nor when Dropbox left it in two copies: its record in force is archived still.
+    const copy = join(old.folder, "record", "0002 (Mac Studio's conflicted copy 2026-10-28).json");
+    writeFileSync(copy, readFileSync(recordFile(old.folder, 2), "utf8").replace("Pricing", "Prices"));
+    await says(`${plan.name}, ${left} and ${kept.name}`, "in two copies");
+    rmSync(copy);
+    // One she left alone, and a plan she dropped, as well.
+    assert.equal((await run(t, ["archive", "e-20261024-ddddd3"])).code, 0);
+    assert.equal((await run(t, ["plan", plan.record.id, "drop"])).code, 0);
+    await says(kept.name, "one left");
+    assert.equal((await run(t, ["archive", kept.record.id])).code, 0);
+    await says("", "all archived");
+    assert.equal((await run(t, ["unarchive", ID])).code, 0);
+    await says(old.name, "back");
+  });
   it("is in the help, and gives it for words it does not know", async () => {
     const t = setup();
     for (const name of ["archive", "unarchive"]) {

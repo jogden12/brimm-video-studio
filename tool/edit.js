@@ -924,7 +924,8 @@ function handOverWords(ctx, code) {
     by its own name, label and id as well, since `name` never renames its folder: by the newest whole record past the copies,
     and by each conflicted copy of a record, since the Mac whose change became the copy knows the episode by the name it gave
     there. Its `read` still says it is conflicted, so every command but `resolve` refuses it. In the lists of episodes it says,
-    each is named as listedAs names it: never a gated one by its folder. A video held as a session (episodeAt's `held`) is gated
+    each is named as listedAs names it: never a gated one by its folder. The list it says when nothing fits leaves out an archived
+    video (isArchived), as every view but Archived does. A video held as a session (episodeAt's `held`) is gated
     so too, found by its label and short id, and `held` is true in what is given back. A planned episode (episode.js isPlannedRecord)
     is the one record with no kind that is not gated: it is found by its title, the whole of it, whatever its case and spacing (and by
     the title and short id as `episodes` could list it), and by words of its folder and its name, as any episode is; a plan she
@@ -971,7 +972,7 @@ export function findEpisode(ctx, said, { plannedAs } = {}) {
   let fits = fitting(said);
   // An archived video gives up its name to those that are not, as a dropped plan gives up its title; to be unarchived, it is the one meant.
   if (fits.length > 1) {
-    const isWanted = (e) => Boolean(e.inForce && e.inForce.archived) === (ctx.asked?.command === "unarchive");
+    const isWanted = (e) => isArchived(e) === (ctx.asked?.command === "unarchive");
     const wanted = fits.filter(isWanted);
     if (wanted.length) fits = wanted;
   }
@@ -997,7 +998,9 @@ export function findEpisode(ctx, said, { plannedAs } = {}) {
   // A detached run is given its episode's folder, which is named for the video's file: when it is gone, or has no whole record,
   // it is named by its day and Mac alone, as that run's log says it.
   const asked = ctx.asked && ["--now", "--when-ready"].includes(ctx.asked.words[0]) && FOLDER_NAME.test(said) ? unreadName(said) : `"${said}"`;
-  return { why: all.length ? `No episode fits ${asked}. The episodes are: ${listed(all.map((e) => listedAs(ctx, e)))}.` : "There are no episodes yet." };
+  // An archived video is in no view but Archived, and is not named here either: in chat, one is reached once it is unarchived, in the window.
+  const shown = all.filter((e) => !isArchived(e));
+  return { why: shown.length ? `No episode fits ${asked}. The episodes are: ${listed(shown.map((e) => listedAs(ctx, e)))}.` : "There are no episodes yet." };
 }
 
 /** A size in bytes as a person reads it (kinds.js sizeText). */
