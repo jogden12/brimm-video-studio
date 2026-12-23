@@ -965,6 +965,12 @@ export function findEpisode(ctx, said, { plannedAs } = {}) {
     return exact.length ? exact : byLabel.length ? byLabel : byId.length ? byId : byWords;
   };
   let fits = fitting(said);
+  // An archived video gives up its name to those that are not, as a dropped plan gives up its title; to be unarchived, it is the one meant.
+  if (fits.length > 1) {
+    const isWanted = (e) => Boolean(e.inForce && e.inForce.archived) === (ctx.asked?.command === "unarchive");
+    const wanted = fits.filter(isWanted);
+    if (wanted.length) fits = wanted;
+  }
   let named = said;
   // The word as it was given comes first. A plan's title written with codes, as `plan new` was given it, fits no episode as it is: with its
   // codes turned it may fit a plan, and a plan alone is taken (plannedAs).

@@ -376,10 +376,10 @@ From his L2 words page, 18 Dec 2026.
 Jason, 22 Dec 2026 ("Yes, build it", with the plan's three defaults; plan `docs/superpowers/plans/2026-12-22-library-window-l4a.md`):
 
 1. **An archived video takes no command that would change it** until it is unarchived (`gate.js` `ARCHIVED`): her chat could otherwise change a video that is in none of her lists.
-2. **Its recording still goes to Dropbox** when it has not yet (`originals.js` `oweMissing`), so its only copy is not left on one Mac. It gets no new poster, and one handed off is not released: archiving deletes nothing.
+2. **Its recording still goes to Dropbox** when it has not yet (`originals.js` `oweMissing`), so its only copy is not left on one Mac. It gets no new poster, and one handed off is not released while it is archived, even when its release was owed already (`originals.js` `releaseHeld`): archiving deletes nothing. Unarchived, its release is owed again.
 3. **Her chat points her to the library window** and never archives.
 
-Claude's calls: an archived row shows no poster, and its projects and Reels offer nothing to open; a plan dropped before L4a is in Archived too, and Unarchive brings it back.
+Claude's calls: an archived video gives up its name to one that is not (`findEpisode`), and Show it on a file dropped again goes to Archived; an archived row shows no poster, and its projects and Reels offer nothing to open; a plan dropped before L4a is in Archived too, and Unarchive brings it back.
 
 ## Library L3a (18 Dec 2026)
 

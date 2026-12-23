@@ -953,7 +953,7 @@ func detailsValue(_ row: LibraryRow?) -> Any {
 /// library [--view <id>] [--choose <key>] [--search <words>] [--move <n>] [--said <words>]: stdin is lines of `edit.js library`, read
 /// in turn; `--said` gives the foot a button's words after the first. Prints what the window then shows: { screen, views: [{ id, words,
 /// count }], places (the sidebar's Other places, each as its view: { id, words, count }), rows: [{ name, line, button, runs, words, poster }], foot: { left, notice, fault }, drop: { words, offer }, refused, shown,
-/// details, moved, play }. A row's button is its label; `poster` is yes or no, never a path; `runs` are the commands its buttons run and `words` every word it may draw or
+/// details, showsIn (the view Show it goes to for `--choose`), moved, play }. A row's button is its label; `poster` is yes or no, never a path; `runs` are the commands its buttons run and `words` every word it may draw or
 /// copy. `shown` is the list pane of the view (Waiting on you when none is given): { heading, empty, offer, choose, sections: [{ label,
 /// rows: [{ name, line, button, style, chosen }] }] }; `details` is the chosen row's, or null; `moved` the key ↑ or ↓ chooses `--move`
 /// rows on, or null; `play` the command Space runs, or null when Space is left alone.
@@ -1000,6 +1000,7 @@ func checkLibrary(_ args: [String]) -> Never {
             "choose": chosen == nil ? LibraryWords.chooseVideo as Any : NSNull()
         ],
         "details": detailsValue(chosen),
+        "showsIn": given["choose"].map { viewShowing($0, in: list) } as Any? ?? NSNull(),
         "moved": given["move"].flatMap { Int($0) }.flatMap { movedChoice(shown, from: given["choose"], by: $0) } as Any? ?? NSNull(),
         "play": playOf(shown, key: given["choose"])?.action.run as Any? ?? NSNull()
     ])

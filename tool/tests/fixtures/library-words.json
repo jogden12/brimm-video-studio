@@ -348,7 +348,8 @@
     "Studio is still at work on <name>. Archive it when that is done.",
     "<name> is footage for a planned video, so it isn't archived on its own.",
     "This video is archived. Unarchive it first, in the library's Archived view.",
-    "Another plan is called <name> now, so this one can't come back under that name."
+    "Another plan is called <name> now, so this one can't come back under that name.",
+    "\"<name>\" has footage: <footage>. To drop it, first say \"that's not footage for <name>\" for each."
   ],
   "add": [
     "From Downloads",
@@ -415,6 +416,7 @@
     "Studio is still at work on <name>. Archive it when that is done.",
     "<name> is footage for a planned video, so it isn't archived on its own.",
     "This video is archived. Unarchive it first, in the library's Archived view.",
-    "Another plan is called <name> now, so this one can't come back under that name."
+    "Another plan is called <name> now, so this one can't come back under that name.",
+    "\"<name>\" has footage: <footage>. To drop it, first say \"that's not footage for <name>\" for each."
   ]
 }

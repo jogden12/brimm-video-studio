@@ -134,6 +134,25 @@ describe("archive and unarchive", () => {
     assert.deepEqual(await run(t, ["name", ID, "Another name"]), { code: 1, text: ARCHIVED_WHY });
     assert.equal(reread(found).rev, 1);
   });
+  it("gives up its name to a video that is not archived, and is still found by it when no other is, or to be unarchived", async () => {
+    const t = setup();
+    const OTHER = "e-20261023-bbbbb2";
+    const old = made(t, ALL.raw);
+    const kept = made(t, ALL.raw, OTHER, "2026-10-23 clip two (Mac Studio)");
+    assert.match((await run(t, ["name", "Pricing", "x"])).text, /^More than one episode fits "Pricing"/);
+    assert.equal((await run(t, ["archive", ID])).code, 0);
+    const said = await run(t, ["name", "Pricing", "Pricing two"]);
+    assert.equal(said.code, 0, said.text);
+    assert.equal(reread(kept).name.text, "Pricing two");
+    assert.equal((await run(t, ["name", OTHER, "Pricing"])).code, 0);
+    assert.equal((await run(t, ["unarchive", "Pricing"])).code, 0);
+    assert.equal(Boolean(reread(old).archived), false);
+    // Alone with its name, it is found and refused in the gate's own words.
+    assert.equal((await run(t, ["archive", ID])).code, 0);
+    assert.equal((await run(t, ["archive", OTHER])).code, 0);
+    assert.match((await run(t, ["name", ID, "x"])).text, /archived/);
+    assert.match((await run(t, ["name", "Pricing", "x"])).text, /^More than one episode fits/);
+  });
   it("is in the help, and gives it for words it does not know", async () => {
     const t = setup();
     for (const name of ["archive", "unarchive"]) {

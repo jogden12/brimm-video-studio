@@ -740,7 +740,10 @@ describe("the three panes", { skip: noChecker }, () => {
     const view = panes(line, { view: "archived", choose: "v-one" });
     assert.deepEqual([view.shown.heading, sectionsOf(view), view.refused], ["Archived", [{ label: null, rows: [first.name] }], []]);
     assert.deepEqual([view.shown.sections[0].rows[0].button, view.details.actions], ["Unarchive", ["Play"]]);
+    // Show it, on a file dropped again, goes to the view the video is in.
+    assert.equal(view.showsIn, "archived");
     const all = panes(line, { view: "all", choose: second.id });
+    assert.equal(all.showsIn, "all");
     assert.equal(JSON.stringify(sectionsOf(all)).includes(first.name), false);
     assert.deepEqual(all.details.actions, ["Archive"]);
     // A word more than the form is refused.

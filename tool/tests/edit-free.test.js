@@ -339,7 +339,7 @@ describe("free: Sallie's chat does not run it", () => {
       // The line about freeing space says it is not ready, and sends her to Jason.
       assert.match(text, /- Checking the setup, freeing space: "That isn't ready yet; ask Jason\."/, name);
       // Archiving is done in the library window (plan L4a), never by the chat.
-      assert.ok(text.includes('- Archiving a video: "Archive it in the library window: choose the video, then Archive."'), name);
+      assert.ok(text.includes('Archiving a video: "Archive it in the library window: choose the video, then Archive."'), name);
       assert.doesNotMatch(text, /edit\.js (un)?archive\b|`(un)?archive[ `]/, `${name} runs archive`);
     }
   });

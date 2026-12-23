@@ -1564,6 +1564,35 @@ describe("L3: the run's start owes what a hand-off or an import missed (oweMissi
     assert.equal(existsSync(join(found.video, "Later talk.mov")), true);
     t.done();
   });
+  for (const when of ["before its upload was owed", "with its release owed"]) {
+    it(`keeps the Mac's copy of a handed-off video archived ${when}, uploads it, and releases it once it is unarchived`, () => {
+      const t = world();
+      startMark(t.home, FROM);
+      const archived = { at: "2026-10-14T14:00:00-05:00", by: "Sallie Ogden", on: STUDIO };
+      const early = when === "before its upload was owed";
+      const found = local(t, { id: LATER_ID, name: LATER_FOLDER, stem: "Later talk", record: { imported: { on: STUDIO, at: "2026-10-14T10:00:00-05:00" }, label: "Video of 14 Oct, 10:00 (Mac Studio)", ...(early ? { archived } : {}) } });
+      const mac = join(found.video, "Later talk.mov");
+      const again = (over) => writeRecord(found, reread(found).rev + 1, { ...reread(found), ...over });
+      assert.deepEqual(runStart(t), early ? { owed: [LATER_ID], released: [] } : { owed: [], released: [LATER_ID] });
+      look(t, depsOf(t), LATER_ID);
+      if (!early) again({ archived });
+      t.advance(LATE_CHECK_MS);
+      look(t, depsOf(t, { uploaded: () => true }), LATER_ID);
+      assert.equal(existsSync(mac), true, "archiving takes nothing off this Mac");
+      assert.equal(pendingOf(t, LATER_ID), null);
+      assert.equal(originalUploaded(t.home, reread(found)), true);
+      assert.deepEqual(runStart(t), { owed: [], released: [] });
+      again({ archived: null });
+      assert.deepEqual(runStart(t), { owed: [], released: [LATER_ID] });
+      look(t, depsOf(t, { uploaded: () => true }), LATER_ID);
+      if (pendingOf(t, LATER_ID)) {
+        t.advance(LATE_CHECK_MS);
+        look(t, depsOf(t, { uploaded: () => true }), LATER_ID);
+      }
+      assert.equal(existsSync(mac), false, "released once it is unarchived");
+      t.done();
+    });
+  }
   it("the run's start owes a missed upload, but not one from before L3", () => {
     const t = world();
     startMark(t.home, FROM);

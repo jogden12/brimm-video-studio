@@ -161,7 +161,7 @@ const SKILLS = ["SKILL.md", "SKILL-open.md"].map((name) => readFileSync(new URL(
 
 /** What each command is given to name the episode in the folder `folder`, as Claude runs it (edit-gate.test.js's ASKED). */
 const askedOf = (folder) => ({
-  kind: [folder, "finished", "--private", "no"], leave: [folder], which: [folder], read: ["--now", folder, "--kind", "finished", "--rev", "1"],
+  kind: [folder, "finished", "--private", "no"], leave: [folder], archive: [folder], unarchive: [folder], which: [folder], read: ["--now", folder, "--kind", "finished", "--rev", "1"],
   workcopy: ["--now", folder], open: [folder], app: [folder], bring: ["--now", folder], name: [folder, "A new name"], title: [folder], reel: ["drop", folder, "1"], reels: [folder, "--no-play"],
   ask: [folder], finish: [folder], show: [folder, "transcript"], resolve: [folder], spell: [folder], graphic: [folder, "ideas"],
   teachings: [folder], principles: [folder], ideas: [folder], free: [folder], refs: ["use", folder, "blue carousel"], plan: [folder],

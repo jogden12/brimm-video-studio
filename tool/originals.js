@@ -69,14 +69,24 @@ const pendingFile = (id) => `original/${id}.json`;
 export const stageOf = (p) => (p.stage === "upload" ? "upload" : "release");
 
 /** Whether the Mac's copy of a recording is to be released: for a part, the video made of its plan is handed off (an integer `finished.revision`); for any other
-    record, it is itself. Not finish.js handedOff, which asks whether a hand-off was ever begun. */
+    record, it is itself. Never while that video, or the recording itself, is archived (releaseHeld). Not finish.js handedOff, which asks whether a hand-off was ever
+    begun. */
 export function releaseDue(root, record) {
+  if (releaseHeld(root, record)) return false;
   const finished = (r) => Boolean(r) && Number.isInteger(r.finished && r.finished.revision);
   if (isPart(record)) {
     const video = linksOf(root).find(record.partOf.id);
     return Boolean(video) && finished(video.record);
   }
   return finished(record);
+}
+
+/** Whether a release waits because its video is archived (a part's, or the video made of its plan): archiving deletes nothing (L4a), so the Mac's copy stays, and the
+    release is owed again by a run's start (oweMissing) once the video is unarchived. */
+export function releaseHeld(root, record) {
+  if (record.archived) return true;
+  const video = isPart(record) ? linksOf(root).find(record.partOf.id) : null;
+  return Boolean(video && video.record && video.record.archived);
 }
 
 /** This Mac's note of the originals uploaded, beside its settings: { version: 1, from: number | null, uploaded: { [id]: { bytes, at } }, kept: { [id]: { ino, size, mtimeMs, at? } } }.
@@ -272,7 +282,7 @@ export function oweMissing({ episode: { root, machine, home }, clock = Date.now,
       } else if (!isFromPlan(record) && releaseDue(root, record)) {
         video = { id: record.id, name, at: record.finished.at };
       }
-      if (video && !record.archived) {
+      if (video) {
         if (!since(video.at)) continue;
         if (stillKept(kept[record.id], join(episodeFilesFolder(home, name), record.video.file), now)) continue;
         writePending(home, releaseOf(ctx, one, { id: video.id, name: video.name }));
@@ -557,8 +567,9 @@ export function checkOriginal(p, deps) {
       // 11. The pending, last.
       writePending(home, { ...base(p), owed: false, rev: wrote.rev, entries: [{ from, to, bytes: fid.size }], macCopy: fid, lastCopy: clock() });
       // An upload whose video was handed off since it was owed is a release at its next look, and says so now.
+      const isArchived = releaseHeld(p.root, wrote);
       const kept = stageOf(p) === "upload" && !releaseDue(p.root, wrote);
-      log(`${shown}: its recording is copied into Original files in Dropbox. ${kept ? "It stays on this Mac until its hand-off." : "It leaves this Mac once Dropbox has it uploaded."}`);
+      log(`${shown}: its recording is copied into Original files in Dropbox. ${isArchived ? "It stays on this Mac while its video is archived." : kept ? "It stays on this Mac until its hand-off." : "It leaves this Mac once Dropbox has it uploaded."}`);
     } finally {
       releaseEpisodeLock(lockOf(home, p.name), took.text);
     }
@@ -641,6 +652,11 @@ export function checkOriginal(p, deps) {
         log(`${shown}: its copy in Original files is uploaded, but this could not be noted on this Mac (${code(err)}).`);
       }
     }
+    // Archived: whatever was owed, the Mac's copy stays. A run's start owes the release again once the video is unarchived.
+    const archivedNow = () => {
+      if (putAway()) log(`${shown}: Dropbox has its copy in Original files uploaded. The recording stays on this Mac while its video is archived.`);
+    };
+    if (releaseHeld(p.root, read.record)) return archivedNow();
     // The upload never takes the Mac's copy off. Once the video is handed off, it is the release, written so, and goes straight on.
     if (stageOf(p) === "upload") {
       if (!releaseDue(p.root, read.record)) {
@@ -671,6 +687,7 @@ export function checkOriginal(p, deps) {
         log(`${shown}: the record no longer lists its copy in Original files, so it is listed again.`);
         return;
       }
+      if (releaseHeld(p.root, L)) return archivedNow();
       if (!sameFile(e.from, p.macCopy)) return changed();
       // The poster of the video, made once from this copy while it is still here (posters.js; spec 5.10), under this lock. A wait or a failure is logged by the label, and
       // the release goes on: a poster is never worth keeping a recording for. It may take a while, so the copy is looked at again after it.

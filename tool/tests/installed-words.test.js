@@ -23,7 +23,7 @@ async function on(deps, ...argv) {
 
 /** What each command is given to name the made-up episode, as Claude runs it. */
 const ASKED = {
-  kind: [FOLDER, "finished", "--private", "no"], leave: [FOLDER], which: [FOLDER], read: ["--now", FOLDER, "--kind", "finished", "--rev", "1"],
+  kind: [FOLDER, "finished", "--private", "no"], leave: [FOLDER], archive: [FOLDER], unarchive: [FOLDER], which: [FOLDER], read: ["--now", FOLDER, "--kind", "finished", "--rev", "1"],
   workcopy: ["--now", FOLDER], open: [FOLDER], app: [FOLDER], bring: ["--now", FOLDER], name: [FOLDER, "A new name"], title: [FOLDER], reel: ["drop", FOLDER, "1"], reels: [FOLDER, "--no-play"],
   ask: [FOLDER], finish: [FOLDER], show: [FOLDER, "transcript"], resolve: [FOLDER], spell: [FOLDER],
   graphic: [FOLDER, "ideas"],
