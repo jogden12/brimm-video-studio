@@ -1,7 +1,7 @@
 // What the tests of Delete from Dropbox… share (plan L4c): a video kept on this Mac with its recording in Original files, and the same video as
 // `dropdelete.js take` leaves it. Built on episodes.js' setup(): every folder is under the system's temp folder, and nothing here touches Dropbox, the
 // real home or a program.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { noteDeleted } from "../deleted-note.js";
 import { localStamp, readEpisode } from "../episode.js";
@@ -21,17 +21,18 @@ const ANSWERED = { state: "answered", guess: null, seen: "", came: "camera", by:
 
 /** A video kept on this Mac (`machine`) in the made-up root of `t`: its record at layout 6 with `local: { on, original }`, its recording in Original
     files and in this Mac's folder, its poster a plain file, noted uploaded, no pending. `over` is laid over the record; `id`, `name` and `file` are its
-    own. Gives { id, name, folder, file, record, macCopy, original, poster }. */
-export function kept(t, { id = ID, name = "2026-10-14 Talk (Mac Studio)", file = FILE, machine = "Mac Studio", text = RECORDING, ...over } = {}) {
+    own. `name` is the episode folder's and `title` the video's own name. Gives { id, name, folder, file, record, macCopy, original, poster }. */
+export function kept(t, { id = ID, name = "2026-10-14 Talk (Mac Studio)", file = FILE, machine = "Mac Studio", text = RECORDING, title = "Pricing talk", ...over } = {}) {
   const bytes = Buffer.byteLength(text);
   const at = new Date("2026-10-14T08:30:00-05:00").getTime();
   const made = episodeAs(t, {
     id, name, record: {
-      version: 6, kind: "raw", answer: ANSWERED, name: { text: "Pricing talk", placeholder: false }, label: "Video of 14 Oct, 09:00 (Mac Studio)",
+      version: 6, kind: "raw", answer: ANSWERED, name: { text: title, placeholder: false }, label: "Video of 14 Oct, 09:00 (Mac Studio)",
       video: { file, bytes, seconds: 42, recorded: "2026-10-14", recordedFrom: "video" }, local: { on: machine, original: { file, bytes, mtimeMs: at } },
       files: { [file]: bytes, [`Original files/${file}`]: bytes }, ...over
     }
   });
+  if (!made.record) throw new Error("the made-up record cannot be read");
   const macCopy = join(episodeFilesFolder(t.home, name), file);
   const original = join(made.folder, "Original files", file);
   const poster = posterPath(made.folder, made.record);
@@ -39,6 +40,8 @@ export function kept(t, { id = ID, name = "2026-10-14 Talk (Mac Studio)", file =
   writeFileSync(macCopy, text);
   writeFileSync(original, text);
   writeFileSync(poster, "a picture");
+  // The Mac's copy is as the record says it was: its size and its time.
+  utimesSync(macCopy, new Date(at), new Date(at));
   noteUploaded(t.home, id, bytes, t.now());
   return { ...made, id, file, macCopy, original, poster };
 }

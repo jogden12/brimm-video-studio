@@ -3008,7 +3008,7 @@ function notesForHer(text, record) {
 }
 
 /** Where `show` copies a file of the episode in `folder` to open it: ~/BRIMM Video Work/<folder>/shown/, on this Mac's own disk. */
-const shownFolder = (home, folder) => join(episodeWork(home, folder), "shown");
+export const shownFolder = (home, folder) => join(episodeWork(home, folder), "shown");
 
 /** The file in a shown/ folder that lists what brimm-video put into it (reveal.js). */
 export { SHOWN_MARKER };
