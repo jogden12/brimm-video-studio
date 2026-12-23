@@ -400,7 +400,7 @@ Claude's calls, from the build and its reviews; Jason may overturn any:
 
 ## Library L4b-2: Move to Trash… (23 Dec 2026)
 
-Jason's accepted defaults (the plan's "Decisions for Jason"); the plan's words still wait for his approval.
+Jason's accepted defaults (the plan's "Decisions for Jason"); he approved the plan's words on 23 Dec 2026.
 
 1. **The Trash may take an archived video's Mac copy.** L4a's rule, that archiving changes and removes nothing, stands: it is Move to Trash…, on her own click, that removes.
 2. **Captions, transcripts and notes go only once the video is archived.** Before that they stay, and the sheet says so.

@@ -534,7 +534,8 @@ describe("trash.js take: moving it", () => {
 
   it("moves nothing when anything has changed between the look and the take", async () => {
     for (const [why, code, change, deps = {}] of [
-      ["a file replaced under its name", "changed", (t, one) => { const at = join(one.work, `working copy/${one.key}.mp4`); const text = readFileSync(at); rmSync(at); writeFileSync(`${at}.new`, text); renameSync(`${at}.new`, at); }],
+      // The new file is made while the old one is still there, so it can't be given the old one's inode (Linux gives a freed one out again).
+      ["a file replaced under its name", "changed", (t, one) => { const at = join(one.work, `working copy/${one.key}.mp4`); writeFileSync(`${at}.new`, readFileSync(at)); renameSync(`${at}.new`, at); }],
       ["this Mac's recording swapped for a link to the original", "changed", (t, one) => { rmSync(join(one.work, "video", one.file)); symlinkSync(one.original, join(one.work, "video", one.file)); }],
       ["video/ swapped for a link", "partial", (t, one) => { renameSync(join(one.work, "video"), join(one.work, "moved")); symlinkSync(join(one.work, "moved"), join(one.work, "video")); }],
       ["a check of the original owed since", "only-copy", (t, one) => { mkdirSync(join(pendingFolder(t.home), "original"), { recursive: true }); writeFileSync(join(pendingFolder(t.home), "original", `${one.id}.json`), "{}"); }],

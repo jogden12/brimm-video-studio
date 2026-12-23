@@ -10,15 +10,15 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - `tool/studio/SKILL.md` and `SKILL-open.md` change (two lines in place), so the promotion needs the lock pass or `--lock-checked`.
 - Not proved by any test: that an unlink of an online-only file downloads nothing, that macOS lets the installed app's Node unlink in Dropbox, what Dropbox does with a delete made offline, and the installed app's process chain on a laptop (see the plan's "Risks no test can cover").
 
-## 2026-12-23: the library window, L4b-2 built, not pushed
+## 2026-12-23: the library window, L4b-2 merged (#126 fc49a432)
 
 - Plan Tasks 9-13 on `claude/library-l4b-2`, cut from L4b-1 (07c3b3b2): Move to Trash…, "In the Trash", the chat line and these documents. Nothing in brimm-operations changes.
-- Waits on Jason: L4b-2's words (in `pending` in `library-words.json`, so one test fails on purpose) and the pictures of the sheet. Then, per Task 13: empty `pending`, date `status` "L4b-2's lines", put the `pending` checks back to `[]`, change the two tests that pin `status`; then, after L4b-1 is merged, push, the pull request, the Mac Studio's pull and her folder re-written, on his yes.
+- Jason approved the words and saw the sheet on 23 Dec 2026. Then: the pull request merged, the Mac Studio's pull and her folder re-written, each on his yes.
 - `tool/studio/SKILL.md` and `SKILL-open.md` change (the same line again), so the promotion needs the lock pass or `--lock-checked`.
 - Not proved by any test: that macOS lets the installed app's Node rename a folder into the real `~/.Trash`, and what the Trash shows of it.
 - The Add sheet may hold a quit back as the Trash's sheet did before it was told not to (AppKit's default; not tried).
 
-## 2026-12-23: the library window, L4b-1 built, its words approved
+## 2026-12-23: the library window, L4b-1 merged (#125 e18fb2e2, brimm-operations #82 13b5074b)
 
 - Plan Tasks 1-8 on `claude/library-l4b` (local): Free up space, Copy to…, Download and Keep in the cloud only, the chat line and these documents. The guide's half is a local commit on `claude/l4b-1-guide` in brimm-operations (worktree `.claude/worktrees/l4b-1`), to be merged together.
 - Jason approved the words on 23 Dec 2026. Then: two pull requests merged together, the Mac Studio's pull and her folder re-written, each on his yes. The BRIMM Guide page and a release are later steps too.
