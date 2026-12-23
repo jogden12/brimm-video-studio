@@ -26,7 +26,8 @@ import { writeStatusIn } from "../importing.js";
 import { downloadsFolder, episodeFilesFolder, episodeWork, importingFolder, statusFileName, workFolder, writtenFile } from "../settings.js";
 import { ORIGINALS_FOLDER } from "../where.js";
 import { writeUpkeep } from "../upkeep-record.js";
-import { workCopyLockOf } from "../workcopy.js";
+import { noteTrashed, trashNoteFile } from "../trash-note.js";
+import { workCopyKey, workCopyLockOf, workCopyPaths } from "../workcopy.js";
 import { setup, episodeAs, otherMac } from "./episodes.js";
 import { idOf, manyVideos, snapshotOf, timeGuidePass, timeLibrary } from "./library-world.js";
 import { watched } from "./watched-fs.js";
@@ -1006,6 +1007,79 @@ describe("library: a row's details", () => {
     const coming = episodeAs(t, { id: "e-20261218-c0c0c0", name: `2026-12-18 Coming (${MAC})`, record: SESSION });
     const arriving = rowsById((await libraryOn(t, ["library"], { isWhole: (path) => path !== recordFile(coming.folder, 1) })).line)[kept];
     assert.deepEqual([arriving.gated, arriving.actions.map((a) => a.label)], [true, ["Play", "Archive"]]);
+    t.done();
+  });
+
+  it("reads In the Trash for a file the note names whose own file is not on this Mac, and the real place for one that is back (plan L4b, Task 9)", async () => {
+    const t = setup(); manyVideos(t, 3);
+    /** A video of this Mac's with a recording, words and a copy for HyperFrames, each a file here. Gives it, with `put` and `take` for the three. */
+    const made = (id, text, over = {}) => {
+      const file = `${text}.mov`;
+      const found = keptVideo(t, id, text, { over: { files: { [file]: 300, [`${text}.srt`]: 40, [`${ORIGINALS_FOLDER}/${file}`]: 300 }, ...over } });
+      const own = join(episodeFilesFolder(t.home, found.name), file);
+      // A whole second, so the copy's key, made of the recording's size and time, stays the same when the recording is put back.
+      const when = new Date("2026-12-14T15:00:00Z");
+      const copy = workCopyPaths(t.home, found.name, workCopyKey({ bytes: 300, mtimeMs: when.getTime() }));
+      mkdirSync(copy.dir, { recursive: true });
+      const paths = [own, join(episodeFilesFolder(t.home, found.name), `${text}.srt`), copy.video, copy.facts];
+      const put = () => {
+        writeFileSync(own, "v".repeat(300));
+        utimesSync(own, when, when);
+        writeFileSync(paths[1], "c".repeat(40));
+        writeFileSync(copy.video, "w".repeat(20));
+        writeFileSync(copy.facts, "{}");
+      };
+      put();
+      return { ...found, put, take: () => paths.forEach((path) => rmSync(path, { force: true })) };
+    };
+    const one = made("e-20261214-c90001", "Trashed");
+    const gated = made("e-20261214-c90002", "ZZCLIENTZZ call", { ...SESSION, name: { text: "ZZCLIENTZZ call", placeholder: false } });
+    const away = made("e-20261214-c90003", "There", { local: { on: "Sallie's laptop", original: { file: "There.mov", bytes: 300, mtimeMs: 1 } } });
+    const rows = async () => rowsById((await libraryOn(t)).line);
+    const filesOf = (row) => Object.fromEntries(row.files.map((file) => [file.role, [file.place, file.where, file.bytes]]));
+    const HERE = { recording: ["here", "This Mac", 300], copy: ["here", "This Mac", 20], words: ["here", "This Mac", 40] };
+    const TRASHED = ["trash", "In the Trash", null];
+    const three = (row) => { const files = filesOf(row); return { recording: files.recording, copy: files.copy, words: files.words }; };
+    const both3 = [one, gated];
+    let byId = await rows();
+    for (const video of both3) assert.deepEqual(three(byId[video.id]), HERE, byId[video.id].name);
+    // Noted, but every file still here: each shows where it is.
+    for (const video of [...both3, away]) noteTrashed(t.home, video.id, ["recording", "copy", "words"], "2026-12-23T10:00:00-05:00");
+    byId = await rows();
+    for (const video of both3) assert.deepEqual(three(byId[video.id]), HERE, byId[video.id].name);
+    assert.equal(byId[gated.id].gated, true);
+    // Gone and noted.
+    for (const video of both3) video.take();
+    const before = both(t);
+    byId = await rows();
+    assert.deepEqual(both(t), before, "nothing is written");
+    for (const video of both3) {
+      const row = byId[video.id];
+      assert.deepEqual(three(row), { recording: TRASHED, copy: TRASHED, words: TRASHED }, row.name);
+      assert.deepEqual(row.files.filter((file) => file.place === "trash").flatMap((file) => file.actions), [], row.name);
+      assert.doesNotMatch(row.line, /undefined|Missing|In the Trash|^ · | · $| ·  · /, row.name);
+      // Its original in Dropbox still plays it, and its row there is as ever.
+      assert.deepEqual([filesOf(row).original, row.actions[0]], [["dropbox", "Dropbox", 300], PLAY(row)], row.name);
+    }
+    // Another Mac's row asks nothing of the note.
+    const there = byId[away.id];
+    assert.deepEqual([filesOf(there).recording.slice(0, 2), filesOf(there).copy], [["other", "On Sallie's laptop"], undefined]);
+    // A garbled note changes nothing: the recording is the original in Dropbox, the words are Missing, and there is no copy row.
+    const note = readFileSync(trashNoteFile(t.home), "utf8");
+    writeFileSync(trashNoteFile(t.home), note.slice(0, 40));
+    byId = await rows();
+    const IN_DROPBOX = ["dropbox", "Dropbox", 300];
+    assert.deepEqual(three(byId[one.id]), { recording: IN_DROPBOX, copy: undefined, words: ["missing", "Missing", null] });
+    // Only the roles the note names read so.
+    rmSync(trashNoteFile(t.home));
+    noteTrashed(t.home, one.id, ["copy"], "2026-12-23T11:00:00-05:00");
+    byId = await rows();
+    assert.deepEqual(three(byId[one.id]), { recording: IN_DROPBOX, copy: TRASHED, words: ["missing", "Missing", null] });
+    // Put back by hand: its real place again, whatever the note says.
+    writeFileSync(trashNoteFile(t.home), note);
+    one.put();
+    byId = await rows();
+    assert.deepEqual(three(byId[one.id]), HERE);
     t.done();
   });
 

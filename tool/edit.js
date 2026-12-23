@@ -91,6 +91,7 @@ import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEW
 import { aboutLeft, progressFolder, readRates, reporter } from "./progress.js";
 import { KEEPING_COMMAND, ORIGINALS_COMMAND, ORIGINALS_PROBLEM, ORIGINALS_RUNNING, atWorkWords, listsOriginal, nameIn, recordReadable } from "./originals.js";
 import { dropPosters, noSessionSeen, owePoster, posterPath } from "./posters.js";
+import { readTrashNote } from "./trash-note.js";
 import { spawnDetached, startDetached, startWhenReady, runDetached, runningCommand, runningRun, readResult, takeEpisodeLock, releaseEpisodeLock } from "./detached.js";
 import { cloneIn, isWhole, onSameDisk, readThrough, replaceIn, textWriter, LATE_CHECK_MS } from "./dropbox.js";
 import { fileSafe, timelineFile } from "./names.js";
@@ -7470,7 +7471,7 @@ const mayOfferFiles = (ctx, { folder, read, gated, older, untold }, record) => !
     until libraryRows makes it the folder's own (rowKey); its `mac`, the words of its Mac's view, is given by libraryRows once every row is built.
     Gives { at, keeper, folder, e, row }: `folder` the name of its episode folder, or "" for a drop file; `e` its episode, for libraryRows to offer
     Archive by, or null where it is never offered: a drop file, and an older version, which is out of her lists. */
-function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new Map(), older = false, untold }) {
+function libraryRow(ctx, item, { notes, now, folders, downloads, trashed, partsOf = new Map(), older = false, untold }) {
   const { facts, record } = item;
   const drop = Boolean(facts.drop);
   const keeper = keeperOf(item);
@@ -7500,7 +7501,7 @@ function libraryRow(ctx, item, { notes, now, folders, downloads, partsOf = new M
   // `unsure` row is), no drop file, and `posterOk`: its newest record can be believed (no conflicted copy of it, none cut off), and nothing it names may be a session
   // (posters.js noSessionSeen).
   const posterAt = !drop && !gated && item.posterOk === true && id !== "conflicted" ? posterStatOf(ctx, item.folder, record) : null;
-  const details = drop ? NO_DETAILS : otherMac ? otherMacDetails({ facts, gated, label: name, posterAt }, record, otherMac) : libraryDetails(ctx, { name: folder, folder: item.folder, read: item.e.read, facts, gated, older, untold, label: name, posterAt }, record, { notes, downloads });
+  const details = drop ? NO_DETAILS : otherMac ? otherMacDetails({ facts, gated, label: name, posterAt }, record, otherMac) : libraryDetails(ctx, { name: folder, folder: item.folder, read: item.e.read, facts, gated, older, untold, label: name, posterAt }, record, { notes, downloads, trashed });
   let lead = "";
   if (rule.button && rule.button.lead) {
     try {
@@ -7608,14 +7609,16 @@ const WORDS_ROLES = new Set(["transcript", "words", "captions", "rough cut's cap
 /** A row's details (library window design 5.1 Details, 5.2; plan L1 Task 11), for a video in Episodes that this Mac keeps (`e`: its folder's
     `name` and `folder`, what readEpisode gave of it (`read`), the guide's `facts`, whether the library holds it `gated`, whether it is an `older` version, and
     the `label` it names it by), from its `record` and the
-    pass (`pass`: her `notes`, and its one listing of `downloads`). It reads nothing but each file's size and place (ctx.stat, once a path, and
+    pass (`pass`: her `notes`, its one listing of `downloads`, and what Move to Trash… has `trashed`, trash-note.js). It reads nothing but each file's size and place (ctx.stat, once a path, and
     ctx.isWhole where Dropbox may keep it online only), the export records in its projects' renders/ (exports.js exportsFound, as the guide
     reads them), and its Reel Kit edits' studio.json (guideReelKit): never a video. Gives { actions, files, projects, reelKit, ops }:
     - `files`, the FILES rows (library.js ROLES' order), each where the record says it is: Original (its copy in Original files, when the record
       lists one), Recording (recordingAt), Copy for HyperFrames (app.js copyForApp, as `reveal … copy` shows it), Words and captions (the
       record's own files of WORDS_ROLES), Exports (what `finish` would take now, in Downloads or on this Mac; one whose place Downloads, or the
       picked exports folder, will not let be seen has no place), Record (its record file in force) and Final video and hand-off. A file the
-      record expects that is not there is Missing, and the row stays. A row that reveal shows offers Show in Finder, unless the video is gated.
+      record expects that is not there is Missing, and the row stays; one that the note of the Trash names, whose own file is not on this Mac, is "In the
+      Trash" instead, with no size and no button (the Recording though the original in Dropbox now stands in for it, and the Copy as a row of its own). A row
+      that reveal shows offers Show in Finder, unless the video is gated.
       For a video that may have them (mayOfferFiles), after Show in Finder: the Original row, when it is there, offers Download while its file is online only,
       Keep in the cloud only once it is whole and this Mac's own copy of the recording is gone, and then Copy to…; the Recording row offers Copy to… only
       when there is no Original row, and never Download, though both rows may then be one file; the Final row offers Copy to… when the hand-off's main video
@@ -7659,13 +7662,14 @@ function libraryDetails(ctx, e, record, pass) {
   const files = [];
   const actions = [];
   const offered = mayOfferFiles(ctx, e, record);
+  const trashed = pass.trashed.videos[id] ?? {};
   /** The row of `role` for the files at `paths`, kept here (`local`) or in Dropbox: Missing when one is not there, else its sizes added up,
       and online only (`cloud`) when Dropbox has not brought one of them here. `jobs` gives the jobs it offers after Show in Finder (library.js
       filesAction), from whether it is missing and whether it is online only; they are offered only for a video that may have them (mayOfferFiles). */
   const row = (role, paths, local, jobs = () => []) => {
     const each = paths.map(statOf);
     const missing = each.some((s) => s === null);
-    const place = missing ? "missing" : local ? "here" : "dropbox";
+    const place = missing ? (local && trashed[role] ? "trash" : "missing") : local ? "here" : "dropbox";
     const cloud = !missing && !local && paths.some((path) => !wholeAt(path));
     const bytes = missing ? null : each.reduce((sum, s) => sum + s.size, 0);
     const shown = !e.gated && !missing && REVEAL_ROLES.includes(role) ? [revealAction(id, role, e.label)] : [];
@@ -7676,12 +7680,16 @@ function libraryDetails(ctx, e, record, pass) {
   // Where the recording is (where.js recordingAt), and whether that is this Mac's own copy: the Original row asks it too, since Keep in the cloud only is
   // offered once that copy is gone.
   const path = video ? recordingAt(ctx, { folder: e.folder, record }) : "";
-  const local = Boolean(video) && filePlace(record, video.file) === "local" && path === fileAt(ctx, { folder: e.folder, record }, video.file);
+  const kept = Boolean(video) && filePlace(record, video.file) === "local";
+  const ownPath = video ? fileAt(ctx, { folder: e.folder, record }, video.file) : "";
+  const local = kept && path === ownPath;
   if (listed) {
     row("original", [join(e.folder, ORIGINALS_FOLDER, video.file)], false, ({ missing, cloud }) => (missing ? [] : [...(cloud ? ["download"] : local ? [] : ["online"]), "copy-original"]));
   }
   if (video) {
-    row("recording", [path], local, ({ missing }) => (missing || listed ? [] : ["copy-original"]));
+    // In the Trash is about this Mac's own file, though recordingAt then finds the original in Dropbox.
+    if (kept && trashed.recording && !statOf(ownPath)) files.push(fileRow("recording", { place: "trash" }));
+    else row("recording", [path], local, ({ missing }) => (missing || listed ? [] : ["copy-original"]));
     if (statOf(path) && wholeAt(path)) actions.push(playAction(id, e.label));
     let copy = "";
     try {
@@ -7690,6 +7698,7 @@ function libraryDetails(ctx, e, record, pass) {
       copy = "";
     }
     if (copy && statOf(copy)) row("copy", [copy], true);
+    else if (trashed.copy) files.push(fileRow("copy", { place: "trash" }));
   }
   const own = Object.keys(record.files !== null && typeof record.files === "object" ? record.files : {}).filter((rel) => !rel.includes("/") && WORDS_ROLES.has(roleOf(rel)));
   if (own.length) row("words", own.map((rel) => fileAt(ctx, { folder: e.folder, record }, rel)), filePlace(record, own[0]) === "local");
@@ -7835,12 +7844,12 @@ function ownRow({ id = null, key, name, gated = true, plain = gated, session = f
       brought before its record, a folder made by hand), In progress, named by its day and its Mac, keyed by arrivingKey; nothing more of it is read.
     A footage part is no row, but is listed in its plan's (libraryRow's `parts`). `known` are the
     Macs Studio knows (knownMacsOf). */
-function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, known, untold }) {
+function passedOverRows(ctx, pass, { notes, now, folders, downloads, trashed, partsOf, known, untold }) {
   const rows = [];
   const unread = (name) => ({ name: nameOf({ kind: "unread", folder: name, knownMacs: known }), keeper: folderMac(name, known) });
   for (const s of pass.skipped) {
     if (s.why === "older" && s.item) {
-      rows.push(libraryRow(ctx, s.item, { notes, now, folders, downloads, partsOf, older: true, untold }));
+      rows.push(libraryRow(ctx, s.item, { notes, now, folders, downloads, trashed, partsOf, older: true, untold }));
     } else if (s.why === "left" || s.why === "before-card" || s.why === "archived") {
       const r = s.record;
       const held = Boolean(s.e.held);
@@ -7853,7 +7862,7 @@ function passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, kn
       const plain = isLibraryGated(r, { held });
       const session = isSessionRecord(r) || held;
       const facts = { handoff: null, reelKit: [] };
-      const details = there ? otherMacDetails({ facts, gated, label: name }, r, there) : libraryDetails(ctx, { name: s.e.name, folder: s.e.folder, read: s.e.read, facts, gated, untold, label: name }, r, { notes, downloads });
+      const details = there ? otherMacDetails({ facts, gated, label: name }, r, there) : libraryDetails(ctx, { name: s.e.name, folder: s.e.folder, read: s.e.read, facts, gated, untold, label: name }, r, { notes, downloads, trashed });
       const at = Date.parse(r.imported !== null && typeof r.imported === "object" ? r.imported.at : "");
       const archived = s.why === "archived";
       const stageId = archived ? "archived" : s.why === "left" ? "left-alone" : "before-card";
@@ -7898,6 +7907,8 @@ function libraryRows(ctx, pass) {
   const notes = pass.notes || readGuideNotes(ctx.home);
   const folders = dropFolders(ctx);
   const downloads = pass.downloads || downloadsOnce({ home: ctx.home, exports: exportsFolderOf(ctx.settings, ctx.home), readdir: ctx.deps.readdir });
+  // Read once for the whole list.
+  const trashed = readTrashNote(ctx.home);
   const skipped = pass.skipped || [];
   // Each plan's footage parts, by their labels (heldName: a part with no label as "a video (<short id>)"), in the pass's order.
   const partsOf = new Map();
@@ -7909,8 +7920,8 @@ function libraryRows(ctx, pass) {
   const doubt = skipped.some((s) => s.why === "newer" || (s.why === "unreadable" && existsSync(join(s.e.folder, RECORD_DIR))));
   const untold = (record, folder) => doubt || pass.links.gapOf(record, folder) !== null || pass.links.besideOf(record, folder).some((one) => undone(one.record, ctx.home) !== "");
   const built = [
-    ...pass.items.map((item) => libraryRow(ctx, item, { notes, now, folders, downloads, partsOf, untold })),
-    ...passedOverRows(ctx, pass, { notes, now, folders, downloads, partsOf, known, untold })
+    ...pass.items.map((item) => libraryRow(ctx, item, { notes, now, folders, downloads, trashed, partsOf, untold })),
+    ...passedOverRows(ctx, pass, { notes, now, folders, downloads, trashed, partsOf, known, untold })
   ].filter(({ row }) => row.key !== null);
   // The folders that hold each record id: a key of its own for each but the first by name.
   const holding = new Map();

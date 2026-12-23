@@ -881,6 +881,15 @@ describe("the three panes", { skip: noChecker }, () => {
     for (const bad of ["0:00", "NaN", "undefined", "ZZCLIENTZZ"]) assert.equal(text.includes(bad), false, bad);
   });
 
+  // Swift takes a place as Node words it: nothing of the window knows the places (plan L4b, Task 9).
+  it("shows a file in the Trash by Node's words, with no size", () => {
+    const layout = JSON.parse(lineOf("layout-a.json"));
+    const files = [{ role: "recording", words: "Recording, for editing", place: "trash", where: "In the Trash", cloud: false, bytes: null, actions: [] }];
+    const row = { ...layout.videos[2], files };
+    const shown = panes(JSON.stringify({ ...layout, videos: [row] }), { view: "all", choose: row.key }).details.files;
+    assert.deepEqual(shown, [{ words: "Recording, for editing", where: "In the Trash", size: null, cloud: false, actions: [] }]);
+  });
+
   it("says sizes as layout A does, and a length as the tile does", () => {
     const layout = JSON.parse(lineOf("layout-a.json"));
     const sized = (bytes, seconds) => {

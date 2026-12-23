@@ -134,6 +134,7 @@
     "Dropbox",
     "Downloads",
     "Missing",
+    "In the Trash",
     "Open “<name>” in HyperFrames",
     "recorded <day>",
     "HyperFrames",
@@ -525,6 +526,7 @@
     "Studio is still at work on <name>. Try again when that is done.",
     "That file of <name> isn't where Studio left it. Ask Jason.",
     "That can't be done with <name> now. Look again at the list.",
-    "That can't be done with this video now. Look again at the list."
+    "That can't be done with this video now. Look again at the list.",
+    "In the Trash"
   ]
 }

@@ -328,6 +328,9 @@ describe("places and roles", () => {
     assert.equal(placeOf("other"), "On another Mac");
     assert.equal(placeOf("missing"), "Missing");
     assert.equal(placeOf("arriving"), "Arriving from Dropbox…");
+    // A file she moved to the Trash (plan L4b, Task 9): its line waits for Jason's word.
+    assert.equal(placeOf("trash"), "In the Trash");
+    assert.ok(ENGINE.has("In the Trash"), "In the Trash is in the approval list");
     assert.throws(() => placeOf("nowhere"), /nowhere/);
   });
 

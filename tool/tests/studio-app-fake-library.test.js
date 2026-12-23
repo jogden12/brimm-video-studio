@@ -163,7 +163,7 @@ describe("the stand-in library", () => {
           // that is not gated, and never of a file that is missing.
           const macCopy = row.files.some((f) => f.role === "recording" && f.place === "here");
           const listed = row.files.some((f) => f.role === "original");
-          const jobs = !row.id || !row.here || row.gated || file.place === "missing" ? []
+          const jobs = !row.id || !row.here || row.gated || ["missing", "trash"].includes(file.place) ? []
             : file.role === "original" ? [...(file.cloud ? ["download"] : macCopy ? [] : ["online"]), "copy-original"]
               : file.role === "recording" && !listed ? ["copy-original"]
                 : file.role === "final" ? ["copy-final"] : [];
@@ -171,6 +171,12 @@ describe("the stand-in library", () => {
         }
       }
     }
+  });
+
+  it("shows a recording she moved to the Trash on layout A's archived video, with no size and no button (plan L4b, Task 9)", () => {
+    const put = libraryIn("layout-a").videos.find((video) => video.stage.id === "archived");
+    const recording = put.files.find((file) => file.role === "recording");
+    assert.deepEqual([recording.place, recording.where, recording.bytes, recording.actions], ["trash", "In the Trash", null, []]);
   });
 
   it("gives the window's sample scenarios what they are for", () => {

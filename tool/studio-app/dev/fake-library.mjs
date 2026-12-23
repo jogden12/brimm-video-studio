@@ -92,7 +92,7 @@ const JOBS = { download: "Download", online: "Keep in the cloud only", "copy-ori
     only, Keep in the cloud only once this Mac's own copy of the recording is gone (`macCopy`), then Copy to…; Copy to… on the recording when there is no
     original (`listed`), and on the final video. None on a row whose file is missing. */
 function jobsOf(role, place, cloud, { macCopy, listed }) {
-  if (place === "missing") return [];
+  if (place === "missing" || place === "trash") return [];
   if (role === "original") return [...(cloud ? ["download"] : macCopy ? [] : ["online"]), "copy-original"];
   if (role === "recording") return listed ? [] : ["copy-original"];
   return role === "final" ? ["copy-final"] : [];
@@ -106,7 +106,7 @@ const macView = (mac) => `mac:${mac.toLowerCase().replace(/[^a-z0-9]+/g, "-").re
 
 /** A file's place in words (placeOf). */
 function placeWords(place, mac) {
-  return { here: "This Mac", dropbox: "Dropbox", downloads: "Downloads", other: `On ${spoken(mac)}`, missing: "Missing", arriving: "Arriving from Dropbox…" }[place];
+  return { here: "This Mac", dropbox: "Dropbox", downloads: "Downloads", other: `On ${spoken(mac)}`, missing: "Missing", trash: "In the Trash", arriving: "Arriving from Dropbox…" }[place];
 }
 
 /** A length in seconds as the tile says it (lengthWords): "" for no length. */
@@ -283,7 +283,7 @@ function layoutA(otherMac) {
     },
     { id: "p20261218-0000-g7", name: "Client stories", stage: "film", kind: "Planned video", line: ["2 shots"], next: "Film it, then drop the footage in." },
     { id: "v20261202-1610-h8", name: "Video of 2 Dec", stage: "left-alone", gated: true, seconds: 95, bytes: 140000000, recorded: "2026-12-02", line: ["2 min"], play: true, files: [["original", "dropbox", 140000000, true]] },
-    { id: "v20261120-0900-a9", name: "Autumn promo", stage: "archived", kind: "Short video", seconds: 41, bytes: 160000000, recorded: "2026-11-20", line: ["short video"], play: true, files: [["original", "dropbox", 160000000, true]] },
+    { id: "v20261120-0900-a9", name: "Autumn promo", stage: "archived", kind: "Short video", seconds: 41, bytes: 160000000, recorded: "2026-11-20", line: ["short video"], play: true, files: [["original", "dropbox", 160000000, true], ["recording", "trash"]] },
     { id: "v20261211-1300-j9", name: "Studio tour", stage: "in-app", mac: otherMac, seconds: 400, bytes: 900000000, recorded: "2026-12-11", line: ["main video"], next: `It is on ${spoken(otherMac)}. Carry on there.`, files: [["original", "other", 900000000]] }
   ];
 }
