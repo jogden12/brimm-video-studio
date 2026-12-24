@@ -495,8 +495,8 @@ private var pageHeld: [Any] = []
 
 /// page-load <folder> <seconds> [plain|click]: the folder's index page held by PageHolder, as the window holds it, in a window never shown,
 /// and looked at after that many seconds: { loaded, title, url, opened, drags, red, blue }. With `plain`, a web view with no rule, no
-/// guard and scripts on, to show what the listener and the picture would catch. With `click`, halfway the link with the id "it" is
-/// clicked by the app's own script. It ends with 3 when there is no window server.
+/// guard and scripts on, to show what the listener and the picture would catch. With `click`, once the page has loaded the link with
+/// the id "it" is clicked by the app's own script. It ends with 3 when there is no window server.
 func checkPageLoad(_ args: [String]) -> Never {
     let words = atLeast(2, args, "page-load")
     guard CGSessionCopyCurrentDictionary() != nil else {
@@ -529,20 +529,38 @@ func checkPageLoad(_ args: [String]) -> Never {
         web = { holder.web }
         pageHeld = [holder]
     }
-    if clicks {
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds / 2) { web()?.evaluateJavaScript("document.getElementById('it').click()") }
-    }
-    // A picture that never comes is said, with how far the page got, so that a run does not only time out. The whole suite runs
-    // many things at once, and WebKit's own processes can then take most of a minute to answer.
-    DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 100) { fail("page-load drew nothing: loaded \(loaded), at \(web()?.url?.lastPathComponent ?? "nothing")") }
-    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+    var asked = 0
+    // A picture that never comes is said, with how far the page got, so that a run does not only time out.
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 100) { fail("page-load drew nothing: loaded \(loaded), at \(web()?.url?.lastPathComponent ?? "nothing"), after \(asked) askings") }
+    // The page is given `seconds`, and then as long as it needs to have loaded (40 s at most). With `click`, the link is clicked once the
+    // page has loaded, and the page is given `seconds` again. WebKit sometimes never answers one asking for a picture of a window that
+    // is not on screen, on a Mac at full load, so it is asked again every 4 s until one is answered; the first answer ends the run.
+    var clicked = !clicks
+    let began = Date()
+    var from = began
+    func picture() {
         guard let view = web() else { emit(["loaded": false, "title": NSNull(), "url": NSNull(), "opened": opened, "drags": 0, "red": 0, "blue": 0]) }
+        asked += 1
         view.takeSnapshot(with: nil) { picture, _ in
             let (red, blue) = picture.map(redAndBlue) ?? (0, 0)
             emit(["loaded": loaded, "title": view.title ?? "", "url": view.url?.absoluteString ?? "", "opened": opened,
                   "drags": view.registeredDraggedTypes.count, "red": red, "blue": blue])
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { picture() }
     }
+    func wait() {
+        let ready = loaded || Date().timeIntervalSince(began) > 40
+        if !clicked && ready {
+            clicked = true
+            from = Date()
+            web()?.evaluateJavaScript("document.getElementById('it').click()")
+        } else if clicked && ready && Date().timeIntervalSince(from) >= seconds {
+            picture()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { wait() }
+    }
+    DispatchQueue.main.async { wait() }
     app.run()
     exit(1)
 }
