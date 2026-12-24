@@ -41,11 +41,11 @@ const OWN = `${APP}/Contents/Resources/Studio/tool`;
 const CHECKOUT = "/Users/jason/Claude Code/brimm-video-studio";
 
 describe("whether the app has a chat, and how its host runs", { skip: noChecker }, () => {
-  it("shows none in a real build until part 3 ships it, and shows the stand-in's in a stand-in build", () => {
+  it("is in a real build and a stand-in one, now it is shipped", () => {
     // The arguments are: shipped, the build is a stand-in.
-    assert.deepEqual(ask("chat-offered", ["false", "false"]), { offered: false, shipped: false });
-    assert.deepEqual(ask("chat-offered", ["false", "true"]), { offered: true, shipped: false });
-    assert.deepEqual(ask("chat-offered", ["true", "false"]), { offered: true, shipped: false });
+    assert.deepEqual(ask("chat-offered", ["false", "false"]), { offered: false, shipped: true });
+    assert.deepEqual(ask("chat-offered", ["false", "true"]), { offered: true, shipped: true });
+    assert.deepEqual(ask("chat-offered", ["true", "false"]), { offered: true, shipped: true });
   });
 
   it("runs chat-host.js with no argument: the app's own on a laptop, the checkout's on the Mac Studio, nothing before it is known", () => {

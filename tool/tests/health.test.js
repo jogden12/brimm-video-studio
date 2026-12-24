@@ -13,8 +13,7 @@ import { AGENT_LABEL } from "../busy.js";
 import { currentDesign, designFolder } from "../design-store.js";
 import {
   FREE_FLOOR, PROGRAMS, accessCheck, appPaths, claudeAppVersion, claudeCheck, copyCheck, designChecks, diskCheck, folderCheck, highestBuildFile,
-  jobCheck, notarizedCheck, noteHighestBuild, placeCheck, readHighestBuild, rootCheck, runHealth, updateCheck
-} from "../health.js";
+  jobCheck, notarizedCheck, noteHighestBuild, placeCheck, readHighestBuild, rootCheck, runHealth, updateCheck, seatCheck } from "../health.js";
 import { ADVISORY, CHECKS, statusFault, writeLastRun } from "../health-status.js";
 import { upkeepAgentFile } from "../health-upkeep.js";
 import { writeUpkeep } from "../upkeep-record.js";
@@ -257,6 +256,32 @@ describe("claude", () => {
     delete w.says.claude["auth status --json"];
   }));
 
+  it("says the seat is another plan than Team, and nothing of which, of who or of where", () => {
+    assert.equal(seatCheck({ signedIn: true, plan: "team" }), "ok");
+    for (const plan of ["max", "pro", "enterprise", "free"]) assert.equal(seatCheck({ signedIn: true, plan }), "fail:other", plan);
+    for (const state of [{ signedIn: true, plan: null }, { signedIn: true, plan: "" }, { signedIn: false, plan: "team" }, { signedIn: false, plan: null }]) {
+      assert.equal(seatCheck(state), "skipped:unknown", JSON.stringify(state));
+    }
+  });
+
+  it("holds the seat in the status, asking claude who is signed in once for both", () => withWorldAsync(async (w) => {
+    writeSetUp(w.home, WHOLE);
+    const asked = [];
+    const deps = { ...w.deps, run: (cmd, args, opts) => (asked.push((args ?? []).join(" ")), w.deps.run(cmd, args, opts)) };
+    const run = () => runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps });
+    w.says.claude["auth status --json"] = { status: 0, stdout: JSON.stringify({ loggedIn: true, subscriptionType: "max", email: "jane.roe@example.invalid", orgName: "Made Up Org" }), stderr: "" };
+    const status = await run();
+    assert.equal(statusFault(status), "");
+    assert.equal(status.checks.seat, "fail:other");
+    assert.equal(status.checks.claude, "ok");
+    for (const word of ["max", "jane", "made up org"]) assert.ok(!JSON.stringify(status).toLowerCase().includes(word), word);
+    assert.equal(asked.filter((args) => args === "auth status --json").length, 1);
+    w.says.claude["auth status --json"] = { status: 0, stdout: JSON.stringify({ loggedIn: true, subscriptionType: "team" }), stderr: "" };
+    assert.equal((await run()).checks.seat, "ok");
+    w.says.claude["auth status --json"] = { status: 1, stdout: JSON.stringify({ loggedIn: false }), stderr: "" };
+    assert.equal((await run()).checks.seat, "skipped:unknown");
+  }));
+
   it("Studio Check asks it for the copy it looks at", () => withWorldAsync(async (w) => {
     writeSetUp(w.home, WHOLE);
     const run = () => runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: w.deps });
@@ -481,7 +506,7 @@ describe("runHealth", () => {
     const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), now, tools: w.tools, deps: w.deps });
     assert.equal(statusFault(status), "");
     assert.deepEqual({ ...status, checks: undefined }, { schema: 1, machine: "Studio Test", written: "2026-12-05T14", macos: "27.0.1", app: { version: "1.4.2", build: 142, commit: "0123456" }, setUp: 142, updates: "proven", claudeCode: "2.1.296", claudeApp: "2.1.312", checks: undefined });
-    assert.deepEqual(Object.entries(status.checks), [...CHECKS.map((c) => [c, "ok"]), ["design", "ok"], ["kit", "skipped:unknown"]]);
+    assert.deepEqual(Object.entries(status.checks), [...CHECKS.map((c) => [c, "ok"]), ["design", "ok"], ["kit", "skipped:unknown"], ["seat", "fail:other"]]);
   }));
 
   it("gives design ok and kit skipped:unknown, after the thirteen, on a Mac with a good design file and no HyperFrames caches", () => withWorldAsync(async (w) => {

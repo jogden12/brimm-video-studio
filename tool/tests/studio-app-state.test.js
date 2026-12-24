@@ -279,7 +279,7 @@ describe("what each answer sends, and what follows", { skip: noChecker }, () => 
     assert.equal(state.undecoded, 0);
     assert.equal(state.failure, null);
     assert.equal(state.done.outcome, "updated");
-    assert.ok(state.done.notes.includes("Start a new chat in Claude so it reads this version."), JSON.stringify(state.done.notes));
+    assert.ok(state.done.notes.includes("Start a new chat so it reads this version."), JSON.stringify(state.done.notes));
     assert.equal(state.step.id, "done");
     assert.deepEqual(state.step.body, ["BRIMM Video Studio was updated on this Mac."]);
     assert.deepEqual(state.rows.map((r) => [r.id, r.mark]), [["install", "done"], ["done", "done"]]);

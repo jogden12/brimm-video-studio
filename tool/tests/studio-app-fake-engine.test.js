@@ -72,7 +72,7 @@ const COPIED_FROM = {
     message: "setup/summary.js",
     setup: "BRIMM Video Studio was updated on this Mac. It finishes the update when it is opened.",
     body: { from: "setup/engine.js", said: "BRIMM Video Studio was updated on this Mac." },
-    note: { from: "setup/engine.js", said: "Start a new chat in Claude so it reads this version." }
+    note: { from: "setup/engine.js", said: "Start a new chat so it reads this version." }
   },
   /** The drop folder's warning, from questions.js, and the names of the clouds it names, from settings.js's cloudFolder. */
   drop: {

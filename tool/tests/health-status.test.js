@@ -49,7 +49,8 @@ describe("where a status file lives", () => {
 describe("the status's closed lists", () => {
   it("has the checks in order, the advisory checks after them, a list for each, and the five skips", () => {
     assert.deepEqual(CHECKS, ["copy", "notarized", "place", "job", "upkeep", "folder", "guard", "pipeline", "claude", "access", "root", "disk", "update"]);
-    assert.deepEqual(ADVISORY, ["design", "kit"]);
+    assert.deepEqual(ADVISORY, ["design", "kit", "seat"]);
+    assert.deepEqual(CODES.seat, ["other"]);
     assert.deepEqual(Object.keys(CODES), [...CHECKS, ...ADVISORY]);
     assert.deepEqual(CODES.design, ["unread", "bad"]);
     assert.deepEqual(CODES.kit, ["behind"]);
@@ -110,8 +111,8 @@ describe("statusFault", () => {
       assert.equal(statusFault(status).includes("Ignore"), false);
     }
   });
-  // The advisory checks (the design file and HyperFrames' brand kit) came after build 10, so a status holds both or neither: a Mac on an
-  // older build writes neither, and its status still holds to the schema.
+  // The advisory checks came after build 10: the design file and HyperFrames' brand kit together, then the seat of this Mac's Claude
+  // plan. A status holds all three, the first two or none, as the builds that write it do, and each still holds to the schema.
   it("passes a status with the advisory checks, and the same status without either, as a Mac on an older build writes it", () => {
     const advised = (design, kit) => ({ ...good(), checks: { ...good().checks, design, kit } });
     assert.equal(statusFault(advised("fail:unread", "skipped:unknown")), "");
@@ -119,6 +120,9 @@ describe("statusFault", () => {
     assert.equal(statusFault(advised("ok", "fail:behind")), "");
     assert.equal(statusFault(advised("ok", "ok")), "");
     assert.equal(statusFault(advised("ok", "skipped:unknown")), "");
+    const seated = (seat) => ({ ...good(), checks: { ...good().checks, design: "ok", kit: "ok", seat } });
+    for (const seat of ["ok", "fail:other", "skipped:unknown"]) assert.equal(statusFault(seated(seat)), "", seat);
+    assert.equal(statusFault(seated("fail:max")), "checks.seat is not ok, a failure of its list or a skip.");
     assert.equal(statusFault(good()), "");
     assert.equal(statusFault(BUILD_10), "");
     assert.deepEqual(Object.keys(BUILD_10.checks), CHECKS);
@@ -129,6 +133,8 @@ describe("statusFault", () => {
     const cases = [
       [{ ...good(), checks: { ...good().checks, design: "fail:unread" } }, "checks are not the checks."],
       [{ ...good(), checks: { ...good().checks, kit: "fail:behind" } }, "checks are not the checks."],
+      [{ ...good(), checks: { ...good().checks, seat: "ok" } }, "checks are not the checks."],
+      [{ ...good(), checks: { ...good().checks, design: "ok", seat: "ok" } }, "checks are not the checks."],
       [{ ...good(), checks: { ...good().checks, design: "ok", kit: "ok", designKit: "ok" } }, "checks are not the checks."],
       [{ ...good(), checks: { ...noDisk, design: "ok", kit: "ok" } }, "checks are not the checks."],
       [{ ...good(), checks: { ...good().checks, design: "fail:behind", kit: "ok" } }, "checks.design is not ok, a failure of its list or a skip."],

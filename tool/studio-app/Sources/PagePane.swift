@@ -31,7 +31,7 @@ struct PagePane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
-                Text(verbatim: page.title).font(LibraryFont.heading).lineLimit(1).truncationMode(.tail).accessibilityAddTraits(.isHeader)
+                Text(verbatim: page.title).font(LibraryFont.heading).lineLimit(1).truncationMode(.tail).accessibilityAddTraits(.isHeader).help(Text(verbatim: page.title))
                 Spacer(minLength: 0)
                 Button(action: { chat.closePage() }) { ButtonWords(words: LibraryWords.close) }
                     .buttonStyle(SecondaryButtonStyle())

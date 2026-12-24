@@ -330,10 +330,12 @@ describe("settings: --claude-app", () => {
   });
 });
 
-// Until the app shows her chat (Task 6 of the plan), her folder in the Claude app works as it did: nothing of the move is said or done.
+// In a copy of Studio whose app does not show her chat, her folder in the Claude app works as it did: nothing of the move is said
+// or done. A test stands in for that copy, now this one does.
 describe("while the app does not show her chat", () => {
-  it("is the switch the app has", () => {
+  it("is shipped, by the one switch Studio and the app both have", () => {
     const swift = readFileSync(new URL("../studio-app/Sources/Chat.swift", import.meta.url), "utf8");
+    assert.equal(CHAT_SHIPPED, true);
     assert.equal(String(CHAT_SHIPPED), /^let chatShipped = (true|false)$/m.exec(swift)?.[1]);
   });
 

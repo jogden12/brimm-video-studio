@@ -608,7 +608,8 @@
     "boardDoes": "The edit's storyboard, for your notes.",
     "notesDoes": "Pass on your notes on the storyboard.",
     "pageFault": "This page couldn't be shown. Say \"open it in my browser\".",
-    "close": "Close"
+    "close": "Close",
+    "newChat": "Start a new chat so it reads this version."
   },
   "pending": [
     "Getting Claude ready…",
@@ -686,6 +687,7 @@
     "The edit's storyboard, for your notes.",
     "Pass on your notes on the storyboard.",
     "This page couldn't be shown. Say \"open it in my browser\".",
-    "Close"
+    "Close",
+    "Start a new chat so it reads this version."
   ]
 }
