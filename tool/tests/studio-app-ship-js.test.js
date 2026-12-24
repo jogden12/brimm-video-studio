@@ -162,6 +162,15 @@ describe("ship.js", () => {
     assert.deepEqual(LOCK_FILES, [
       "tool/build.js",
       "tool/chain.js",
+      "tool/chat-claude.js",
+      "tool/chat-host.js",
+      "tool/chat-lock.js",
+      "tool/chat-model.js",
+      "tool/chat-run.js",
+      "tool/chat-selftest.js",
+      "tool/chat-store.js",
+      "tool/claude-at.js",
+      "tool/claude-tmp.js",
       "tool/cuts.js",
       "tool/dropbox.js",
       "tool/episode.js",
@@ -284,6 +293,12 @@ describe("ship.js", () => {
     const missing = chain.filter((file) => lockPathsIn([file]).length === 0);
     assert.deepEqual(missing, [], `The lock runs modules that are neither under ${LOCK_FOLDER} nor in LOCK_FILES: ${missing.join(", ")}. Add each to LOCK_FILES in tool/studio-app/ship.js.`);
     assert.deepEqual(LOCK_FILES, [...LOCK_FILES].sort(), "LOCK_FILES is kept sorted");
+  });
+
+  it("LOCK_FILES names every file of her chat in the app, which holds its own lock", () => {
+    const files = readdirSync(join(ROOT, "tool")).filter((f) => /^(chat|claude)-.*\.js$/.test(f));
+    assert.ok(files.length >= 9, files.join(", "));
+    for (const file of files) assert.ok(LOCK_FILES.includes(`tool/${file}`), file);
   });
 
   it("launchWordsMissing reads launchOf in Core.swift", () => {

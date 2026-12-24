@@ -2,6 +2,14 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-23: her chat in the app, L5 part 1 (the host) built
+
+- Plan `docs/superpowers/plans/2026-12-23-chat-in-the-app-1-host.md`, Tasks 1-9, on `claude/library-l5` (local). Nothing shows yet: no window starts `chat-host.js`.
+- Its new words are in `tool/tests/fixtures/library-words.json` (`chat`), waiting for Jason in `pending`, so `library.test.js`'s one "waiting for Jason's word" check fails until he approves them.
+- "For Jason" 1 of the plan (the self-test run once against the real `claude`) was **not** run: the host has only ever run against a stand-in. In particular, whether the lock's new denies and `enabledPlugins` come back from `get_settings` as given is unproved, and if they do not, every chat is shut.
+- `ship.js` `LOCK_FILES` gains the chat's nine files, so the next release needs the lock pass or `--lock-checked`.
+- Next: an independent review of part 1, then parts 2 (window) and 3 (move), which reach Sallie together.
+
 ## 2026-12-23: the library window, L4c built, its words approved
 
 - Plan `docs/superpowers/plans/2026-12-23-library-window-l4c.md`, Tasks 1-7, on `claude/library-l4c` (local, cut from L4b-2 as built): Delete from Dropbox…, the mark and the note, nothing puts it back, the window's button and sheet, what is said after a delete, the release refusal, the chat line and these documents. The guide's sentence is a local commit on `claude/l4c-guide` in brimm-operations (worktree `.claude/worktrees/l4c`, cut from `claude/l4b-1-guide`), to be merged together.

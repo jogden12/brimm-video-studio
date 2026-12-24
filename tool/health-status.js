@@ -25,7 +25,7 @@ export const CODES = {
   folder: ["missing", "settings", "skill", "claude-md", "script", "hooks", "guard", "bypass", "auto", "local", "user-hooks", "managed-hooks"],
   guard: ["wrong", "could-not-run"],
   pipeline: ["ffprobe", "ffmpeg", "whisper", "model", "timeout", "no-transcript", "could-not-run"],
-  claude: ["missing", "old", "signed-out"],
+  claude: ["missing", "old", "signed-out", "chat"],
   access: ["refused", "locked", "missing", "error"],
   root: ["gone"],
   disk: ["low"],

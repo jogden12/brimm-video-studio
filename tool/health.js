@@ -12,6 +12,7 @@ import { readAccess } from "./access.js";
 import { buildOf, isInstalled } from "./build.js";
 import { AGENT_LABEL } from "./busy.js";
 import { appVersionOf } from "./chain.js";
+import { lastTried } from "./chat-selftest.js";
 import { currentDesign } from "./design-store.js";
 import { isWhole, textWriter } from "./dropbox.js";
 import { runGuardCases } from "./health-guard.js";
@@ -134,12 +135,15 @@ function upkeepOf({ app, realHome, deps }) {
 }
 
 /** Whether Claude Code is here, new enough for her folder's guard, and signed in, with its version (or null). Its email and plan are
-    never read out of what is known of it. */
-export function claudeCheck({ realHome, tools, deps = {} }) {
+    never read out of what is known of it. With `home` and the copy's `build` (b and its number), one that passes those is `fail:chat`
+    when the last test of that version with that build failed (chat-selftest.js): her chat in the app is shut on it. A Mac whose
+    chat was never opened has no test, and a git checkout is not asked. */
+export function claudeCheck({ realHome, tools, home, build, deps = {} }) {
   const state = claudeState({ home: realHome, tools, run: withDefaults(deps).run });
   const version = typeof state.version === "string" ? state.version : null;
   const result = !state.here ? "fail:missing" : !state.enough ? "fail:old" : !state.signedIn ? "fail:signed-out" : "ok";
-  return { result, version };
+  const shut = result === "ok" && Boolean(home) && Boolean(build) && lastTried(home, { claude: version, build }) === "failed";
+  return { result: shut ? "fail:chat" : result, version };
 }
 
 const SHUT = ["refused", "locked", "missing", "error"];
@@ -408,7 +412,8 @@ export async function runHealth({ home, app, build, now = Date.now(), tools, cop
   if (!settings) throw new Error("This Mac's BRIMM Video settings cannot be read.");
   const { checkout } = appPaths(app);
   const node = join(tools, "node");
-  const claude = claudeCheck({ realHome, tools, deps: d });
+  const copy = buildOf(checkout);
+  const claude = claudeCheck({ realHome, tools, home, build: isInstalled(copy) && !copy.broken ? `b${copy.build}` : null, deps: d });
   // The installer leaves her folder unwritten only when Claude Code is missing or too old. With any other claude result it wrote her
   // folder, so one that is not there now is missing, not a check that could not be made.
   const folder = folderCheck({ home, checkout, node, deps: d });

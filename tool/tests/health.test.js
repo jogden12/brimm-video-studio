@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { noteState, readAccess, writeAccess } from "../access.js";
 import { buildOf } from "../build.js";
+import { noteTried } from "../chat-selftest.js";
 import { AGENT_LABEL } from "../busy.js";
 import { currentDesign, designFolder } from "../design-store.js";
 import {
@@ -241,6 +242,28 @@ describe("claude", () => {
     assert.ok(!JSON.stringify(out).toLowerCase().includes("jane"));
     rmSync(join(w.home, ".local", "bin", "claude"));
     assert.deepEqual(claudeCheck(given), { result: "fail:missing", version: null });
+  }));
+
+  it("gives chat when this version's test of her chat failed with this build, and only then", () => withWorld((w) => {
+    const given = { realHome: w.realHome, tools: w.tools, home: w.home, build: "b142", deps: w.deps };
+    assert.equal(claudeCheck(given).result, "ok", "a Mac whose chat was never opened");
+    noteTried(w.home, { claude: "2.1.296", build: "b142", result: "failed", code: "settings" });
+    assert.deepEqual(claudeCheck(given), { result: "fail:chat", version: "2.1.296" });
+    for (const other of [{ build: "b143" }, { build: null }, { build: undefined }, { home: undefined }]) assert.equal(claudeCheck({ ...given, ...other }).result, "ok", JSON.stringify(other));
+    w.says.claude["auth status --json"] = { status: 1, stdout: JSON.stringify({ loggedIn: false }), stderr: "" };
+    assert.equal(claudeCheck(given).result, "fail:signed-out");
+    delete w.says.claude["auth status --json"];
+  }));
+
+  it("Studio Check asks it for the copy it looks at", () => withWorldAsync(async (w) => {
+    writeSetUp(w.home, WHOLE);
+    const run = () => runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: w.deps });
+    noteTried(w.home, { claude: "2.1.296", build: "b142", result: "failed", code: "settings" });
+    const status = await run();
+    assert.equal(status.checks.claude, "fail:chat");
+    assert.equal(statusFault(status), "");
+    noteTried(w.home, { claude: "2.1.296", build: "b142", result: "passed" });
+    assert.equal((await run()).checks.claude, "ok");
   }));
 
   it("with a client about, nothing of what Claude Code prints is kept", () => withWorld((w) => {

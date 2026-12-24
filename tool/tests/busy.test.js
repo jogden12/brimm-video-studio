@@ -6,7 +6,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, wr
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CANNOT_TELL, RUNS_LOCK_STALE_MS, RUN_LOCK_HELD, idleWhy, launchdPid, markUpdating, pidFromPrint, runLockWhy } from "../busy.js";
+import { CANNOT_TELL, CHAT_ANSWERING, RUNS_LOCK_STALE_MS, RUN_LOCK_HELD, chatReplyWhy, idleWhy, launchdPid, markUpdating, pidFromPrint, runLockWhy } from "../busy.js";
+import { chatRunFile, writeChatRun } from "../chat-run.js";
 import * as detached from "../detached.js";
 import { lockOf, whenReadyLockOf } from "../detached.js";
 import { installLockFile, workerLockOf } from "../reel-kit-install.js";
@@ -372,6 +373,38 @@ describe("runLockWhy", () => {
   });
 });
 
+describe("chatReplyWhy", () => {
+  // Every start is the test's own: no run here asks this Mac for a process's start.
+  const host = { pid: 4321, start: "Mon Oct 26 09:00:00 2026" };
+  const record = (answering, by = host) => ({ version: 1, host: by, claude: { pid: 4322, start: host.start }, chat: "made-up", folder: "/nowhere", answering });
+  const ask = (run, options = {}) =>
+    withHome((home) => {
+      if (run !== null) writeChatRun(home, run);
+      return chatReplyWhy({ home, alive, startOf: () => host.start, ...options });
+    });
+
+  it("says a reply is under way only while the record says so and its host is that process still", () => {
+    assert.equal(CHAT_ANSWERING, "Claude is answering in Studio's chat.");
+    assert.equal(ask(record(true)), CHAT_ANSWERING);
+    for (const run of [record(false), record(true, { ...host, start: "Tue Oct 27 09:00:00 2026" }), record(true, { ...host, pid: 999 }), null]) assert.equal(ask(run), "");
+  });
+
+  it("says it can't tell when the record is there and can't be read", () => {
+    withHome((home) => {
+      mkdirSync(dirname(chatRunFile(home)), { recursive: true });
+      writeFileSync(chatRunFile(home), "no");
+      assert.equal(chatReplyWhy({ home, alive }), CANNOT_TELL);
+    });
+  });
+
+  it("is no part of idleWhy, which the installer asks from inside a run", () => {
+    withHome((home) => {
+      writeChatRun(home, record(true));
+      assert.equal(idleWhy({ home, agentPid: null, alive, temp: tempOf(home) }), "");
+    });
+  });
+});
+
 describe("the one parser of launchctl print", () => {
   it("edit.js reads the launch agent's pid with busy.js's parser, and has none of its own", () => {
     const text = readFileSync(EDIT, "utf8");
@@ -441,6 +474,22 @@ describe("node busy.js idle-why", () => {
       runLock(home, process.pid);
       const asked = ask(home, ["idle-why", "--launchd", "-"], "");
       assert.deepEqual([asked.status, asked.stdout], [0, ""]);
+    });
+  });
+
+  it("asks about her chat with no other word, after the one-run lock and before launchd, and never with --launchd -", () => {
+    const source = readFileSync(BUSY, "utf8");
+    const locked = source.indexOf("const held = runLockWhy()");
+    const asked = source.indexOf("chatReplyWhy()", locked);
+    assert.ok(locked > 0 && asked > locked && asked < source.indexOf("agentPid = launchdPid();"));
+    withHome((home) => {
+      // A record that can't be read asks about no process, and stops before launchd is asked.
+      mkdirSync(dirname(chatRunFile(home)), { recursive: true });
+      writeFileSync(chatRunFile(home), "no");
+      const plain = ask(home, ["idle-why"]);
+      assert.deepEqual([plain.status, plain.stdout], [1, `${CANNOT_TELL}\n`]);
+      const installer = ask(home, ["idle-why", "--launchd", "-"], "");
+      assert.deepEqual([installer.status, installer.stdout], [0, ""]);
     });
   });
 

@@ -55,12 +55,22 @@ export const PAGE_KINDS = ["storyboard", "style-board", "guide"];
  * LOCK_FOLDER: tool/studio.js, and each file tool/studio/guard.mjs and tool/studio.js import from a relative path, and what those import,
  * through the whole chain (node's own modules left out). It is kept sorted, and kept in step with the code by a test
  * (tests/studio-app-ship-js.test.js) that walks that chain in the repository and fails, naming the file, when a module of it is neither
- * under LOCK_FOLDER nor here: a module the lock comes to run is added here in the same change.
+ * under LOCK_FOLDER nor here: a module the lock comes to run is added here in the same change. The files of her chat in the app, which
+ * holds its own lock (chat-lock.js), are here too: every chat-*.js and claude-*.js, as the same test says.
  */
 export const LOCK_FOLDER = "tool/studio/";
 export const LOCK_FILES = [
   "tool/build.js",
   "tool/chain.js",
+  "tool/chat-claude.js",
+  "tool/chat-host.js",
+  "tool/chat-lock.js",
+  "tool/chat-model.js",
+  "tool/chat-run.js",
+  "tool/chat-selftest.js",
+  "tool/chat-store.js",
+  "tool/claude-at.js",
+  "tool/claude-tmp.js",
   "tool/cuts.js",
   "tool/dropbox.js",
   "tool/episode.js",
