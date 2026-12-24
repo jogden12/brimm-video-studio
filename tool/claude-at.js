@@ -40,8 +40,8 @@ export function claudeIn({ home, first = [], path = [], brew = home === userInfo
 }
 
 /** Run a short program and resolve { code, stdout, outOfTime }, never rejecting: what it says on stderr is dropped, unread, and at
-    `limit` ms it is killed. `code` is null when it was killed or could not be started. */
-export function runShort(command, args, { env, cwd, limit } = {}) {
+    `limit` ms, or when `signal` aborts, it is killed. `code` is null when it was killed or could not be started. */
+export function runShort(command, args, { env, cwd, limit, signal } = {}) {
   return new Promise((resolve) => {
     let stdout = "";
     let done = false;
@@ -65,6 +65,11 @@ export function runShort(command, args, { env, cwd, limit } = {}) {
     });
     child.stdout.on("error", () => {});
     child.on("close", (code) => end(code));
+    signal?.addEventListener("abort", () => {
+      child.kill("SIGKILL");
+      child.stdout.destroy();
+      end(null);
+    }, { once: true });
     if (limit > 0) {
       timer = setTimeout(() => {
         child.kill("SIGKILL");

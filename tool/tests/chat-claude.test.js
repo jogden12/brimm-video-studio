@@ -6,8 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CHAT_LIMITS, ChatFault, endLeft } from "../chat-claude.js";
-import { REFUSED } from "../studio.js";
+import { CHAT_LIMITS, ChatFault, HOST_REFUSED, endLeft } from "../chat-claude.js";
 import { chatWorld, until } from "./chat-world.js";
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -68,7 +67,8 @@ describe("words both ways", () => {
   }));
 
   it("rejects, with no word of hers sent and the program ended, when check 6 does not pass", async () => {
-    for (const [plan, code] of [[{ sessionStart: "none" }, "session-start"], [{ sessionStart: "failed" }, "session-start"], [{ settings: "extra-source" }, "settings"], [{ settings: "other" }, "settings"], [{ settings: "errors" }, "settings"], [{ settings: "silent" }, "settings"]]) {
+    // A wait that ran out is "time", which says nothing of the program (no word from the hook, no settings given).
+    for (const [plan, code] of [[{ sessionStart: "none" }, "time"], [{ sessionStart: "failed" }, "session-start"], [{ settings: "extra-source" }, "settings"], [{ settings: "extra-source-after" }, "settings"], [{ settings: "other-name" }, "settings"], [{ settings: "other" }, "settings"], [{ settings: "other-source" }, "settings"], [{ settings: "other-effective" }, "settings"], [{ settings: "errors" }, "settings"], [{ settings: "refused" }, "settings"], [{ settings: "silent" }, "time"]]) {
       const w = chatWorld({ plan });
       try {
         await assert.rejects(w.start({ limits: { ready: 3000 } }), (error) => error instanceof ChatFault && error.code === code && error.message === code, `${JSON.stringify(plan)} gives ${code}`);
@@ -329,7 +329,7 @@ describe("cards", () => {
     run.say(M1, "Made-up words");
     await said(run, "turn-end");
     assert.deepEqual(responses(w).map((line) => line.response), [
-      { subtype: "success", request_id: "r1", response: { behavior: "deny", message: REFUSED } },
+      { subtype: "success", request_id: "r1", response: { behavior: "deny", message: HOST_REFUSED } },
       { subtype: "error", request_id: "r2", error: "Not in this chat." },
       { subtype: "error", request_id: "r3", error: "Not in this chat." }
     ]);
@@ -353,6 +353,19 @@ describe("cards", () => {
       assert.equal(await run.closed, "card-source", "a card the host was never asked about");
     });
   });
+
+  it("takes a card down at the end of its turn, and sends no click after", () => inWorld({ turns: [[{ leaves: { questions: one } }, { say: ["ok"] }]] }, async (w) => {
+    const run = await w.start();
+    run.say(M1, "Made-up words");
+    await said(run, "turn-end");
+    const card = of(run, "card")[0].card;
+    const names = run.events.map((e) => e.event);
+    assert.ok(names.indexOf("card-gone") > names.indexOf("card") && names.indexOf("card-gone") < names.indexOf("turn-end"), names.join(" "));
+    assert.deepEqual(of(run, "card-gone").map((e) => e.card), [card]);
+    assert.equal(run.answer(card, [{ picked: [one[0].options[0].label] }]), "request");
+    assert.equal(run.dismiss(card), "request");
+    assert.equal(w.log().lines.filter((line) => line.type === "control_response").length, 0);
+  }));
 
   it("takes a card down when the program takes it back", () => inWorld({ turns: [[{ card: { questions: one, cancel: 200 } }, { say: ["ok"] }]] }, async (w) => {
     const run = await w.start();
@@ -418,7 +431,25 @@ describe("Stop", () => {
     run.say(M1, "Made-up words");
     await said(run, "turn");
     run.stop();
-    assert.equal(await run.closed, "ended");
+    assert.equal(await run.closed, "time");
+    assert.equal(w.alive(), false);
+  }));
+
+  it("waits for nothing she sends after it", () => inWorld({ turns: [[{ card: { questions: one } }], [{ wait: 900 }, { say: ["ok"] }]] }, async (w) => {
+    const run = await w.start({ limits: { stop: 300 } });
+    run.say(M1, "Made-up words");
+    await said(run, "card");
+    run.stop();
+    run.say(randomUUID(), "Made-up words after");
+    await said(run, "turn-end", 2);
+    assert.deepEqual(run.events.filter((e) => e.event === "turn-end").map((e) => e.code), ["stopped", "done"]);
+  }));
+
+  it("ends the program when her words were written and never begun", () => inWorld({ silent: true }, async (w) => {
+    const run = await w.start({ limits: { stop: 300 } });
+    run.say(M1, "Made-up words");
+    run.stop();
+    assert.equal(await run.closed, "time");
     assert.equal(w.alive(), false);
   }));
 

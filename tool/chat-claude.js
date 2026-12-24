@@ -9,7 +9,6 @@ import { realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { LOCK_LIVE } from "./chat-lock.js";
 import { sameProcess } from "./chat-run.js";
-import { REFUSED } from "./studio.js";
 
 /** Every time limit of her chat, in ms (plan part 1, Time limits). */
 export const CHAT_LIMITS = Object.freeze({
@@ -126,6 +125,36 @@ function initFault(line, expect) {
   return whole ? "" : "report";
 }
 
+/** What the host says of a tool it is asked for other than a card. The lock's guard refuses every such call before it gets here, with
+    words of its own (studio.js REFUSED): these are others, so that the self-test can tell the two apart. */
+export const HOST_REFUSED = "The chat in the BRIMM Video Studio app allows nothing but a question card here.";
+
+/** The keys in which `got` is not `want`, each a path of keys and never a value: "(added)" or "(missing)" where one has it alone. A
+    key that is not a plain name is written "?". */
+function keysThatDiffer(want, got, at = "") {
+  if (isDeepStrictEqual(want, got)) return [];
+  if (!isObject(want) || !isObject(got)) return [at || "everything"];
+  return [...new Set([...Object.keys(want), ...Object.keys(got)])].flatMap((key) => {
+    const path = `${at}${at ? "." : ""}${/^[A-Za-z0-9_@-]{1,60}$/.test(key) ? key : "?"}`;
+    if (!Object.hasOwn(got, key)) return [`${path} (missing)`];
+    if (!Object.hasOwn(want, key)) return [`${path} (added)`];
+    return keysThatDiffer(want[key], got[key], path);
+  });
+}
+
+/** What of the program's answer to get_settings check 6 did not take, one line a part, for the self-test run by hand to say. No
+    value is in it. */
+function settingsDiffer(response, want) {
+  const got = response.response;
+  if (response.subtype !== "success" || !isObject(got)) return ["the program gave no settings"];
+  if (!(got.errors == null || (Array.isArray(got.errors) && got.errors.length === 0))) return ["the program reported errors in the settings"];
+  if (!(Array.isArray(got.sources) && got.sources.length === 1 && got.sources[0]?.source === "flagSettings")) return ["the settings came from other sources than the chat's own"];
+  return [["the chat's own source differs in", got.sources[0].settings], ["the settings in effect differ in", got.effective]].flatMap(([part, held]) => {
+    const keys = keysThatDiffer(want, held);
+    return keys.length ? [`${part}: ${keys.slice(0, 20).join(", ")}`] : [];
+  });
+}
+
 /** Start Claude Code for her chat, `program` with `args` and the whole environment `env` in `cwd`, and give its run once the
     settings in effect are the lock given (check 6); else reject with a ChatFault, the program ended. `expect` is { id, folder,
     version, skill, apiKeySource = "none" }, what each turn's report must say. `on(event)` is given what the window is shown, each
@@ -134,7 +163,7 @@ function initFault(line, expect) {
     The run: { pid, answering, say(message, words), answer(card, answers), dismiss(card), stop(), stopJob(job), end(), closed },
     `closed` resolving with "asked" or the code of the fault it ended by. answer, dismiss and stopJob give "" or "request" for one
     that is not there to do. Its stderr is never read. */
-export function startClaude({ program, args, env, cwd, lock, expect, on = () => {}, limits: given = {}, spawn = nodeSpawn }) {
+export function startClaude({ program, args, env, cwd, lock, expect, on = () => {}, limits: given = {}, spawn = nodeSpawn, signal = null }) {
   const limits = { ...CHAT_LIMITS, ...given };
   const want = JSON.parse(JSON.stringify(lock));
   return new Promise((resolve, reject) => {
@@ -160,6 +189,9 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
     let trouble = {};
     let signingOut = false;
 
+    /** How many tools were put to the host and refused, a card apart. */
+    let refusals = 0;
+
     // The cards open, by the request's id; the AskUserQuestion calls seen, and those her own click answered; the background jobs.
     const cards = new Map();
     const asked = new Set();
@@ -176,8 +208,13 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
     let quietTimer = null;
     let quietSaid = false;
     let stopTimer = null;
+    /** What a Stop is waiting to see go: { turn, messages }, or null. */
+    let stopWaits = null;
+    let signOutTimer = null;
     let readyTimer = null;
     let hookSeen = false;
+    let hookWrong = false;
+    let differs = null;
     let settingsSeen = false;
     const settingsAsked = `settings-${randomUUID()}`;
 
@@ -245,6 +282,7 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
       code ??= ready ? "ended" : "start";
       clearTimeout(quietTimer);
       clearTimeout(stopTimer);
+      clearTimeout(signOutTimer);
       clearTimeout(readyTimer);
       dropCards();
       jobs = [];
@@ -255,13 +293,20 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
       unsaid = false;
       finished = true;
       settle(code);
-      if (!ready) reject(new ChatFault(code));
+      if (!ready) reject(Object.assign(new ChatFault(code), code === "settings" && differs ? { differs } : {}));
     };
 
     const run = {
       pid: child.pid,
       get answering() {
         return answering();
+      },
+      /** Whether it has begun to end, asked or on a fault: closed comes once the program has gone. */
+      get ending() {
+        return code !== null;
+      },
+      get refusals() {
+        return refusals;
       },
       closed,
       end,
@@ -287,13 +332,12 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
       /** Stop the reply under way, and throw out her words still waiting. A background job goes on. */
       stop() {
         if (finished || code !== null || !answering()) return;
-        // A turn under way or coming must end with a result; words only waiting are thrown out and no result follows.
-        const coming = turnOpen || unsaid;
         control({ subtype: "interrupt", cancel_queued: true });
-        if (coming) {
-          clearTimeout(stopTimer);
-          stopTimer = setTimeout(() => fault("ended"), limits.stop);
-        }
+        // Whatever is under way now must go: a turn by its result, words only waiting by being thrown out or begun. A program that does
+        // neither is ended. Words she sends after this are not waited for.
+        stopWaits = { turn: turnOpen || unsaid, messages: new Set(unread) };
+        clearTimeout(stopTimer);
+        stopTimer = setTimeout(() => fault("time"), limits.stop);
       },
       stopJob(job) {
         if (finished || code !== null || !jobs.includes(job)) return "request";
@@ -321,11 +365,13 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
     const starting = (line) => {
       if (line.type === "system" && line.subtype === "hook_response" && line.hook_event === "SessionStart") {
         if (line.outcome === "success" && line.stdout === `${LOCK_LIVE}\n`) hookSeen = true;
+        else hookWrong = true;
       } else if (line.type === "control_response" && line.response?.request_id === settingsAsked) {
         const got = line.response.response;
         const clean = line.response.subtype === "success" && isObject(got) && (got.errors == null || (Array.isArray(got.errors) && got.errors.length === 0));
         const only = clean && Array.isArray(got.sources) && got.sources.length === 1 && got.sources[0]?.source === "flagSettings";
         if (!only || !isDeepStrictEqual(got.sources[0].settings, want) || !isDeepStrictEqual(got.effective, want)) {
+          differs = settingsDiffer(line.response, want);
           fault("settings");
           return;
         }
@@ -366,7 +412,8 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
         return;
       }
       if (request.tool_name !== "AskUserQuestion") {
-        respond(line.request_id, { behavior: "deny", message: REFUSED });
+        refusals += 1;
+        respond(line.request_id, { behavior: "deny", message: HOST_REFUSED });
         return;
       }
       const shown = cardOf(request.input);
@@ -425,7 +472,8 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
       streaming = null;
       open = null;
       blocks.length = 0;
-      clearTimeout(stopTimer);
+      if (stopWaits) stopWaits.turn = false;
+      clearTimeout(signOutTimer);
       dropCards();
       emit({ event: "turn-end", code: how, ...resets });
     };
@@ -454,7 +502,7 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
         if (line.error_status === 401 && line.attempt >= 2 && !signingOut) {
           signingOut = true;
           control({ subtype: "interrupt", cancel_queued: true });
-          stopTimer = setTimeout(() => void stopProgram(), limits.stop);
+          signOutTimer = setTimeout(() => void stopProgram(), limits.stop);
         }
         return;
       }
@@ -492,6 +540,11 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
           trouble.resetsAt = line.rate_limit_info.resetsAt;
         }
       } else if (line.type === "result") ended(line);
+      // What a Stop asked for has happened once nothing it waits for is left.
+      if (stopWaits && !stopWaits.turn && ![...stopWaits.messages].some((message) => unread.has(message))) {
+        stopWaits = null;
+        clearTimeout(stopTimer);
+      }
       arm();
     };
 
@@ -509,7 +562,12 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
         fault("report");
         return;
       }
-      read(line);
+      // A line in a shape no one foresaw ends the chat as any line that is not the program's: it never takes the host with it.
+      try {
+        read(line);
+      } catch (e) {
+        fault("report");
+      }
     };
 
     let buffer = "";
@@ -546,7 +604,15 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
       else child.stdout.once("end", drained);
     });
 
-    readyTimer = setTimeout(() => fault(hookSeen ? "settings" : "session-start"), limits.ready);
+    // A wait that runs out says nothing of the program: a hook that ran and did not say the word does.
+    readyTimer = setTimeout(() => fault(hookWrong && !hookSeen ? "session-start" : "time"), limits.ready);
+    // The app closing does not wait a start out. A run that is ready is ended by end() instead.
+    const giveUp = () => {
+      if (!ready) fault("ended");
+    };
+    if (signal?.aborted) giveUp();
+    signal?.addEventListener("abort", giveUp, { once: true });
+    void closed.then(() => signal?.removeEventListener("abort", giveUp));
     control({ subtype: "get_settings" }, settingsAsked);
   });
 }

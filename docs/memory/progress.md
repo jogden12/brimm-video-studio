@@ -15,7 +15,8 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - Its new words are in `tool/tests/fixtures/library-words.json` (`chat`), waiting for Jason in `pending`, so `library.test.js`'s one "waiting for Jason's word" check fails until he approves them.
 - "For Jason" 1 of the plan (the self-test run once against the real `claude`) was **not** run: the host has only ever run against a stand-in. In particular, whether the lock's new denies and `enabledPlugins` come back from `get_settings` as given is unproved, and if they do not, every chat is shut.
 - `ship.js` `LOCK_FILES` gains the chat's nine files, so the next release needs the lock pass or `--lock-checked`.
-- Next: an independent review of part 1, then parts 2 (window) and 3 (move), which reach Sallie together.
+- The independent review of part 1 (at 78f9acb8) is fixed in one pass: the host refuses a tool with its own words and the self-test fails on any tool put to the host; the program is looked at again just before a start and at ready; a past-day chat takes no words and the open one is closed and deleted once no reply is under way (`heldDay` from the mark's own time); a wait that ran out is `time` and never kept, and a version fails only after two tries in a row; the app's closing is seen while a chat is being opened; Stop, an odd line, a throw, an unreadable start time, a running job and an ending chat are handled. `chat-selftest.js` run by hand now names which part of the settings differed, and the keys.
+- Next: parts 2 (window) and 3 (move), which reach Sallie together.
 
 ## 2026-12-23: the library window, L4c built, its words approved
 

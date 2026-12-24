@@ -587,6 +587,8 @@
     "That chat couldn't be read. Ask Jason.",
     "That chat couldn't be deleted. Ask Jason.",
     "That message is too long. Send it in parts.",
+    "This chat touched a client session, so it was kept only for that day. Start a new chat to go on.",
+    "A job is still running in this chat. Stop it first, or wait.",
     "Claude is answering in Studio's chat."
   ],
   "pending": [
@@ -615,6 +617,8 @@
     "That chat couldn't be read. Ask Jason.",
     "That chat couldn't be deleted. Ask Jason.",
     "That message is too long. Send it in parts.",
+    "This chat touched a client session, so it was kept only for that day. Start a new chat to go on.",
+    "A job is still running in this chat. Stop it first, or wait.",
     "Claude is answering in Studio's chat.",
     "Library",
     "Chat",

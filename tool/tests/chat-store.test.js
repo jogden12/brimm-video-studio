@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chatRunFile, clearChatRun, readChatRun, sameProcess, writeChatRun } from "../chat-run.js";
-import { chatFor, chatsFile, dayOf, deleteChat, goesOn, heldNow, historyOf, markHeld, noteChatSaid, readChats, sweepChats, transcriptOf } from "../chat-store.js";
+import { chatFor, chatsFile, dayOf, deleteChat, goesOn, heldNow, historyOf, lookHeld, markHeld, noteChatSaid, readChats, sweepChats, transcriptOf } from "../chat-store.js";
 import { markChat, untiedMark } from "../held.js";
 import { claudeDirName } from "../places.js";
 
@@ -287,6 +287,35 @@ describe("the sweep", () => {
       assert.deepEqual(sweepChats({ home: w.home, now }), []);
       assert.equal(readChats(w.home)[0].heldDay, "2026-12-10");
       assert.deepEqual(sweepChats({ home: w.home, now: now + DAY }), [one]);
+    } finally {
+      w.done();
+    }
+  });
+
+  it("takes the day from the mark that holds the chat, not from the day it was first seen to", () => {
+    const w = world();
+    try {
+      const now = day("2026-12-10");
+      const mark = (session, at, claude = null) => markChat({
+        home: w.home, env: { CLAUDE_CODE_SESSION_ID: session, CLAUDE_PID: "70" }, pid: 71, now: at,
+        table: claude ? new Map([[71, { pid: 71, ppid: 70, start: "n", args: "node edit.js" }], [70, { pid: 70, ppid: 1, start: claude, args: "claude --print" }]]) : new Map()
+      });
+      // Two marks of its own: the first is when it first touched a client session.
+      const own = chat(w.home, 1, { at: now - 2 * DAY });
+      mark(own, now - DAY);
+      mark(own, now);
+      assert.deepEqual(sweepChats({ home: w.home, now }), [own]);
+      // Its Claude Code's mark, under another id.
+      const claudes = chat(w.home, 2, { at: now - 2 * DAY });
+      mark(id(9), now - DAY, "s");
+      assert.equal(lookHeld({ home: w.home, id: claudes, claude: { pid: 70, start: "s" }, now }), true);
+      assert.equal(readChats(w.home).find((c) => c.id === claudes).heldDay, "2026-12-09");
+      // A mark tied to no chat, made after this one began.
+      const untied = chat(w.home, 3, { at: now - 2 * DAY });
+      untiedMark({ home: w.home, now: now - DAY });
+      assert.equal(lookHeld({ home: w.home, id: untied, now }), true);
+      assert.equal(readChats(w.home).find((c) => c.id === untied).heldDay, "2026-12-09");
+      assert.equal(lookHeld({ home: w.home, id: untied, now }), false, "marked once");
     } finally {
       w.done();
     }

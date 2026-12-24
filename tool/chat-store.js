@@ -5,7 +5,7 @@
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
-import { chatHeld } from "./held.js";
+import { chatHeld, heldSince } from "./held.js";
 import { programHome } from "./home.js";
 import { claudeDirName, realOf } from "./places.js";
 import { SESSION_ID } from "./scan.js";
@@ -71,7 +71,7 @@ export function noteChatSaid(home, { id, video = null, build, now = Date.now() }
   writeChats(home, chats);
 }
 
-/** Mark the chat `id` with the day it was first seen to hold a session's words (ruling R14). */
+/** Mark the chat `id` with the day of the moment `now`, when it holds a session's words (ruling R14): once, the first day kept. */
 export function markHeld(home, id, now = Date.now()) {
   const chats = readChats(home);
   const found = chats.find((chat) => chat.id === id);
@@ -102,6 +102,16 @@ function gone(path) {
 export function heldNow({ home, id, claude = null, env = process.env }) {
   const transcript = transcriptOf(home, id, { env });
   return gone(transcript) ? false : chatHeld({ home, sessionId: id, transcriptPath: transcript, claude });
+}
+
+/** Mark the chat `id` when it holds a session's words, with the day of the mark that holds it (its own time, not the day it was first
+    seen), or today's when no mark says when. True when it was marked now. */
+export function lookHeld({ home, id, claude = null, now = Date.now(), env = process.env }) {
+  if (readChats(home).find((chat) => chat.id === id)?.heldDay !== null) return false;
+  if (!heldNow({ home, id, claude, env })) return false;
+  const since = heldSince({ home, sessionId: id, transcriptPath: transcriptOf(home, id, { env }), claude });
+  markHeld(home, id, since === null ? now : Math.min(since, Number(now)));
+  return true;
 }
 
 /** Whether the chat of the record `chat` can be gone on with: had by this build of Studio, and not one whose day of holding a
@@ -155,10 +165,7 @@ export function sweepChats({ home, now = Date.now(), open = null, env = process.
     if (chat.id === open) continue;
     const lost = gone(transcriptOf(home, chat.id, { env }));
     let heldDay = chat.heldDay;
-    if (!lost && heldDay === null && heldNow({ home, id: chat.id, env })) {
-      markHeld(home, chat.id, now);
-      heldDay = today;
-    }
+    if (!lost && heldDay === null && lookHeld({ home, id: chat.id, now, env })) heldDay = readChats(home).find((one) => one.id === chat.id).heldDay;
     const due = lost || Number(now) - Date.parse(chat.last) >= KEPT_MS || (heldDay !== null && heldDay < today);
     if (due && deleteChat(home, chat.id, { env })) deleted.push(chat.id);
   }

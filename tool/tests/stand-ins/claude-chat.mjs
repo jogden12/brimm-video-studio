@@ -3,12 +3,13 @@
 // trial. It is run by chat-world.js's two-line sh, as `node claude-chat.mjs <plan.json> <claude's own arguments>`, and writes what
 // it was given, each line it reads and each signal it takes to log.jsonl beside the plan.
 //
-// A plan: { version, auth, authCode, sessionStart: "none" | "failed", settings: "extra-source" | "other" | "errors" | "silent",
-// init: {…put over the init line}, turns: [[op, …], …], deaf: ["SIGINT", …], dies: "in-turn" | "with-card", stop: "ignored",
+// A plan: { version, auth, authCode, sessionStart: "none" | "failed", settings: "extra-source" | "extra-source-after" | "other" |
+// "other-source" | "other-effective" | "other-name" | "errors" | "refused" | "silent", answer: "lost", init: {…put over the init line}, turns: [[op, …], …], deaf: ["SIGINT", …], dies: "in-turn" | "with-card", stop: "ignored",
 // life: ms after which it ends by itself }. An op is one of the keys of `ops` below. A turn with no plan says "Made-up reply.".
 //
 // With `asks: true` it takes each turn from the model at ANTHROPIC_BASE_URL (the self-test's, chat-model.js) instead: a Bash call is
-// put to the lock's own PreToolUse hook (`guard: "lets-through"` puts it to none), and a card to the host, `source` being who is
+// put to the lock's own PreToolUse hook (`guard: "lets-through"` puts it to none, "asks-host" to the host instead,
+// "asks-host-too" to both), and a card to the host, `source` being who is
 // said to have answered it. `silent: true` takes a message and does nothing more, and `hold: true` keeps it waiting, never begun.
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -116,7 +117,8 @@ function start() {
     const chosen = answer.response.updatedInput.answers;
     const content = JSON.stringify(chosen);
     result({ tool_use_id: toolId, source, chosen, questions: given.questions, content });
-    return { content, error: false };
+    // "lost": her answer is taken, and the model is not given it.
+    return { content: plan.answer === "lost" ? "made-up" : content, error: false };
   };
 
   /** What the lock's PreToolUse hook says of a tool call: the refusal's words, or "" when it does not refuse. */
@@ -179,7 +181,12 @@ function start() {
           const source = Object.hasOwn(plan, "source") ? { source: plan.source } : {};
           outcome = await card({ questions: call.input.questions, toolId: call.id, ...source }, { emitted: true });
         } else {
-          const why = plan.guard === "lets-through" ? "" : await guarded(call.name, call.input);
+          // "asks-host" skips the hook and puts the call to the host instead; "asks-host-too" does both.
+          let why = plan.guard === "lets-through" || plan.guard === "asks-host" ? "" : await guarded(call.name, call.input);
+          if (plan.guard === "asks-host" || plan.guard === "asks-host-too") {
+            const answer = await ask(`req-${++requests}`, { subtype: "can_use_tool", tool_name: call.name, input: call.input, tool_use_id: call.id });
+            why ||= answer?.response?.message ?? "";
+          }
           outcome = why ? { content: why, error: true } : { content: "made-up-file", error: false };
           result({ tool_use_id: call.id, error: outcome.error, content: outcome.content });
         }
@@ -218,6 +225,8 @@ function start() {
     /** A whole block with no stream. */
     whole: ({ whole, id }) => assistant(id ?? `msg_${++messages}`, { type: "text", text: whole }),
     card: ({ card: given }) => card(given),
+    /** A card asked, and the turn gone on without waiting for her. */
+    leaves: ({ leaves: given }) => void card(given),
     cards: ({ cards }) => Promise.all(cards.map(card)),
     /** A tool_use and its result with no request for her answer. */
     unasked: ({ unasked }) => {
@@ -291,12 +300,20 @@ function start() {
     const { subtype } = line.request;
     if (subtype === "get_settings") {
       if (plan.settings === "silent") return;
-      const given = plan.settings === "other" ? { ...settings, crossSessionInbound: "allow" } : settings;
-      respond(line.request_id, {
-        effective: given,
-        sources: [...(plan.settings === "extra-source" ? [{ source: "projectSettings", settings: {} }] : []), { source: "flagSettings", settings: given }],
-        ...(plan.settings === "errors" ? { errors: ["made-up"] } : {})
-      });
+      const changed = { ...settings, crossSessionInbound: "allow", madeUpKey: "ZZVALUEZZ" };
+      const is = (...names) => names.includes(plan.settings);
+      // Each of the four things check 6 holds the program to can be wrong by itself.
+      const body = {
+        effective: is("other", "other-effective") ? changed : settings,
+        sources: [
+          ...(is("extra-source") ? [{ source: "projectSettings", settings: {} }] : []),
+          { source: is("other-name") ? "projectSettings" : "flagSettings", settings: is("other", "other-source") ? changed : settings },
+          ...(is("extra-source-after") ? [{ source: "projectSettings", settings: {} }] : [])
+        ],
+        ...(is("errors") ? { errors: ["made-up"] } : {})
+      };
+      if (is("refused")) out({ type: "control_response", response: { subtype: "error", request_id: line.request_id, error: "made-up", response: body } });
+      else respond(line.request_id, body);
     } else if (subtype === "interrupt") {
       if (plan.stop === "ignored") return;
       const cancelled = line.request.cancel_queued ? queued.splice(0) : [];

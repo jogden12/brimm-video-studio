@@ -248,6 +248,8 @@ describe("claude", () => {
     const given = { realHome: w.realHome, tools: w.tools, home: w.home, build: "b142", deps: w.deps };
     assert.equal(claudeCheck(given).result, "ok", "a Mac whose chat was never opened");
     noteTried(w.home, { claude: "2.1.296", build: "b142", result: "failed", code: "settings" });
+    assert.equal(claudeCheck(given).result, "ok", "one failure is tried again");
+    noteTried(w.home, { claude: "2.1.296", build: "b142", result: "failed", code: "settings" });
     assert.deepEqual(claudeCheck(given), { result: "fail:chat", version: "2.1.296" });
     for (const other of [{ build: "b143" }, { build: null }, { build: undefined }, { home: undefined }]) assert.equal(claudeCheck({ ...given, ...other }).result, "ok", JSON.stringify(other));
     w.says.claude["auth status --json"] = { status: 1, stdout: JSON.stringify({ loggedIn: false }), stderr: "" };
@@ -258,7 +260,7 @@ describe("claude", () => {
   it("Studio Check asks it for the copy it looks at", () => withWorldAsync(async (w) => {
     writeSetUp(w.home, WHOLE);
     const run = () => runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: w.deps });
-    noteTried(w.home, { claude: "2.1.296", build: "b142", result: "failed", code: "settings" });
+    for (let i = 0; i < 2; i += 1) noteTried(w.home, { claude: "2.1.296", build: "b142", result: "failed", code: "settings" });
     const status = await run();
     assert.equal(status.checks.claude, "fail:chat");
     assert.equal(statusFault(status), "");
