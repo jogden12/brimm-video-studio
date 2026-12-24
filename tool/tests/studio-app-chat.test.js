@@ -210,6 +210,16 @@ describe("the chat's state: choosing and opening", { skip: noChecker }, () => {
   });
 });
 
+describe("the head of the thread", { skip: noChecker }, () => {
+  it("knows the video of the chat shown: the one asked for, the listed one's, or the one opened here", () => {
+    assert.equal(run(...up(), ["choose", { video: V }, null]).state.shownVideo, V);
+    assert.equal(run(...up(), ["choose", { video: V }, null], ...opened(A, V)).state.shownVideo, V);
+    assert.equal(run(...up([entry(A, { video: W })]), ["choose", { chat: A }, null]).state.shownVideo, W);
+    assert.equal(run(...up(), ["choose", "new", null], ...opened(A, null)).state.shownVideo, null);
+    assert.equal(run(...up()).state.shownVideo, null);
+  });
+});
+
 describe("the chat's state: the thread and what she sends", { skip: noChecker }, () => {
   it("keeps an old reply when the chat is opened again and its blocks start at b1", () => {
     const reply = (words) => [ev("text", { id: A, block: "b1", add: words }), ev("turn-end", { id: A, code: "done", words: "" })];
@@ -434,4 +444,44 @@ describe("the chat in the app's model", () => {
     assert.match(source("LibraryWindow.swift"), /static func chat\(_ code: String, status: Int\)/);
     assert.doesNotMatch(code("ChatModel.swift"), /Logger|print\(|NSLog/);
   });
+});
+
+// MARK: The switch, the menus, the page and the list (ChatViews.swift)
+
+describe("the chat in the window", () => {
+  const windowSource = () => code("LibraryWindow.swift");
+  const appSource = () => code("AppDelegate.swift");
+
+  it("shows the switch, the menu and the page only when the chat is offered", () => {
+    assert.match(windowSource(), /static func items\(chat: Bool\) -> \[NSToolbarItem\.Identifier\]/);
+    assert.match(windowSource(), /chat \? \[\.flexibleSpace, pane, \.flexibleSpace, search, add, newIdea\] : \[\.flexibleSpace, search, add, newIdea\]/);
+    assert.match(windowSource(), /if model\.chatOn \{\s*toolbar\.centeredItemIdentifiers = \[LibraryToolbar\.pane\]/);
+    assert.match(appSource(), /if model\.chatOn \{[^}]*LibraryWords\.view/);
+    assert.match(code("LibraryViews.swift"), /if model\.chatOn, model\.pane == \.chat \{\s*ChatPage\(model: model, chat: model\.chat\)/);
+  });
+
+  it("has View's items with their keys, and Find shows the library first", () => {
+    const app = appSource();
+    assert.match(app, /title: LibraryWords\.library, action: #selector\(libraryChosen\(_:\)\), keyEquivalent: "1"/);
+    assert.match(app, /title: LibraryWords\.chat, action: #selector\(chatChosen\(_:\)\), keyEquivalent: "2"/);
+    assert.match(app, /title: LibraryWords\.hideChats, action: #selector\(hideChatsChosen\(_:\)\), keyEquivalent: ""/);
+    assert.match(app, /title: LibraryWords\.stop, action: #selector\(stopChosen\(_:\)\), keyEquivalent: "\."/);
+    assert.match(member(app, "    @objc private func findChosen("), /model\.show\(\.library\)[\s\S]*focusSearch/);
+    const validate = member(app, "    func validateMenuItem(");
+    assert.match(validate, /model\.chat\.state\.canStop/);
+    assert.match(validate, /LibraryWords\.showChats : LibraryWords\.hideChats/);
+  });
+
+  it("gives the library its keys only while it is shown", () =>
+    assert.match(windowSource(), /model\.screen == \.library, model\.pane == \.library else \{ return event \}/));
+
+  it("titles the list through chatTitle and nothing else", () => {
+    const list = topLevel(code("ChatViews.swift"), "struct ChatList") + topLevel(code("ChatViews.swift"), "private struct ChatRow");
+    assert.match(list, /chatTitle\(/);
+    assert.match(list, /chatUnder\(/);
+    assert.doesNotMatch(list, /\.items\b|\.draft\b/);
+  });
+
+  it("no string literal is a Text or a label in the chat's views, so no Markdown is read", () =>
+    assert.doesNotMatch(code("ChatViews.swift"), /Text\("|\.accessibility(Label|Hint|Value)\("/));
 });

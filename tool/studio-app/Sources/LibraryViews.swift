@@ -14,18 +14,22 @@ struct LibraryPage: View {
     var body: some View {
         let shown = model.shown
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                LibrarySidebar(model: model).frame(width: 210)
-                PaneLine()
-                if let place = placeOf(view: model.chosenView) {
-                    // A place has no details: its listing has the list pane, and the details pane is left empty.
-                    PlaceListPane(model: model, place: place).frame(minWidth: 380, maxWidth: .infinity)
+            if model.chatOn, model.pane == .chat {
+                ChatPage(model: model, chat: model.chat)
+            } else {
+                HStack(spacing: 0) {
+                    LibrarySidebar(model: model).frame(width: 210)
                     PaneLine()
-                    Color.clear.frame(width: 360)
-                } else {
-                    LibraryListPane(model: model, shown: shown).frame(minWidth: 380, maxWidth: .infinity)
-                    PaneLine()
-                    LibraryDetails(model: model, row: chosenRow(shown, key: model.chosenKey)).frame(width: 360)
+                    if let place = placeOf(view: model.chosenView) {
+                        // A place has no details: its listing has the list pane, and the details pane is left empty.
+                        PlaceListPane(model: model, place: place).frame(minWidth: 380, maxWidth: .infinity)
+                        PaneLine()
+                        Color.clear.frame(width: 360)
+                    } else {
+                        LibraryListPane(model: model, shown: shown).frame(minWidth: 380, maxWidth: .infinity)
+                        PaneLine()
+                        LibraryDetails(model: model, row: chosenRow(shown, key: model.chosenKey)).frame(width: 360)
+                    }
                 }
             }
             Rectangle().fill(Brand.line).frame(height: 1)
@@ -108,7 +112,7 @@ struct LibraryDropDelegate: DropDelegate {
 }
 
 /// The 1px line between two panes.
-private struct PaneLine: View {
+struct PaneLine: View {
     var body: some View { Rectangle().fill(Brand.line).frame(width: 1) }
 }
 

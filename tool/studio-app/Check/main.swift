@@ -1774,7 +1774,7 @@ func chatStateValue(_ state: ChatState) -> [String: Any] {
             "phase": phase, "ask": ask, "jobs": state.jobs, "quitting": state.quitting, "items": items, "itemIds": state.items.map(\.id),
             "older": state.older, "draft": state.draft, "line": state.line as Any? ?? null, "working": state.working,
             "boxOpen": state.boxOpen, "canSend": state.canSend, "canStop": state.canStop, "canDelete": state.canDelete,
-            "answering": state.answering, "openID": state.openID as Any? ?? null, "waitsForOpen": state.waitsForOpen]
+            "answering": state.answering, "openID": state.openID as Any? ?? null, "waitsForOpen": state.waitsForOpen, "shownVideo": state.shownVideo as Any? ?? null]
 }
 
 /// Steps applied to a new state: stdin a list of ["took", event], ["choose", target, words|null] and each other act by its name with

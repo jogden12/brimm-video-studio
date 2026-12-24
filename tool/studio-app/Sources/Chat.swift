@@ -478,6 +478,14 @@ struct ChatState: Equatable {
     var draft: String { shown.flatMap { drafts[$0]?.text } ?? "" }
     var jobs: [String] { shownID != nil && shownID == openID ? openJobs : [] }
     var waitsForOpen: Bool { opening != nil }
+    /// The video the chat shown is about, for its title until it is listed.
+    var shownVideo: String? {
+        switch shown {
+        case .video(let video)?: return video
+        case .chat(let id)?: return entry(id)?.video ?? videos[id]
+        case .new?, nil: return nil
+        }
+    }
 
     /// Whether the chat the host has open is answering: a turn under way, or a message of hers not yet read.
     var answering: Bool {

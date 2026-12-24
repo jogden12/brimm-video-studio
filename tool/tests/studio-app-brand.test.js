@@ -26,7 +26,7 @@ function topLevel(text, start) {
 
 // The library window's files are held to the same bans as the rest from the day they are made (library window design, 5.1), the Add
 // sheet's among them (5.9).
-const VIEWS = ["SetupViews.swift", "StatusViews.swift", "AppDelegate.swift", "LibraryViews.swift", "LibraryWindow.swift", "AddViews.swift", "FilesViews.swift", "PosterImages.swift"];
+const VIEWS = ["SetupViews.swift", "StatusViews.swift", "AppDelegate.swift", "LibraryViews.swift", "LibraryWindow.swift", "AddViews.swift", "FilesViews.swift", "PosterImages.swift", "ChatViews.swift"];
 const setup = source("SetupViews.swift");
 const status = source("StatusViews.swift");
 const brand = topLevel(setup, "enum Brand");
@@ -177,9 +177,10 @@ describe("the library window's type", () => {
   const window = codeOf(source("LibraryWindow.swift"));
   const sheet = codeOf(source("AddViews.swift"));
   const trash = codeOf(source("FilesViews.swift"));
+  const chat = codeOf(source("ChatViews.swift"));
 
   it("sets every word in the window's own type, never the system's, never italic and never bolder than Medium", () => {
-    for (const [name, code] of [["LibraryViews.swift", views], ["LibraryWindow.swift", window], ["AddViews.swift", sheet], ["FilesViews.swift", trash]]) {
+    for (const [name, code] of [["LibraryViews.swift", views], ["LibraryWindow.swift", window], ["AddViews.swift", sheet], ["FilesViews.swift", trash], ["ChatViews.swift", chat]]) {
       const fonts = [...code.matchAll(/\.font\(([^)]*)/g)].map((m) => m[1]);
       for (const font of fonts) assert.match(font, /^LibraryFont\.(heading|name|ui|uiMedium|small|smallMedium|label|button)$/, `${name} sets .font(${font})`);
       assert.doesNotMatch(code, /\.italic|\.bold\(\)|\.fontWeight|\.weight\(\.semibold|\.weight\(\.bold|\.weight\(\.heavy|\.weight\(\.black/, name);
@@ -202,6 +203,9 @@ describe("the library window's type", () => {
     assert.equal((trash.match(/LibraryFont\.heading\b/g) ?? []).length, 0, "the files sheet has no heading");
     assert.equal((trash.match(/LibraryFont\.name\b/g) ?? []).length, 1, "the files sheet's title, once");
     assert.match(trash, /Text\(look\.title\)\.font\(LibraryFont\.name\)/);
+    // And the chat's title at the head of the thread, once; no name in Bodoni there.
+    assert.equal((chat.match(/LibraryFont\.heading\b/g) ?? []).length, 1, "the chat's title, once");
+    assert.equal((chat.match(/LibraryFont\.name\b/g) ?? []).length, 0);
   });
 
   it("gives the Add sheet the brand's ground, words, accent and buttons, since a sheet does not take the window's", () => {
@@ -217,7 +221,7 @@ describe("the library window's type", () => {
   });
 
   it("never gives Return to a button: no default action and no Return shortcut", () => {
-    for (const [name, code] of [["LibraryViews.swift", views], ["LibraryWindow.swift", window], ["AddViews.swift", sheet], ["FilesViews.swift", trash]]) {
+    for (const [name, code] of [["LibraryViews.swift", views], ["LibraryWindow.swift", window], ["AddViews.swift", sheet], ["FilesViews.swift", trash], ["ChatViews.swift", chat]]) {
       assert.doesNotMatch(code, /\.keyboardShortcut\(\.defaultAction\)|\.keyboardShortcut\(\.return/, name);
     }
   });

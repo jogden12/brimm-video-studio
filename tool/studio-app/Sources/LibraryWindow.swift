@@ -48,13 +48,16 @@ func shape(_ window: NSWindow, as size: WindowSize, toolbar: NSToolbar) {
 // MARK: The library's title bar
 
 /// The library's title bar (library window design, 5.1): the window's title on the left; and on the right the search field,
-/// "+ Add videos", which opens the Open panel (design 5.9), and "New idea". The centre is left empty, with no item, until L5 puts its
-/// Library | Chat switch there: on macOS 26 and later even an empty item draws a bar of glass.
+/// "+ Add videos", which opens the Open panel (design 5.9), and "New idea". In the middle, where the app has a chat, the Library | Chat
+/// switch (plan L5 part 2); else nothing, with no item: on macOS 26 and later even an empty item draws a bar of glass.
 final class LibraryToolbar: NSObject, NSToolbarDelegate {
+    private static let pane = NSToolbarItem.Identifier("library.pane")
     private static let search = NSToolbarItem.Identifier("library.search")
     private static let add = NSToolbarItem.Identifier("library.add")
     private static let newIdea = NSToolbarItem.Identifier("library.newIdea")
-    private static let items: [NSToolbarItem.Identifier] = [.flexibleSpace, search, add, newIdea]
+    static func items(chat: Bool) -> [NSToolbarItem.Identifier] {
+        chat ? [.flexibleSpace, pane, .flexibleSpace, search, add, newIdea] : [.flexibleSpace, search, add, newIdea]
+    }
 
     private let model: AppModel
     let toolbar: NSToolbar
@@ -69,11 +72,14 @@ final class LibraryToolbar: NSObject, NSToolbarDelegate {
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
         toolbar.autosavesConfiguration = false
+        if model.chatOn {
+            toolbar.centeredItemIdentifiers = [LibraryToolbar.pane]
+        }
     }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { LibraryToolbar.items }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { LibraryToolbar.items(chat: model.chatOn) }
 
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { LibraryToolbar.items }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { LibraryToolbar.items(chat: model.chatOn) }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool)
         -> NSToolbarItem?
@@ -85,6 +91,9 @@ final class LibraryToolbar: NSObject, NSToolbarDelegate {
             item.isBordered = false
         }
         switch itemIdentifier {
+        case LibraryToolbar.pane:
+            item.label = LibraryWords.view
+            item.view = NSHostingView(rootView: PaneSwitch(model: model))
         case LibraryToolbar.search:
             item.label = LibraryWords.find
             let view = NSHostingView(rootView: LibrarySearchField(model: model))
@@ -126,7 +135,8 @@ struct LibrarySearchField: View {
         TextField(LibraryWords.find, text: $model.search)
             .font(LibraryFont.ui)
             .brandField()
-            .frame(width: 240)
+            // Narrower beside the switch, so that all fit at the window's smallest width.
+            .frame(width: model.chatOn ? 180 : 240)
             .foregroundColor(Brand.text)
             .tint(Brand.primary)
             .accessibilityLabel(LibraryWords.find)
@@ -256,7 +266,7 @@ final class LibraryKeys {
 
     init(model: AppModel, window: NSWindow) {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak model, weak window] event in
-            guard let model, let window, event.window === window, model.screen == .library else { return event }
+            guard let model, let window, event.window === window, model.screen == .library, model.pane == .library else { return event }
             guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
             if window.firstResponder is NSText { return event }
             switch event.keyCode {

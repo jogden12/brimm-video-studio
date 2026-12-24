@@ -570,10 +570,11 @@ describe("the window's shell", () => {
     const window = codeOf(swiftSource("LibraryWindow.swift"));
     assert.match(window, /final class LibraryToolbar: NSObject, NSToolbarDelegate/);
     assert.match(window, /\.brandField\(\)/, "the search is a brandField");
-    // The centre is left out until L5 brings its Library | Chat switch: an empty item still draws its own glass on macOS 26 and later.
-    assert.doesNotMatch(window, /centeredItemIdentifiers/, "no centre item until L5");
-    assert.doesNotMatch(window, /library\.centre/, "no centre item until L5");
-    assert.match(window, /items: \[NSToolbarItem\.Identifier\] = \[\.flexibleSpace, search, add, newIdea\]/);
+    // The Library | Chat switch is the centre item only where the chat is offered: an empty item is never made, since it draws its
+    // own glass on macOS 26 and later.
+    assert.match(window, /chat \? \[\.flexibleSpace, pane, \.flexibleSpace, search, add, newIdea\] : \[\.flexibleSpace, search, add, newIdea\]/);
+    assert.match(window, /if model\.chatOn \{\s*toolbar\.centeredItemIdentifiers = \[LibraryToolbar\.pane\]/);
+    assert.doesNotMatch(window, /library\.centre/);
     assert.match(window, /\.toolbarStyle = \.unified/);
     assert.match(window, /LibraryWords\.find\b/);
     // + Add videos opens the Open panel from L2 (library window design 5.9).

@@ -111,6 +111,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let menus = makeMainMenu(items)
         NSApp.mainMenu = menus.main
         NSApp.windowsMenu = menus.window
+        // View, between Edit and Videos, only where the app has a chat.
+        if model.chatOn {
+            let view = NSMenu(title: LibraryWords.view)
+            let items = [
+                NSMenuItem(title: LibraryWords.library, action: #selector(libraryChosen(_:)), keyEquivalent: "1"),
+                NSMenuItem(title: LibraryWords.chat, action: #selector(chatChosen(_:)), keyEquivalent: "2"), NSMenuItem.separator(),
+                NSMenuItem(title: LibraryWords.hideChats, action: #selector(hideChatsChosen(_:)), keyEquivalent: ""),
+                NSMenuItem(title: LibraryWords.stop, action: #selector(stopChosen(_:)), keyEquivalent: "."),
+            ]
+            for item in items { item.target = self; view.addItem(item) }
+            let holder = NSMenuItem()
+            holder.submenu = view
+            menus.main.insertItem(holder, at: 2)
+        }
 
         // The window's size, style and toolbar are set for each screen as it is shown; it starts at the fixed size. Its title bar is
         // see-through, so the brand's ground shows under the library's toolbar, and the window, not SwiftUI, sets its size.
@@ -192,9 +206,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case #selector(statusChosen(_:)), #selector(findChosen(_:)), #selector(newIdeaChosen(_:)), #selector(lookAgainChosen(_:)),
             #selector(addVideosChosen(_:)):
             return model.screen == .library
+        case #selector(libraryChosen(_:)), #selector(chatChosen(_:)):
+            menuItem.state = model.pane == (menuItem.action == #selector(chatChosen(_:)) ? .chat : .library) ? .on : .off
+            return model.screen == .library
+        case #selector(hideChatsChosen(_:)):
+            menuItem.title = model.chat.listHidden ? LibraryWords.showChats : LibraryWords.hideChats
+            return model.screen == .library
+        case #selector(stopChosen(_:)): return model.screen == .library && model.chat.state.canStop
         default: return true
         }
     }
+
+    @objc private func libraryChosen(_ sender: Any?) { model.show(.library) }
+
+    @objc private func chatChosen(_ sender: Any?) { model.show(.chat) }
+
+    @objc private func hideChatsChosen(_ sender: Any?) { model.chat.listHidden.toggle() }
+
+    @objc private func stopChosen(_ sender: Any?) { model.chat.stop() }
 
     // MARK: The library's menu items
 
@@ -208,6 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func findChosen(_ sender: Any?) {
         guard let window, model.screen == .library else { return }
         front()
+        model.show(.library)
         libraryToolbar.focusSearch(in: window)
     }
 
