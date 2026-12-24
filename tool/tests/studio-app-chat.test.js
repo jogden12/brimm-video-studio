@@ -300,3 +300,54 @@ describe("the chat's state: the list, deleting and jobs", { skip: noChecker }, (
     assert.deepEqual(r.sent.slice(-2), [{ do: "stop-job", id: A, job: "j1" }, { do: "stop-job", id: A, job: "j2" }]);
   });
 });
+
+// MARK: Claude's words as plain shapes (ChatText.swift)
+
+const ran = (command, args, input) => check(command, args, { input });
+const text = (words) => ask("chat-text", [], words);
+const link = (address) => ask("chat-link", [address]);
+/** A reply with every shape in it, short enough to read every beginning of. */
+const SAMPLE = "## H\n**b** *i* `c` [a](https://x.test/y)\n> q\n---\n- l\n  1. m\n\n| h | k |\n|---|---|\n| v\n\n```\nz\n```\n![p](u) https://z.test.";
+
+describe("Claude's words as plain shapes", { skip: noChecker }, () => {
+  it("reads paragraphs, lists, tables, code and headings, and nothing else", () => {
+    assert.deepEqual(text("One **two** *three*\nfour\n\n## Five\n- six\n  - seven\n1. eight"), [
+      ["p", ["One ", ["m", "two"], " three\nfour"]], ["h", ["Five"]], ["li", 0, "•", ["six"]], ["li", 1, "•", ["seven"]], ["li", 0, "1.", ["eight"]]]);
+    assert.deepEqual(text("| a | b |\n|---|---|\n| 1 |"), [["table", [["a"], ["b"]], [[["1"], []]]]]);
+    assert.deepEqual(text("```js\nlet  a = **1**\n"), [["code", "let  a = **1**"]]);
+    assert.deepEqual(text("> A quoted `word`\n\n---\n\n2 * 3 * 4 and snake_case_name and ** alone"), [
+      ["p", ["A quoted word"]], ["p", ["2 * 3 * 4 and snake_case_name and ** alone"]]]);
+    assert.deepEqual(text("| a | b |"), [["p", ["| a | b |"]]]);
+  });
+
+  it("shows a link's own address, and makes only that clickable", () => {
+    assert.deepEqual(text("[our site](https://thebrimm.com/a)."), [["p", ["our site (", ["a", "https://thebrimm.com/a"], ")."]]]);
+    assert.deepEqual(text("[https://bank.com](https://evil.test)"), [["p", ["https://bank.com (", ["a", "https://evil.test"], ")"]]]);
+    assert.deepEqual(text("See https://thebrimm.com/a, now"), [["p", ["See ", ["a", "https://thebrimm.com/a"], ", now"]]]);
+    assert.deepEqual(text("**https://thebrimm.com**"), [["p", [["a", "https://thebrimm.com"]]]]);
+    assert.deepEqual(text("**Here: https://thebrimm.com** done"), [["p", [["m", "Here: "], ["a", "https://thebrimm.com"], " done"]]]);
+    assert.deepEqual(text("[no](javascript:alert(1)) `https://in.code`"), [["p", ["no (javascript:alert(1)) https://in.code"]]]);
+  });
+
+  it("opens only a plain web address", () => {
+    assert.equal(link("https://thebrimm.com/a?b=c"), "https://thebrimm.com/a?b=c");
+    for (const no of ["javascript:alert(1)", "file:///etc/hosts", "claude://x", "mailto:a@b.test", "https://", "https://a@evil.test", "https://bänk.test", "https://a.test/\u202Egpj", "https://a.test/ b", "//a.test", "https://a.test\\@evil.test"]) {
+      assert.equal(link(no), null, no);
+    }
+  });
+
+  it("never makes an image or html anything but words", () => {
+    assert.deepEqual(text("![A chart](https://evil.test/x.png)"), [["p", ["A chart"]]]);
+    assert.deepEqual(text('<img src="https://evil.test/x"> <b>hi</b>'), [["p", ['<img src="', ["a", "https://evil.test/x"], '"> <b>hi</b>']]]);
+  });
+
+  it("reads any beginning of a reply, and a long one in time", () => {
+    assert.ok(SAMPLE.length < 200, `${SAMPLE.length}`);
+    for (let n = 0; n <= SAMPLE.length; n += 1) assert.equal(ran("chat-text", [], SAMPLE.slice(0, n)).status, 0, SAMPLE.slice(0, n));
+    for (const shape of ["*[`|", "[](", "**_~~", "| a\n|-\n"]) {
+      const at = Date.now();
+      text(shape.repeat(50000));
+      assert.ok(Date.now() - at < 3000, shape);
+    }
+  });
+});

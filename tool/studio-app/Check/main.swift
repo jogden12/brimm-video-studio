@@ -1829,6 +1829,34 @@ func checkChatRun(_ args: [String]) -> Never {
     emit(["sent": sent, "state": value])
 }
 
+// MARK: ChatText.swift
+
+private func chatSpanValue(_ span: ChatSpan) -> Any {
+    if span.link { return ["a", span.text] }
+    return span.medium ? ["m", span.text] : span.text
+}
+
+/// stdin's text as its blocks: ["p",spans], ["h",spans], ["li",depth,mark,spans], ["code",text], ["table",header,rows].
+func checkChatText(_ args: [String]) -> Never {
+    _ = exactly(0, args, "chat-text")
+    let value = { (spans: [ChatSpan]) -> [Any] in spans.map(chatSpanValue) }
+    let blocks: [[Any]] = chatBlocks(String(decoding: readInput(), as: UTF8.self)).map { block in
+        switch block {
+        case .paragraph(let spans): return ["p", value(spans)]
+        case .heading(let spans): return ["h", value(spans)]
+        case .item(let depth, let mark, let spans): return ["li", depth, mark, value(spans)]
+        case .code(let text): return ["code", text]
+        case .table(let header, let rows): return ["table", header.map(value), rows.map { $0.map(value) }]
+        }
+    }
+    emit(blocks)
+}
+
+func checkChatLink(_ args: [String]) -> Never {
+    let words = exactly(1, args, "chat-link")
+    emit(chatLink(words[0])?.absoluteString)
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -1947,5 +1975,7 @@ case "chat-lines": checkChatLines(rest)
 case "chat-titles": checkChatTitles(rest)
 case "chat-card": checkChatCard(rest)
 case "chat-run": checkChatRun(rest)
+case "chat-text": checkChatText(rest)
+case "chat-link": checkChatLink(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }
