@@ -315,7 +315,10 @@ final class LibraryKeys {
 /// that asks no folder), that job is started on the row, and the window is drawn into library-pictures/<job>-<light|dark>.png once it
 /// has said a step, or at once for one that says none, or once it has ended without either. The stand-in cloud.js answers it by the
 /// scenario files/scenario. With library/job trash or dropdelete, the look is started on the row as its button starts it, and once the
-/// sheet is up it is drawn alone into library-pictures/<files scenario>-sheet-<light|dark>.png; its button is never chosen.
+/// sheet is up it is drawn alone into library-pictures/<files scenario>-sheet-<light|dark>.png; its button is never chosen. With
+/// chat/scenario, Chat is shown instead: the first chat listed is chosen (or Spring offer's video when none is), a made-up message is
+/// typed and sent to the stand-in host (twice for waiting), and the window is drawn into library-pictures/chat-<scenario>-<light|dark>.png;
+/// with chat/small, at 980 by 620, and the name ends -small. No card's button is pressed.
 final class LibraryPictures {
     private let window: NSWindow
     private let model: AppModel
@@ -329,6 +332,9 @@ final class LibraryPictures {
     private let choose: String?
     private let job: FilesJob?
     private let filesScenario: String
+    /// chat/scenario, nil when the chat's picture is not asked for; whether it is drawn small.
+    private let chatScenario: String?
+    private let small: Bool
     private var asked = false
     private var watching: [AnyCancellable] = []
 
@@ -338,6 +344,7 @@ final class LibraryPictures {
         let watched = (folder as NSString).appendingPathComponent("library")
         let added = (folder as NSString).appendingPathComponent("add")
         let files = (folder as NSString).appendingPathComponent("files")
+        let talked = (folder as NSString).appendingPathComponent("chat")
         let text = { (dir: String, name: String) in
             try? String(contentsOfFile: (dir as NSString).appendingPathComponent(name), encoding: .utf8)
         }
@@ -353,6 +360,8 @@ final class LibraryPictures {
         self.choose = Self.plain(word(watched, "choose"))
         self.job = word(watched, "job").flatMap(FilesJob.init(rawValue:)).flatMap { job in !job.needsFolder ? job : nil }
         self.filesScenario = Self.plain(word(files, "scenario")) ?? "trash"
+        self.chatScenario = Self.plain(word(talked, "scenario"))
+        self.small = text(talked, "small") != nil
         NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
     }
 
@@ -377,6 +386,10 @@ final class LibraryPictures {
     func looked() {
         guard !asked else { return }
         asked = true
+        if let chatScenario, model.chatOn {
+            drawChat(chatScenario)
+            return
+        }
         guard let drop else {
             if let choose, let row = model.libraryState.list?.videos.first(where: { $0.key == choose }) {
                 drawChosen(row)
@@ -393,6 +406,27 @@ final class LibraryPictures {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.drawSheet() }
         }.store(in: &watching)
         model.dropped(drop)
+    }
+
+    /// The chat's picture. The waits give the stand-in host its turn: to list its chats, to open one, and to answer.
+    private func drawChat(_ scenario: String) {
+        if small { window.setContentSize(NSSize(width: 980, height: 620)) }
+        model.show(.chat)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            let first = model.chat.state.entries.max { $0.last < $1.last }
+            model.chat.choose(first.map { ChatTarget.chat($0.id) } ?? .video("v20261210-0900-b2"), words: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self else { return }
+                if model.chat.state.boxOpen {
+                    for _ in 0..<(scenario == "waiting" ? 2 : 1) {
+                        model.chat.type("Make the second Reel shorter.")
+                        model.chat.send()
+                    }
+                }
+                drawSoon(as: "chat-\(scenario)-\(appearance)\(small ? "-small" : "").png", after: 2.5)
+            }
+        }
     }
 
     /// The whole window, `seconds` on.
