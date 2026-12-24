@@ -490,4 +490,9 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
   - **Source:** The L5 part 3 pictures, 23 Dec. **Times:** 1.
 - **Lesson:** A new sign-in to Claude Code turns teachings from sessions off on that Mac until the training check is done again. Say so before asking for one.
   - **Source:** The L5 part 3 plan, 23 Dec. **Times:** 1.
-
+- **Lesson:** Keep in the cloud only cannot work where Dropbox keeps the BRIMM Video folder on the Mac (its "available offline"): macOS refuses to free the file ("content policy prevention" in the system log), and Studio says "Couldn't make <name> cloud only." On such a Mac, Finder's Make online-only on the one file works.
+  - **Source:** The real delete test on the Mac Studio, 24 Dec. **Times:** 1.
+- **Lesson:** The Deleted files page of dropbox.com groups files deleted together under the first name, so a recording deleted with Delete from Dropbox… is listed as "<id>.jpg and 1 more file", its poster's name. In its `Original files` folder there, the gear, Folder settings, Show deleted files lists it by its own name.
+  - **Source:** The real delete test, 24 Dec: Jason could not find the recordings by name. **Times:** 1.
+- **Lesson:** By-hand steps that compare two Macs must say how to tell which Mac one is at: Show in Finder on a kept copy is right on the Mac that took the video in and never shows on another.
+  - **Source:** The real delete test, 24 Dec. **Times:** 1.
