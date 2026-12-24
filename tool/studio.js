@@ -435,15 +435,19 @@ export function editStart({ checkout, node }, { quotedOnly = false } = {}) {
     path to node bare. Artifact and ArtifactComments are the narrow opening's (storyboard-opening.js openingDecision), asked first, its
     answer taken. "pass" for a tool left to Claude Code's own rules, which gives no answer, and for a read inside her
     folder, `folder`; and "deny" for everything else, any other read, any other skill and any tool added later among them. Her chat in
-    the app also names `skill`, the folder its skill is in: "pass" for a read of the three skill files there (skillRead), and "allow"
-    for that skill. */
+    the app also names `skill`, the folder its skill is in: "allow" for a read of the three skill files there (skillRead), since they
+    are outside her folder, where Claude Code would ask and her chat grants no request, and "allow" for that skill. */
 export function guardDecision(input, { checkout, node, folder = "", home, tmp = process.env.CLAUDE_CODE_TMPDIR || "/tmp", uid = process.getuid(), skill = "" }) {
   const name = input && input.tool_name;
   // The narrow opening answers first for its two tools (storyboard-opening.js): a storyboard Studio staged in her folder, its page and its
   // comments, and nothing else. The home is the folder above hers, as for the open guard (R25).
   if (NARROW.includes(name)) return openingDecision(input, { home: home ?? (folder ? dirname(folder) : ""), folder });
   if (LEFT_TO_CLAUDE_CODE.has(name)) return { decision: "pass", reason: "" };
-  if (name === "Read") return (skillRead(input, folder, skill) ?? readable(input, folder, tmp, uid)) ? { decision: "pass", reason: "" } : { decision: "deny", reason: REFUSED };
+  if (name === "Read") {
+    const ofSkill = skillRead(input, folder, skill);
+    if (ofSkill) return { decision: "allow", reason: "her skill" };
+    return (ofSkill ?? readable(input, folder, tmp, uid)) ? { decision: "pass", reason: "" } : { decision: "deny", reason: REFUSED };
+  }
   const asked = name === "Skill" && input.tool_input ? input.tool_input.skill : null;
   if (asked === SKILL || (asked === PLUGIN_SKILL && typeof skill === "string" && isAbsolute(skill))) return { decision: "allow", reason: "her skill" };
   if (name === "Bash") {

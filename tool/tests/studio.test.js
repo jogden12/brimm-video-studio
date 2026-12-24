@@ -1228,14 +1228,15 @@ describe("the guard and the chat's skill folder", () => {
     const w = world();
     try {
       for (const name of ["SKILL.md", "script.md", "prompts.md"]) {
-        assert.equal(w.ask("Read", w.file(name)), "pass", name);
+        // Allowed, not left to Claude Code, which would ask about a file outside her folder and be refused: the chat grants no request.
+        assert.equal(w.ask("Read", w.file(name)), "allow", name);
         assert.equal(w.ask("Read", w.file(name), ""), "deny", name);
         assert.equal(w.ask("Read", w.file(name), "relative/skill"), "deny", name);
       }
       for (const name of ["other.md", "../../.claude-plugin/plugin.json", "", "SKILL.md/x", "nothing.md", "../brimm-edit"]) assert.equal(w.ask("Read", w.file(name)), "deny", name);
       assert.equal(w.ask("Read", { file_path: join(w.skills, ".claude-plugin", "plugin.json") }), "deny");
       // A path that comes to the same file by .. is that file.
-      assert.equal(w.ask("Read", { file_path: `${w.skills}/.claude-plugin/../skills/brimm-edit/SKILL.md` }), "pass");
+      assert.equal(w.ask("Read", { file_path: `${w.skills}/.claude-plugin/../skills/brimm-edit/SKILL.md` }), "allow");
     } finally {
       w.done();
     }
@@ -1283,7 +1284,8 @@ describe("the guard and the chat's skill folder", () => {
       const read = { hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: w.file("SKILL.md").file_path }, cwd: w.folder };
       const run = (words) => spawnSync("/bin/sh", [GUARD, node, w.folder, ...words], { input: JSON.stringify(read), encoding: "utf8" });
       const told = run([w.skills]);
-      assert.deepEqual([told.status, told.stdout], [0, ""], told.stderr);
+      assert.equal(told.status, 0, told.stderr);
+      assert.equal(JSON.parse(told.stdout).hookSpecificOutput.permissionDecision, "allow");
       for (const words of [[], [""]]) {
         const untold = run(words);
         assert.equal(untold.status, 0, untold.stderr);
