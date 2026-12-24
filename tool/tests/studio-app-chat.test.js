@@ -101,3 +101,202 @@ describe("the words the host and the window both say", () => {
     }
   });
 });
+
+// MARK: The state one window holds (Chat.swift's ChatState, through studio-check chat-run)
+
+const A = CHAT_ID;
+const B = "33333333-3333-4333-8333-333333333333";
+const V = "v20261210-0900-b2";
+const W = "v20261211-1200-c3";
+/** LibraryWords' lines by name. */
+const LIBRARY = Object.fromEntries([...source("Library.swift").matchAll(/static let (\w+) = ("(?:[^"\\]|\\.)*")/g)].map((m) => [m[1], JSON.parse(m[2])]));
+
+// Every helper gives a list of steps but `ev`, `card` and `dropped`, which give one.
+const ev = (event, fields = {}) => ["took", { chat: 1, event, ...fields }];
+const up = (chats = []) => [ev("ready", { chats })];
+const opened = (id, video, resumed = false) => [ev("checking", { id, words: CHAT_WORDS.checking }), ev("opened", { id, video, resumed })];
+const live = (id) => [...up(), ["choose", "new", null], ...opened(id, null)];
+const history = (id) => [ev("history", { id, messages: [], more: false })];
+const entry = (id, more = {}) => ({ id, video: null, started: "2026-12-14T15:05:00.000Z", last: "2026-12-14T15:05:00.000Z", open: false, goes: true, held: false, ...more });
+const card = (id) => ev("card", { id: A, card: id, questions: [{ question: "Which?", header: "Kind", many: false, options: [{ label: "A", description: "" }, { label: "B", description: "" }] }] });
+const dropped = (message) => ev("message", { id: A, message, state: "dropped" });
+const say = (message, words, state = "read") => [
+  ["type", words], ["send", message], ev("message", { id: A, message, state }),
+  ...(state === "read" ? [ev("turn", { id: A, by: "her", words: CHAT_WORDS.answering })] : [])
+];
+/** The state after the steps of every list given (a lone step counts as a list of one), the host begun first. */
+const run = (...steps) => ask("chat-run", [], JSON.stringify([["started"], ...steps.flatMap((s) => (typeof s[0] === "string" ? [s] : s))]));
+/** Each request sent, as its `do` with its video or id. */
+const sent = (r) => r.sent.map((s) => (s.do === "list" ? "list" : `${s.do} ${s.video ?? s.id ?? "new"}`));
+
+describe("the chat's state: choosing and opening", { skip: noChecker }, () => {
+  it("opens what she chose last, one at a time, and once", () => {
+    assert.deepEqual(sent(run(up(), ["choose", { video: V }, null], ["choose", { video: W }, null], ["choose", "new", null])), [`open ${V}`]);
+    assert.deepEqual(sent(run(up(), ["choose", { video: V }, null], ["choose", { video: W }, null], ["choose", "new", null], ...opened(A, V))), [`open ${V}`, "open new"]);
+    assert.deepEqual(sent(run([["choose", { video: V }, null], ev("ready", { chats: [] })])), [`open ${V}`]);
+  });
+
+  it("reads a listed chat back before it goes on, reads only one from before an update, and leaves the open chat open", () => {
+    const goes = entry(A, { video: V }), before = entry(B, { video: W, goes: false });
+    assert.deepEqual(sent(run(up([goes, before]), ["choose", { video: V }, null])), [`read ${A}`, `open ${A}`]);
+    const r = run(up([goes, before]), ["choose", { chat: A }, null], history(A), ...opened(A, V), ["choose", { chat: B }, null], history(B), ["choose", { chat: A }, null]);
+    assert.deepEqual(sent(r), [`read ${A}`, `open ${A}`, `read ${B}`]);
+    assert.equal(r.state.phase, "ready");
+    const old = run(up([before]), ["choose", { chat: B }, null]).state;
+    assert.deepEqual([old.phase, old.line, old.boxOpen], ["old", CHAT_WORDS.before, false]);
+  });
+
+  it("puts Talk to Claude's sentence in the box, once, after what she had typed, and never sends it", () => {
+    const talk = ["choose", { video: V }, "Talk about “Spring offer”"];
+    const r = run(up(), talk, ...opened(A, V), talk, ["type", "Wait"], talk);
+    assert.equal(r.state.draft, "Wait\nTalk about “Spring offer”");
+    assert.equal(sent(r).some((s) => s.startsWith("say")), false);
+    assert.equal(run(up(), talk, ...opened(A, V), talk).state.draft, "Talk about “Spring offer”");
+  });
+
+  it("keeps Send off until the chat is open and read back, and for blank or too long words", () => {
+    const typed = (words) => run(up(), ["choose", "new", null], ...opened(A, null), ["type", words]).state;
+    assert.equal(run(up(), ["choose", "new", null], ["type", "Hello"]).state.canSend, false);
+    assert.equal(run(up([entry(A)]), ["choose", { chat: A }, null], ...opened(A, null, true), ["type", "Hello"]).state.canSend, false);
+    assert.deepEqual([typed("Hello").canSend, typed(" \n").canSend, typed("é".repeat(100000)).canSend], [true, false, true]);
+    assert.deepEqual([typed("🙂".repeat(50001)).canSend, typed("🙂".repeat(50001)).line], [false, CHAT_WORDS.long]);
+  });
+
+  it("does not take the open chat as open while another is opening, and opens it again after", () => {
+    const listed = [...up([entry(A)]), ["choose", { chat: A }, null], ...history(A), ...opened(A, null, true), ["choose", { video: V }, null], ["choose", { chat: A }, null]];
+    const waiting = run(...listed, ["type", "Hi"]);
+    assert.deepEqual([waiting.state.shown, waiting.state.phase, waiting.state.canSend], [{ chat: A }, "opening", false]);
+    const after = run(...listed, ...opened(B, V));
+    assert.deepEqual(sent(after), [`read ${A}`, `open ${A}`, `open ${V}`, `open ${A}`]);
+  });
+
+  it("takes a video or a new chat chosen again while it opens as the one opening, with its words", () => {
+    const r = run(up(), ["choose", { video: V }, null], ev("checking", { id: A, words: CHAT_WORDS.checking }), ["choose", { video: V }, "Talk"], ev("opened", { id: A, video: V, resumed: false }));
+    assert.deepEqual([sent(r), r.state.shown, r.state.draft, r.state.phase], [[`open ${V}`], { chat: A }, "Talk", "ready"]);
+  });
+
+  it("keeps the words of a chat nothing was said in, for the next one of its kind, and never asks for that chat again", () => {
+    const moved = [...live(A), ["type", "Idea"], ["choose", { video: V }, null], ...opened(B, V), ["choose", "new", null]];
+    const r = run(...moved);
+    assert.deepEqual([sent(r).at(-1), r.state.draft], ["open new", "Idea"]);
+    const again = run(...live(A), ["type", "Idea"], ["hostEnded", 1], ["started"], ...up());
+    assert.deepEqual([sent(again).at(-1), again.state.draft], ["open new", "Idea"]);
+    const shut = run(...live(A), ["type", "Idea"], ev("shut", { id: A, code: "ended", words: "x" }), ["openAgain"]);
+    assert.deepEqual([sent(shut).at(-1), shut.state.draft], ["open new", "Idea"]);
+  });
+
+  it("does not take the open chat's shut as the end of another chat's opening", () => {
+    const r = run(...live(A), ["choose", { video: V }, null], ev("shut", { id: A, code: "ended", words: "x" }), ...opened(B, V));
+    assert.deepEqual([r.state.shown, r.state.phase, r.state.line], [{ chat: B }, "ready", null]);
+  });
+
+  it("opens the chat shown again after Try again", () => {
+    const r = run(...live(A), ["hostEnded", 1], ["started"], ev("ready", { chats: [entry(A)] }), ...opened(A, null, true));
+    assert.deepEqual([r.state.phase, r.state.host, sent(r).at(-1)], ["ready", "up", `open ${A}`]);
+  });
+});
+
+describe("the chat's state: the thread and what she sends", { skip: noChecker }, () => {
+  it("keeps an old reply when the chat is opened again and its blocks start at b1", () => {
+    const reply = (words) => [ev("text", { id: A, block: "b1", add: words }), ev("turn-end", { id: A, code: "done", words: "" })];
+    const r = run(live(A), ...say("m1", "One"), ...reply("First"), ev("shut", { id: A, code: "changed", words: CHAT_WORDS.changed }), ["openAgain"], ...opened(A, null, true), ...say("m2", "Two"), ...reply("Second"));
+    assert.deepEqual(r.state.items.filter((i) => i[0] === "claude"), [["claude", "First"], ["claude", "Second"]]);
+    assert.equal(new Set(r.state.itemIds).size, r.state.itemIds.length);
+  });
+
+  it("shows what she sends during a reply as waiting, last, and gives it back on Stop, before what she typed since", () => {
+    const r = run(live(A), ...say("m1", "One"), ...say("m2", "Two", "next"), ...say("m3", "Three", "next"), ev("text", { id: A, block: "b1", add: "Hi" }), ["type", "Four"]);
+    assert.deepEqual(r.state.items, [["hers", "One", false], ["claude", "Hi"], ["hers", "Two", true], ["hers", "Three", true]]);
+    const stopped = [["stop"], dropped("m2"), dropped("m3"), ev("turn-end", { id: A, code: "stopped", words: "Stopped." })];
+    const s = run(live(A), ...say("m1", "One"), ...say("m2", "Two", "next"), ...say("m3", "Three", "next"), ["type", "Four"], ...stopped).state;
+    assert.deepEqual([s.draft, s.items, s.answering], ["Two\nThree\nFour", [["hers", "One", false], ["note", "Stopped."]], false]);
+  });
+
+  it("loses no words when the chat shuts, the host ends or a message is refused, and gives none back twice", () => {
+    const sentTwo = [...live(A), ["type", "One"], ["send", "m1"], ["type", "Two"], ["send", "m2"]];
+    for (const end of [[ev("shut", { id: A, code: "ended", words: "x" }), dropped("m1"), dropped("m2")], [["hostEnded", 1]], [["gaveUp"]], [ev("wrong", { do: "say", id: A, code: "not-open", words: "" })]])
+      assert.equal(run(...sentTwo, ...end).state.draft, "One\nTwo", JSON.stringify(end));
+  });
+
+  it("asks before a reply is stopped for another chat, and opens it when the reply has ended", () => {
+    const busy = [...live(A), ...say("m1", "One")];
+    const r = run(...busy, ["choose", { video: V }, "Talk"]);
+    assert.deepEqual([r.state.ask, r.state.shown], [["leave", { video: V }], { chat: A }]);
+    assert.deepEqual(r.sent, run(...busy).sent, "the choice itself sends nothing");
+    assert.equal(run(...busy, ["choose", { video: V }, "Talk"], ["cancelAsk"]).state.ask, null);
+    const yes = [...busy, ["choose", { video: V }, "Talk"], ["confirm"]];
+    assert.deepEqual(sent(run(...yes)).at(-1), `stop ${A}`);
+    const after = run(...yes, ev("turn-end", { id: A, code: "stopped", words: "Stopped." }));
+    assert.ok(sent(after).includes(`open ${V}`));
+    assert.equal(after.state.draft, "Talk");
+  });
+
+  it("takes a card's answer once, gives its buttons back if it was refused, and drops it at the turn's end", () => {
+    const asked = [...live(A), ...say("m1", "One"), card("c1")];
+    assert.equal(run(...asked).state.line, null);
+    assert.deepEqual(run(...asked).state.says.at(-1), "Claude asks: Which?");
+    const answered = [...asked, ["answer", "c1", [{ picked: ["A"] }]]];
+    assert.deepEqual(run(...answered).state.items.at(-1), ["card", "c1", [{ picked: ["A"] }], false]);
+    assert.equal(run(...answered, ["answer", "c1", [{ picked: ["B"] }]]).sent.filter((s) => s.do === "answer").length, 1);
+    assert.deepEqual(run(...answered, ev("wrong", { do: "answer", id: A, code: "request", words: "" })).state.items.at(-1), ["card", "c1", null, false]);
+    assert.deepEqual(run(...asked, ev("turn-end", { id: A, code: "stopped", words: "Stopped." })).state.items.at(-2), ["card", "c1", null, true]);
+  });
+
+  it("says each state's one line, as the plan's table has it", () => {
+    const asked = ["choose", "new", null], words = CHAT_WORDS, busy = [...live(A), ...say("m1", "One")], more = ["type", "Two"];
+    const quiet = ev("quiet", { id: A, words: words.quiet });
+    const shut = (code, said) => ev("shut", { id: A, code, words: said });
+    const no = LIBRARY.chatFailed;
+    for (const [steps, line, boxOpen, canSend, canStop, working] of [
+      [[...up(), ["hostEnded", 1]], no, false, false, false, false],
+      [[ev("ended", { code: "second", words: words.second })], words.second, false, false, false, false],
+      [[...up(), asked, ["gaveUp"]], no, false, false, false, false],
+      [[asked, more], words.checking, true, false, false, true],
+      [[...up(), asked, ev("checking", { id: A, words: words.testing }), more], words.testing, true, false, false, true],
+      [[...up(), asked, ev("checking", { id: A, words: words.checking }), shut("signed-out", words.signedOut), more], words.signedOut, false, false, false, false],
+      [[...up(), ["choose", { video: V }, null], ev("wrong", { do: "open", id: "", code: "request", words: "" })], no, false, false, false, false],
+      [[...live(A), ev("wrong", { do: "delete", id: A, code: "kept", words: words.kept }), more], words.kept, true, true, false, false],
+      [[...busy, card("c1"), more], null, true, true, true, false],
+      [[...busy, more], words.answering, true, true, true, true],
+      [[...busy, quiet, more], words.quiet, true, true, true, true],
+      [[...busy, quiet, ev("text", { id: A, block: "b1", add: "Hi" })], words.answering, true, false, true, true],
+      [[...busy, ev("turn-end", { id: A, code: "limit", words: words.limit }), more], null, true, true, false, false],
+      [[...live(A), more], null, true, true, false, false]
+    ]) {
+      const s = run(...steps).state;
+      assert.deepEqual([s.line, s.boxOpen, s.canSend, s.canStop, s.working], [line, boxOpen, canSend, canStop, working], JSON.stringify(steps.at(-1)));
+    }
+  });
+
+  it("shows a refused message's or an unread chat's own words, until she sends or chooses", () => {
+    const refused = [...live(A), ["type", "One"], ["send", "m1"], ev("wrong", { do: "say", id: A, code: "long", words: CHAT_WORDS.long })];
+    assert.equal(run(...refused).state.line, CHAT_WORDS.long);
+    assert.equal(run(...refused, ["send", "m2"]).state.line, CHAT_WORDS.answering);
+    const unread = [...up([entry(A)]), ["choose", { chat: A }, null], ev("wrong", { do: "read", id: A, code: "unread", words: CHAT_WORDS.unread }), ...opened(A, null, true)];
+    const s = run(...unread, ["type", "Hi"]).state;
+    assert.deepEqual([s.line, s.canSend], [CHAT_WORDS.unread, true]);
+  });
+});
+
+describe("the chat's state: the list, deleting and jobs", { skip: noChecker }, () => {
+  it("asks for the list when a chat is first heard, at each turn's end and after a shut", () => {
+    const lists = (...steps) => sent(run(...live(A), ...steps)).filter((s) => s === "list").length;
+    const end = ev("turn-end", { id: A, code: "done", words: "" });
+    assert.deepEqual([lists(), lists(...say("m1", "One")), lists(...say("m1", "One"), end), lists(ev("shut", { id: A, code: "ended", words: "x" }))], [0, 1, 2, 1]);
+  });
+
+  it("deletes only on her yes, never while it answers, and shows nothing after", () => {
+    const listed = [...live(A), ev("chats", { chats: [entry(A)] })];
+    assert.equal(run(...listed, ...say("m1", "One"), ["askDelete", A]).state.ask, null);
+    assert.equal(run(...listed, ...say("m1", "One")).state.canDelete, false);
+    assert.equal(sent(run(...listed, ["askDelete", A])).includes(`delete ${A}`), false);
+    const gone = run(...listed, ["askDelete", A], ["confirm"], ev("deleted", { id: A }));
+    assert.deepEqual([sent(gone).at(-1), gone.state.shown, gone.state.phase, gone.state.entries], [`delete ${A}`, null, "none", []]);
+  });
+
+  it("says a background job's turn in the thread, and stops each job", () => {
+    const r = run(...live(A), ev("jobs", { id: A, jobs: ["j1", "j2"] }), ev("turn", { id: A, by: "job", words: CHAT_WORDS.job }), ["stopJobs"]);
+    assert.deepEqual([r.state.items, r.state.jobs], [[["note", CHAT_WORDS.job]], ["j1", "j2"]]);
+    assert.deepEqual(r.sent.slice(-2), [{ do: "stop-job", id: A, job: "j1" }, { do: "stop-job", id: A, job: "j2" }]);
+  });
+});

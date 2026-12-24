@@ -1721,6 +1721,114 @@ func checkChatCard(_ args: [String]) -> Never {
     emit(["atOnce": draft.atOnce, "answers": draft.answers.map { $0.map(\.object) } as Any? ?? NSNull()])
 }
 
+/// The ChatTarget a step's word or object names: "new", { video } or { chat }.
+func chatTargetOf(_ value: Any) -> ChatTarget {
+    if value as? String == "new" { return .new }
+    if let object = value as? [String: String] {
+        if let video = object["video"] { return .video(video) }
+        if let chat = object["chat"] { return .chat(chat) }
+    }
+    fail("\(value) is no target.")
+}
+
+func chatTargetValue(_ target: ChatTarget) -> Any {
+    switch target {
+    case .new: return "new"
+    case .video(let video): return ["video": video]
+    case .chat(let id): return ["chat": id]
+    }
+}
+
+func chatStateValue(_ state: ChatState) -> [String: Any] {
+    let null: Any = NSNull()
+    let host: String
+    switch state.host {
+    case .off: host = "off"
+    case .starting: host = "starting"
+    case .up: host = "up"
+    case .ended: host = "ended"
+    }
+    let phase: String
+    switch state.phase {
+    case .none: phase = "none"
+    case .opening: phase = "opening"
+    case .ready: phase = "ready"
+    case .old: phase = "old"
+    case .shut: phase = "shut"
+    }
+    var ask: Any = null
+    switch state.ask {
+    case .leave(let target, _)?: ask = ["leave", chatTargetValue(target)]
+    case .delete(let id)?: ask = ["delete", id]
+    case nil: break
+    }
+    let items: [[Any]] = state.items.map { item in
+        switch item.kind {
+        case .hers(let words, let waits): return ["hers", words, waits]
+        case .claude(let text): return ["claude", text]
+        case .card(let card): return ["card", card.card, card.answers.map { $0.map(\.object) } as Any? ?? null, card.gone]
+        case .note(let words): return ["note", words]
+        }
+    }
+    return ["host": host, "hostGone": state.hostGone, "entries": state.entries.map(\.id), "shown": state.shown.map(chatTargetValue) ?? null,
+            "phase": phase, "ask": ask, "jobs": state.jobs, "quitting": state.quitting, "items": items, "itemIds": state.items.map(\.id),
+            "older": state.older, "draft": state.draft, "line": state.line as Any? ?? null, "working": state.working,
+            "boxOpen": state.boxOpen, "canSend": state.canSend, "canStop": state.canStop, "canDelete": state.canDelete,
+            "answering": state.answering, "openID": state.openID as Any? ?? null, "waitsForOpen": state.waitsForOpen]
+}
+
+/// Steps applied to a new state: stdin a list of ["took", event], ["choose", target, words|null] and each other act by its name with
+/// its arguments. Printed as { sent, state }: every request's line without "chat", and the state with what VoiceOver was told.
+func checkChatRun(_ args: [String]) -> Never {
+    _ = exactly(0, args, "chat-run")
+    guard let steps = (try? JSONSerialization.jsonObject(with: readInput())) as? [[Any]] else { fail("chat-run takes a list of steps.") }
+    var state = ChatState()
+    var sent: [Any] = []
+    var says: [String] = []
+    for step in steps {
+        guard let act = step.first as? String else { fail("A step starts with its name.") }
+        let word = { (at: Int) -> String in
+            guard step.count > at, let word = step[at] as? String else { fail("\(act) takes a word at \(at).") }
+            return word
+        }
+        let before = state
+        var out: [ChatRequest] = []
+        switch act {
+        case "started": state.started()
+        case "hostEnded": state.hostEnded(status: Int32(step[1] as? Int ?? 0))
+        case "gaveUp": state.gaveUp()
+        case "took":
+            guard let data = try? JSONSerialization.data(withJSONObject: step[1]), let event = readChatLine(String(decoding: data, as: UTF8.self)) else { fail("\(step[1]) is no event.") }
+            out = state.took(event)
+        case "choose": out = state.choose(chatTargetOf(step[1]), words: step.count > 2 ? step[2] as? String : nil)
+        case "confirm": out = state.confirm()
+        case "cancelAsk": state.cancelAsk()
+        case "type": state.type(word(1))
+        case "send": out = state.send(message: word(1))
+        case "answer":
+            guard let answers = step[2] as? [[String: Any]] else { fail("answer takes a card and answers.") }
+            out = state.answer(word(1), answers.map { answer in
+                if let labels = answer["picked"] as? [String] { return .picked(labels) }
+                return .typed(answer["typed"] as? String ?? "")
+            })
+        case "stop": out = state.stop()
+        case "stopJobs": out = state.stopJobs()
+        case "askDelete": state.askDelete(word(1))
+        case "openAgain": out = state.openAgain()
+        default: fail("chat-run knows no act \"\(act)\".")
+        }
+        for request in out {
+            guard let line = request.line, var object = objectOf(line) else { fail("a request made no line.") }
+            object["chat"] = nil
+            sent.append(object)
+        }
+        if let said = chatSays(from: before, to: state) { says.append(said) }
+    }
+    var value = chatStateValue(state)
+    value["says"] = says
+    emit(["sent": sent, "state": value])
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -1838,5 +1946,6 @@ case "chat-command": checkChatCommand(rest)
 case "chat-lines": checkChatLines(rest)
 case "chat-titles": checkChatTitles(rest)
 case "chat-card": checkChatCard(rest)
+case "chat-run": checkChatRun(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

@@ -337,3 +337,726 @@ struct CardDraft: Equatable {
         return answers
     }
 }
+
+// MARK: The state one window holds
+
+/// The host's process: none begun, begun and not yet `ready`, `ready`, or ended, with the words the window says.
+enum ChatHost: Equatable {
+    case off, starting, up
+    case ended(String)
+}
+
+/// How the chat shown stands: nothing, opening (with the line said meanwhile), ready, from before an update, or shut (with the
+/// words the host gave).
+enum ChatPhase: Equatable {
+    case none
+    case opening(String)
+    case ready, old
+    case shut(String)
+}
+
+/// What she is asked before it is done: to stop a reply for another chat, or to delete a chat.
+enum ChatAsk: Equatable {
+    case leave(ChatTarget, words: String?)
+    case delete(String)
+}
+
+struct ChatCard: Equatable {
+    let card: String
+    let questions: [ChatQuestion]
+    var answers: [ChatAnswer]?
+    var gone: Bool
+}
+
+/// One thing of a thread, in the order shown.
+struct ChatItem: Equatable, Identifiable {
+    enum Kind: Equatable {
+        case hers(String, waits: Bool)
+        case claude(String)
+        case card(ChatCard)
+        case note(String)
+    }
+
+    let id: String
+    var kind: Kind
+}
+
+/// The most UTF-16 units one message may hold (the host's own limit).
+let chatMostWords = 100_000
+
+/// Everything one window holds of her chat: the host, the list, which chat is shown, and each chat's thread and box. Acts and the
+/// host's events go in; the requests to send come out, in order. It has no clock, no process and no view of its own.
+struct ChatState: Equatable {
+    /// One chat's thread. `held` are her messages sent and not yet read, in the order sent. `opens` counts its `opened` lines, so that
+    /// the host's block names, which start again at b1, never name two items alike.
+    private struct Thread: Equatable {
+        var items: [ChatItem] = []
+        var held: [Held] = []
+        var loaded = false
+        var older = false
+        var readFailed = false
+        var opens = 0
+    }
+
+    private struct Held: Equatable {
+        let message: String
+        let words: String
+        let order: Int
+    }
+
+    /// One box's words: those the chat gave back, kept in the order they were sent, and what she has typed since.
+    private struct Draft: Equatable {
+        var returned: [Held] = []
+        var typed = ""
+
+        var text: String {
+            (returned.sorted { $0.order < $1.order }.map(\.words) + (typed.isEmpty ? [] : [typed])).joined(separator: "\n")
+        }
+
+        /// Talk to Claude's sentence: alone in an empty box, else after what is there on a new line, and never twice.
+        mutating func add(_ words: String) {
+            let now = text
+            if now.contains(words) { return }
+            returned = []
+            typed = now.isEmpty ? words : "\(now)\n\(words)"
+        }
+
+        mutating func join(_ other: Draft) {
+            returned += other.returned
+            if typed.isEmpty { typed = other.typed } else if !other.typed.isEmpty { typed += "\n\(other.typed)" }
+        }
+    }
+
+    private struct Opening: Equatable {
+        /// What was asked for, and what it is now that the host has named the chat.
+        let origin: ChatTarget
+        var target: ChatTarget
+        var id: String?
+        var words = LibraryWords.chatChecking
+    }
+
+    private(set) var host: ChatHost = .off
+    private(set) var hostGone = false
+    private(set) var entries: [ChatEntry] = []
+    private(set) var shown: ChatTarget?
+    private(set) var phase: ChatPhase = .none
+    private(set) var ask: ChatAsk?
+    var quitting = false
+
+    /// The chat the host has open, the video it is about, whether a turn of it is under way, its background jobs, the `quiet` words.
+    private(set) var openID: String?
+    private var openVideo: String?
+    /// The video each chat opened here is about.
+    private var videos: [String: String] = [:]
+    private var turnOpen = false
+    private var openJobs: [String] = []
+    private var quietWords: String?
+    /// The host's words for a request it refused (a delete, a message, a read), shown until she sends, chooses or asks again.
+    private var notice: String?
+
+    private var opening: Opening?
+    /// What she chose while the host wasn't ready, another chat was opening or a reply was being stopped.
+    private var wanted: ChatTarget?
+    /// A Stop sent so that another chat can be opened.
+    private var leaving = false
+
+    private var threads: [String: Thread] = [:]
+    private var drafts: [ChatTarget: Draft] = [:]
+    private var reading: Set<String> = []
+    private var listAsked: Set<String> = []
+    private var count = 0
+
+    // MARK: What the views draw
+
+    private var shownID: String? {
+        if case .chat(let id)? = shown { return id }
+        return nil
+    }
+
+    var items: [ChatItem] { shownID.flatMap { threads[$0]?.items } ?? [] }
+    var older: Bool { shownID.flatMap { threads[$0]?.older } ?? false }
+    var draft: String { shown.flatMap { drafts[$0]?.text } ?? "" }
+    var jobs: [String] { shownID != nil && shownID == openID ? openJobs : [] }
+    var waitsForOpen: Bool { opening != nil }
+
+    /// Whether the chat the host has open is answering: a turn under way, or a message of hers not yet read.
+    var answering: Bool {
+        guard let id = openID else { return false }
+        return turnOpen || !(threads[id]?.held.isEmpty ?? true)
+    }
+
+    private var answeringShown: Bool { answering && shownID == openID }
+
+    private var hostEndedWords: String? {
+        if case .ended(let words) = host { return words }
+        return nil
+    }
+
+    /// Whether a card of the chat shown waits for her answer.
+    private var cardOpen: Bool {
+        items.contains { item in
+            if case .card(let card) = item.kind { return card.answers == nil && !card.gone }
+            return false
+        }
+    }
+
+    private var tooLong: Bool { draft.utf16.count > chatMostWords }
+
+    /// The one line above the box, by the plan's table; nil for none.
+    var line: String? {
+        if let words = hostEndedWords { return words }
+        switch phase {
+        case .opening(let words): return words
+        case .shut(let words): return words
+        case .old: return LibraryWords.chatBefore
+        case .none, .ready: break
+        }
+        if tooLong { return LibraryWords.chatTooLong }
+        if let notice { return notice }
+        if cardOpen { return nil }
+        if answeringShown { return quietWords ?? LibraryWords.chatAnswering }
+        return nil
+    }
+
+    /// Whether the line is under way, and so has the turning mark beside it.
+    var working: Bool {
+        guard hostEndedWords == nil else { return false }
+        if case .opening = phase { return true }
+        return answeringShown && !cardOpen
+    }
+
+    var boxOpen: Bool {
+        guard shown != nil, hostEndedWords == nil else { return false }
+        switch phase {
+        case .shut, .old: return false
+        case .none, .opening, .ready: return true
+        }
+    }
+
+    var canSend: Bool {
+        guard boxOpen, phase == .ready, host == .up, !quitting, let id = shownID, id == openID, let thread = threads[id],
+              thread.loaded || thread.readFailed else { return false }
+        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !tooLong
+    }
+
+    var canStop: Bool { host == .up && answeringShown }
+
+    var canDelete: Bool {
+        guard host == .up, !quitting, let id = shownID, entry(id) != nil else { return false }
+        return !(id == openID && answering)
+    }
+
+    // MARK: The host
+
+    mutating func started() {
+        host = .starting
+        hostGone = false
+        forgetHost()
+        if shown != nil && phase != .old { phase = .opening(LibraryWords.chatChecking) }
+    }
+
+    mutating func hostEnded(status: Int32) {
+        hostGone = true
+        forgetHost()
+        if !quitting, hostEndedWords == nil { host = .ended(LibraryWords.chatFailed) }
+    }
+
+    mutating func gaveUp() {
+        if host == .off { hostGone = true }
+        forgetHost()
+        if !quitting { host = .ended(LibraryWords.chatFailed) }
+    }
+
+    /// Nothing the host had open is open any more: her words held come back to their boxes, its cards go.
+    private mutating func forgetHost() {
+        giveBackAll()
+        for id in threads.keys { dropCards(id) }
+        openID = nil
+        openVideo = nil
+        turnOpen = false
+        openJobs = []
+        quietWords = nil
+        opening = nil
+        wanted = nil
+        leaving = false
+        reading = []
+    }
+
+    mutating func took(_ event: ChatEvent) -> [ChatRequest] {
+        var out = heard(event)
+        if leaving && !answering && opening == nil {
+            leaving = false
+            if let target = wanted {
+                wanted = nil
+                out += begin(target)
+            }
+        }
+        return out
+    }
+
+    private mutating func heard(_ event: ChatEvent) -> [ChatRequest] {
+        switch event {
+        case .ready(let chats):
+            host = .up
+            entries = chats
+            let target = wanted ?? shown
+            wanted = nil
+            return target.map { begin($0) } ?? []
+        case .chats(let chats):
+            entries = chats
+        case .checking(let id, let words):
+            guard opening != nil else { break }
+            forgetOpen()
+            opening?.id = id
+            opening?.words = words
+            named(id)
+            if shown == .chat(id) { phase = .opening(words) }
+        case .opened(let id, let video, let resumed):
+            guard opening != nil else { break }
+            opening?.id = id
+            named(id)
+            opening = nil
+            openID = id
+            openVideo = video
+            videos[id] = video
+            var thread = threads[id] ?? Thread()
+            thread.opens += 1
+            if !resumed { thread.loaded = true }
+            threads[id] = thread
+            var out: [ChatRequest] = []
+            if shown == .chat(id) { phase = .ready }
+            // A read that already failed is not asked again here: she can choose the chat again.
+            if resumed && !thread.loaded && !thread.readFailed && !reading.contains(id) {
+                reading.insert(id)
+                out.append(.read(id))
+            }
+            return out + next()
+        case .shut(let id, _, let words):
+            // The host names the chat it is opening before it says anything of it.
+            let wasOpening = opening?.id == id
+            if wasOpening {
+                named(id)
+                opening = nil
+            }
+            if id == openID { forgetOpen() }
+            giveBack(id)
+            dropCards(id)
+            if shown == .chat(id) { phase = .shut(words.isEmpty ? LibraryWords.chatFailed : words) }
+            return [.list] + (wasOpening ? next() : [])
+        case .turn(let id, let by, let words):
+            guard id == openID else { break }
+            turnOpen = true
+            quietWords = nil
+            if by == "job" { append(id, .note(words)) }
+        case .quiet(let id, let words):
+            if id == openID { quietWords = words }
+        case .message(let id, let message, let state):
+            return heardMessage(id, message, state)
+        case .text(let id, let block, let add):
+            if id == openID { quietWords = nil }
+            let item = blockID(id, block)
+            if let at = threads[id]?.items.firstIndex(where: { $0.id == item }), case .claude(let text)? = threads[id]?.items[at].kind {
+                threads[id]?.items[at].kind = .claude(text + add)
+            } else {
+                insert(id, ChatItem(id: item, kind: .claude(add)))
+            }
+        case .textWhole(let id, let block, let text):
+            if id == openID { quietWords = nil }
+            let item = blockID(id, block)
+            if let at = threads[id]?.items.firstIndex(where: { $0.id == item }) {
+                threads[id]?.items[at].kind = .claude(text)
+            } else {
+                insert(id, ChatItem(id: item, kind: .claude(text)))
+            }
+        case .textGone(let id, let block):
+            let item = blockID(id, block)
+            threads[id]?.items.removeAll { $0.id == item }
+        case .card(let id, let card, let questions):
+            if id == openID { quietWords = nil }
+            let opens = threads[id]?.opens ?? 0
+            insert(id, ChatItem(id: "\(opens):card:\(card)", kind: .card(ChatCard(card: card, questions: questions, answers: nil, gone: false))))
+        case .cardGone(let id, let card):
+            dropCards(id) { $0.card == card }
+        case .jobs(let id, let jobs):
+            if id == openID { openJobs = jobs }
+        case .turnEnd(let id, _, let words):
+            if id == openID {
+                turnOpen = false
+                quietWords = nil
+            }
+            dropCards(id)
+            if !words.isEmpty { append(id, .note(words)) }
+            return [.list]
+        case .history(let id, let messages, let more):
+            reading.remove(id)
+            var thread = threads[id] ?? Thread()
+            if thread.loaded { break }
+            let before = messages.enumerated().map { at, message in
+                ChatItem(id: "h\(at)", kind: message.by == "claude" ? .claude(message.text) : .hers(message.text, waits: false))
+            }
+            thread.items = before + thread.items
+            thread.loaded = true
+            thread.older = more
+            threads[id] = thread
+        case .deleted(let id):
+            if id == openID { forgetOpen() }
+            entries.removeAll { $0.id == id }
+            threads[id] = nil
+            drafts[.chat(id)] = nil
+            if shown == .chat(id) {
+                shown = nil
+                phase = .none
+            }
+        case .wrong(let asked, let id, _, let words):
+            return refused(asked, id, words)
+        case .ended(_, let words):
+            forgetHost()
+            if !quitting { host = .ended(words.isEmpty ? LibraryWords.chatFailed : words) }
+        }
+        return []
+    }
+
+    private mutating func heardMessage(_ id: String, _ message: String, _ state: String) -> [ChatRequest] {
+        guard var thread = threads[id], let at = thread.held.firstIndex(where: { $0.message == message }) else { return [] }
+        switch state {
+        case "next":
+            if let item = thread.items.firstIndex(where: { $0.id == message }), case .hers(let words, _) = thread.items[item].kind {
+                thread.items[item].kind = .hers(words, waits: true)
+            }
+            threads[id] = thread
+        case "read":
+            thread.held.remove(at: at)
+            if let item = thread.items.firstIndex(where: { $0.id == message }), case .hers(let words, _) = thread.items[item].kind {
+                thread.items[item].kind = .hers(words, waits: false)
+            }
+            threads[id] = thread
+            if id == openID { turnOpen = true }
+            if entry(id) == nil && !listAsked.contains(id) {
+                listAsked.insert(id)
+                return [.list]
+            }
+        case "dropped":
+            let held = thread.held.remove(at: at)
+            thread.items.removeAll { $0.id == message }
+            threads[id] = thread
+            drafts[.chat(id), default: Draft()].returned.append(held)
+        default:
+            break
+        }
+        return []
+    }
+
+    /// A request of the app's that the host did not do.
+    private mutating func refused(_ asked: String, _ id: String, _ words: String) -> [ChatRequest] {
+        switch asked {
+        case "open":
+            guard let was = opening else { return [] }
+            opening = nil
+            if shown == was.target || (was.id != nil && shown == was.id.map(ChatTarget.chat)) {
+                phase = .shut(words.isEmpty ? LibraryWords.chatFailed : words)
+            }
+            return next()
+        case "say":
+            giveBack(id)
+            if !words.isEmpty { notice = words }
+        case "read":
+            reading.remove(id)
+            if threads[id]?.loaded != true {
+                var thread = threads[id] ?? Thread()
+                thread.readFailed = true
+                threads[id] = thread
+            }
+            if !words.isEmpty { notice = words }
+        case "delete":
+            if !words.isEmpty { notice = words }
+        case "answer":
+            guard let at = threads[id]?.items.lastIndex(where: { item in
+                if case .card(let card) = item.kind { return card.answers != nil }
+                return false
+            }), case .card(var card)? = threads[id]?.items[at].kind else { return [] }
+            card.answers = nil
+            threads[id]?.items[at].kind = .card(card)
+        default:
+            break
+        }
+        return []
+    }
+
+    // MARK: Her acts
+
+    mutating func choose(_ target: ChatTarget, words: String?) -> [ChatRequest] {
+        ask = nil
+        notice = nil
+        let target = resolved(target)
+        if case .chat(let id) = target, let entry = entry(id), !entry.goes { return old(id, words) }
+        if case .chat(let id) = target, id == openID, opening == nil {
+            add(words, to: target)
+            shown = target
+            phase = .ready
+            wanted = nil
+            leaving = false
+            return []
+        }
+        if answering && !leaving {
+            ask = .leave(target, words: words)
+            return []
+        }
+        add(words, to: target)
+        return begin(target)
+    }
+
+    mutating func confirm() -> [ChatRequest] {
+        guard let asked = ask else { return [] }
+        ask = nil
+        switch asked {
+        case .delete(let id):
+            notice = nil
+            return [.delete(id)]
+        case .leave(let target, let words):
+            add(words, to: target)
+            guard answering, let id = openID else { return begin(target) }
+            leaving = true
+            wanted = target
+            shown = target
+            phase = .opening(LibraryWords.chatChecking)
+            return [.stop(id)]
+        }
+    }
+
+    mutating func cancelAsk() { ask = nil }
+
+    mutating func type(_ words: String) {
+        guard let shown else { return }
+        drafts[shown] = Draft(returned: [], typed: words)
+    }
+
+    mutating func send(message: String) -> [ChatRequest] {
+        guard canSend, let id = openID else { return [] }
+        let words = draft
+        count += 1
+        // Her own goes last, after those of hers already waiting.
+        threads[id, default: Thread()].items.append(ChatItem(id: message, kind: .hers(words, waits: false)))
+        threads[id]?.held.append(Held(message: message, words: words, order: count))
+        drafts[.chat(id)] = nil
+        notice = nil
+        return [.say(id: id, message: message, words: words)]
+    }
+
+    mutating func answer(_ card: String, _ answers: [ChatAnswer]) -> [ChatRequest] {
+        guard host == .up, let id = openID, id == shownID, let at = threads[id]?.items.lastIndex(where: { item in
+            if case .card(let held) = item.kind { return held.card == card && held.answers == nil && !held.gone }
+            return false
+        }), case .card(var held)? = threads[id]?.items[at].kind else { return [] }
+        held.answers = answers
+        threads[id]?.items[at].kind = .card(held)
+        return [.answer(id: id, card: card, answers: answers)]
+    }
+
+    mutating func stop() -> [ChatRequest] {
+        guard canStop, let id = openID else { return [] }
+        return [.stop(id)]
+    }
+
+    mutating func stopJobs() -> [ChatRequest] {
+        guard host == .up, let id = openID else { return [] }
+        return jobs.map { .stopJob(id: id, job: $0) }
+    }
+
+    mutating func askDelete(_ id: String) {
+        guard entry(id) != nil, !(id == openID && answering) else { return }
+        notice = nil
+        ask = .delete(id)
+    }
+
+    mutating func openAgain() -> [ChatRequest] {
+        guard let shown else { return [] }
+        notice = nil
+        return begin(shown)
+    }
+
+    // MARK: Helpers
+
+    private func entry(_ id: String) -> ChatEntry? { entries.first { $0.id == id } }
+
+    /// A video's chat and a new chat as they stand now: the video's newest that goes on, or the open one when it is the video's and
+    /// not yet listed; a new chat is the open one while that is about no video and nothing has been sent in it.
+    private func resolved(_ target: ChatTarget) -> ChatTarget {
+        // The one opening, chosen again.
+        if let opening, opening.origin == target, let id = opening.id { return .chat(id) }
+        // While another is opening the host is closing the open chat.
+        let openID = opening == nil ? self.openID : nil
+        switch target {
+        case .video(let video):
+            if let id = openID, openVideo == video, entry(id) == nil { return .chat(id) }
+            let newest = entries.filter { $0.video == video && $0.goes }.max { $0.last < $1.last }
+            return newest.map { .chat($0.id) } ?? target
+        case .new:
+            if let id = openID, openVideo == nil, entry(id) == nil, unspoken(id) { return .chat(id) }
+            return target
+        case .chat:
+            return target
+        }
+    }
+
+    /// Whether nothing of hers is in a chat's thread, so that the host keeps no record of it.
+    private func unspoken(_ id: String) -> Bool {
+        !(threads[id]?.items.contains { item in
+            if case .hers = item.kind { return true }
+            return false
+        } ?? false)
+    }
+
+    /// Talk to Claude's sentence into the box of `target`.
+    private mutating func add(_ words: String?, to target: ChatTarget) {
+        guard let words else { return }
+        drafts[target, default: Draft()].add(words)
+    }
+
+    /// A chat from before an update is shown and read, never opened, and the open one is left as it is.
+    private mutating func old(_ id: String, _ words: String?) -> [ChatRequest] {
+        add(words, to: .chat(id))
+        shown = .chat(id)
+        phase = .old
+        wanted = nil
+        leaving = false
+        guard host == .up, threads[id]?.loaded != true, !reading.contains(id) else { return [] }
+        reading.insert(id)
+        return [.read(id)]
+    }
+
+    /// Shows `target` and asks for it to be opened, now or once the host can.
+    private mutating func begin(_ asked: ChatTarget) -> [ChatRequest] {
+        var target = asked
+        // A chat nothing was said in is gone once the host has closed it: another of its kind is opened.
+        if case .chat(let id) = target, id != openID, id != opening?.id, entry(id) == nil, unspoken(id) {
+            target = videos[id].map(ChatTarget.video) ?? .new
+            move(asked, to: target)
+            if shown == asked { shown = target }
+        }
+        let resolved = resolved(target)
+        move(target, to: resolved)
+        if case .chat(let id) = resolved, let entry = entry(id), !entry.goes { return old(id, nil) }
+        shown = resolved
+        if case .chat(let id) = resolved, id == openID, opening == nil {
+            phase = .ready
+            wanted = nil
+            return []
+        }
+        guard host == .up, opening == nil, !(leaving && answering) else {
+            if let opening, opening.target == resolved || opening.id.map(ChatTarget.chat) == resolved {
+                wanted = nil
+                phase = .opening(opening.words)
+            } else {
+                wanted = resolved
+                phase = .opening(LibraryWords.chatChecking)
+            }
+            return []
+        }
+        var out: [ChatRequest] = []
+        var id: String?
+        if case .chat(let chat) = resolved {
+            id = chat
+            if threads[chat]?.loaded != true && !reading.contains(chat) && entry(chat) != nil {
+                reading.insert(chat)
+                threads[chat]?.readFailed = false
+                out.append(.read(chat))
+            }
+        }
+        opening = Opening(origin: resolved, target: resolved, id: id)
+        phase = .opening(LibraryWords.chatChecking)
+        return out + [.open(resolved)]
+    }
+
+    /// What was wanted while the last open was outstanding.
+    private mutating func next() -> [ChatRequest] {
+        guard !leaving, let target = wanted else { return [] }
+        wanted = nil
+        return begin(target)
+    }
+
+    /// The chat that was opening turns out to be `id`: what she typed for it moves there, and so does what is shown.
+    private mutating func named(_ id: String) {
+        guard let was = opening?.target else { return }
+        let chat = ChatTarget.chat(id)
+        move(was, to: chat)
+        if shown == was { shown = chat }
+        if wanted == was { wanted = nil }
+        opening?.target = chat
+    }
+
+    private mutating func move(_ from: ChatTarget, to: ChatTarget) {
+        guard from != to, let draft = drafts.removeValue(forKey: from) else { return }
+        drafts[to, default: Draft()].join(draft)
+    }
+
+    /// The host has ended the chat that was open, to open another or for good.
+    private mutating func forgetOpen() {
+        if let id = openID {
+            giveBack(id)
+            dropCards(id)
+            // Words typed into a chat nothing was said in, no longer shown, wait for the next one of its kind.
+            if shown != .chat(id), entry(id) == nil, unspoken(id) { move(.chat(id), to: videos[id].map(ChatTarget.video) ?? .new) }
+        }
+        openID = nil
+        openVideo = nil
+        turnOpen = false
+        openJobs = []
+        quietWords = nil
+    }
+
+    /// Every message of `id` still held goes back to its box, once, and out of the thread.
+    private mutating func giveBack(_ id: String) {
+        guard var thread = threads[id], !thread.held.isEmpty else { return }
+        let held = thread.held
+        thread.held = []
+        thread.items.removeAll { item in held.contains { $0.message == item.id } }
+        threads[id] = thread
+        drafts[.chat(id), default: Draft()].returned += held
+    }
+
+    private mutating func giveBackAll() {
+        for id in threads.keys { giveBack(id) }
+    }
+
+    /// Cards with no answer are gone, those `which` picks.
+    private mutating func dropCards(_ id: String, _ which: (ChatCard) -> Bool = { _ in true }) {
+        guard var thread = threads[id] else { return }
+        for at in thread.items.indices {
+            guard case .card(var card) = thread.items[at].kind, card.answers == nil, which(card) else { continue }
+            card.gone = true
+            thread.items[at].kind = .card(card)
+        }
+        threads[id] = thread
+    }
+
+    private func blockID(_ id: String, _ block: String) -> String { "\(threads[id]?.opens ?? 0):\(block)" }
+
+    /// A new item goes before her messages still waiting at the end.
+    private mutating func insert(_ id: String, _ item: ChatItem) {
+        var thread = threads[id] ?? Thread()
+        var at = thread.items.endIndex
+        while at > thread.items.startIndex, thread.held.contains(where: { $0.message == thread.items[at - 1].id }) { at -= 1 }
+        thread.items.insert(item, at: at)
+        threads[id] = thread
+    }
+
+    private mutating func append(_ id: String, _ kind: ChatItem.Kind) {
+        count += 1
+        insert(id, ChatItem(id: "n\(count)", kind: kind))
+    }
+}
+
+/// What VoiceOver is told of a change (W20): a new card's question, else a new line, else a new last note; else nothing.
+func chatSays(from old: ChatState, to new: ChatState) -> String? {
+    let known = Set(old.items.map(\.id))
+    for item in new.items.reversed() {
+        if case .card(let card) = item.kind, card.answers == nil, !card.gone, !known.contains(item.id), let first = card.questions.first {
+            return LibraryWords.asks(first.question)
+        }
+    }
+    if let line = new.line, line != old.line { return line }
+    if let last = new.items.last(where: { if case .note = $0.kind { return true }; return false }), !known.contains(last.id), case .note(let words) = last.kind {
+        return words
+    }
+    return nil
+}
