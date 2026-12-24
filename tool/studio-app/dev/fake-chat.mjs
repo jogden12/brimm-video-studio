@@ -89,6 +89,9 @@ let waiting = [];
 let jobs = [];
 let timers = [];
 let ending = false;
+/** How many blocks of Claude's words the open chat has had: the host names them b1, b2 and on, and starts again at the next open. */
+let blocks = 0;
+const nextBlock = () => `b${++blocks}`;
 
 const later = (ms, then) => timers.push(setTimeout(then, ms));
 const stopTimers = () => {
@@ -124,8 +127,9 @@ function turnEnd(code, words = "") {
 }
 
 /** Claude's words in pieces, `STEP` apart, as one block, then what comes after them. */
-function reply(block, pieces, then) {
+function reply(pieces, then) {
   const id = open.id;
+  const block = nextBlock();
   pieces.forEach((add, at) => later(STEP * (at + 1), () => say("text", { id, block, add })));
   later(STEP * (pieces.length + 1), () => {
     say("text-whole", { id, block, text: pieces.join("") });
@@ -158,17 +162,20 @@ function turn() {
   const id = open.id;
   switch (scenario) {
     case "format":
-      reply("b1", FORMAT, () => turnEnd("done"));
+      reply(FORMAT, () => turnEnd("done"));
       break;
     case "card":
     case "cards":
-      reply("b1", ["One thing to choose before I go on."], () => {
+      reply(["One thing to choose before I go on."], () => {
         card = `card-${randomUUID()}`;
         say("card", { id, card, questions: scenario === "card" ? QUESTIONS : TWO });
       });
       break;
     case "waiting":
-      PIECES.slice(0, 3).forEach((add, at) => later(STEP * (at + 1), () => say("text", { id, block: "b1", add })));
+    {
+      const block = nextBlock();
+      PIECES.slice(0, 3).forEach((add, at) => later(STEP * (at + 1), () => say("text", { id, block, add })));
+    }
       break;
     case "quiet":
       later(STEP, () => say("quiet", { id, words: WORDS.quiet }));
@@ -177,14 +184,14 @@ function turn() {
       later(STEP, () => turnEnd("limit", WORDS.limit));
       break;
     case "job":
-      reply("b1", PIECES.slice(0, 2), () => {
+      reply(PIECES.slice(0, 2), () => {
         turnEnd("done");
         jobs = ["job-1"];
         say("jobs", { id, jobs });
         later(1000, () => {
           answering = true;
           say("turn", { id, by: "job", words: WORDS.job });
-          reply("b1", ["The render finished: Spring offer is ready to watch."], () => {
+          reply(["The render finished: Spring offer is ready to watch."], () => {
             jobs = [];
             say("jobs", { id, jobs });
             turnEnd("done");
@@ -193,7 +200,7 @@ function turn() {
       });
       break;
     default:
-      reply("b1", PIECES, () => turnEnd("done"));
+      reply(PIECES, () => turnEnd("done"));
   }
 }
 
@@ -220,6 +227,7 @@ function closeOpen() {
   jobs = [];
   answering = false;
   open = null;
+  blocks = 0;
 }
 
 async function openChat({ id, video }) {
@@ -290,7 +298,7 @@ function answered({ id, card: asked, answers }) {
   if (!card || asked !== card || !Array.isArray(answers)) return wrong("answer", id, "request");
   card = null;
   keep("card", answers.map((answer) => answer.typed ?? answer.picked?.join(", ")).join(", "));
-  reply("b2", ["Good. ", "I'll do that now, ", "then show you the cut."], () => turnEnd("done"));
+  reply(["Good. ", "I'll do that now, ", "then show you the cut."], () => turnEnd("done"));
   return undefined;
 }
 

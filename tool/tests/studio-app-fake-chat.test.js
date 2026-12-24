@@ -58,8 +58,9 @@ function shapeOf(line) {
 }
 
 /** Starts the stand-in with `scenario`, sends it each of `requests` once the one before is answered or 1 s has passed, and closes
-    its stdin: its lines, its exit code, how long it took to end once closed, and what it left in its folder (the scenario aside). */
-async function talk(scenario, requests) {
+    its stdin, `linger` ms later: its lines, its exit code, how long it took to end once closed, and what it left in its folder (the
+    scenario aside). */
+async function talk(scenario, requests, linger = 0) {
   const temp = mkdtempSync(join(tmpdir(), "brimm-fake-chat-test-"));
   folders.push(temp);
   mkdirSync(join(temp, "brimm-fake-engine", "chat"), { recursive: true });
@@ -91,6 +92,7 @@ async function talk(scenario, requests) {
     while (Date.now() < till && !lines.slice(from).some((l) => (ANSWERS[line.do] ?? []).includes(l.event))) await wait(20);
     open = lines.slice(from).find((l) => l.event === "opened")?.id ?? open;
   }
+  await wait(linger);
   const closedAt = Date.now();
   child.stdin.end();
   const timer = setTimeout(() => child.kill("SIGKILL"), 10000);
@@ -185,6 +187,13 @@ describe("the stand-in chat host", () => {
     assert.deepEqual(lines.filter((l) => l.event === "wrong").map((l) => [l.do, l.code]), [["stop", "not-open"], ["open", "busy"]]);
     assert.deepEqual(lines.filter((l) => l.event === "message").map((l) => l.state), ["read", "next", "dropped"]);
     assert.equal(lines.filter((l) => l.event === "turn-end").at(-1).code, "stopped");
+  });
+
+  it("names each reply's block anew within one open chat, as the real host does", async () => {
+    const { lines } = await talk("job", [OPEN, SAY], 3000);
+    const blocks = lines.filter((l) => l.event === "text-whole").map((l) => l.block);
+    assert.equal(blocks.length, 2);
+    assert.equal(new Set(blocks).size, 2, `${blocks}`);
   });
 
   it("ends at once when its stdin closes, an opening that stays under way among what ends", async () => {
