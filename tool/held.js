@@ -269,6 +269,21 @@ export function chatHeld({ home, sessionId, transcriptPath, claude = null }) {
   return false;
 }
 
+/** When the chat `sessionId`, its transcript and claude as chatHeld takes them, was first shown a session's words, in milliseconds:
+    the earliest time of a mark that holds it (its id's, its claude's, or an untied mark's or a session after all's made at or after
+    its transcript's start). Null when nothing says when: a fork's, or what cannot be read. It keeps and holds nothing. */
+export function heldSince({ home, sessionId, transcriptPath, claude = null }) {
+  const state = isChat(sessionId) ? heldState(home) : null;
+  if (!state) return null;
+  const own = (mark) => mark.session === sessionId || (isObject(claude) && mark.claude !== null && mark.claude.pid === claude.pid && mark.claude.start === claude.start);
+  const found = state.marks.filter(own).map((mark) => Date.parse(mark.at));
+  if (state.times.length) {
+    const { start, unread } = scanTranscript({ home, sessionId, transcriptPath });
+    if (!unread && start !== null) found.push(...state.times.map((at) => Date.parse(at)).filter((at) => at >= Date.parse(start)));
+  }
+  return found.length ? Math.min(...found) : null;
+}
+
 /** A label as part of a file's name: each `/`, `:`, `\` and control character a space, leading dots and spaces dropped, 80
     characters at most, and "video" when nothing is left. */
 export function safeName(text) {

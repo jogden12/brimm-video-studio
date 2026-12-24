@@ -118,7 +118,11 @@ function mac(t, plan = {}) {
   t.after(async () => {
     for (const h of hosts) {
       h.stdin.end();
-      await h.exit;
+      // A host that does not end has failed its test already: it is not waited for without end.
+      await new Promise((done) => {
+        const timer = setTimeout(done, 30000);
+        void h.exit.then(() => (clearTimeout(timer), done()));
+      });
     }
     for (const { pid } of w.log().starts) if (running(pid)) process.kill(pid, "SIGKILL");
     rmSync(home, { recursive: true, force: true });
@@ -128,13 +132,15 @@ function mac(t, plan = {}) {
 }
 
 describe("the refusals", () => {
-  it("ends 2, saying nothing and reading nothing, under Claude, where that can't be told, and given an argument", async (t) => {
+  it("ends 2, saying nothing and reading nothing, under Claude, where that can't be told, and given an argument", { timeout: 30000 }, async (t) => {
     const w = mac(t);
     for (const given of [{ env: { CLAUDECODE: "1" } }, { deps: { ps: () => null } }, { deps: { ps: () => table([[process.pid, 2, "node"], [2, 1, "claude --print"]]) } }, { deps: { ps: () => `${String(process.pid).padStart(5)}     7 ${START} node\n` } }, { argv: ["x"] }, { env: { BRIMM_VIDEO_HOME: "relative" }, home: undefined }]) {
       const stdin = new PassThrough();
       const stdout = new PassThrough();
       let out = "";
       stdout.on("data", (chunk) => (out += chunk));
+      // Closed already: a host that did not refuse would end at once and fail here, where an open one would leave this waiting.
+      stdin.end();
       const code = await chatMain(given.argv ?? [], { ...("home" in given ? {} : { home: w.home }), env: { HOME: w.home, ...given.env }, stdin, stdout, deps: { pid: process.pid, ps: () => table(), first: [], brew: false, ...given.deps } });
       assert.deepEqual({ code, out, read: stdin.readableFlowing }, { code: 2, out: "", read: null }, JSON.stringify(given));
     }
@@ -229,7 +235,7 @@ const CHECKS = [
   ["an old version", (w) => w.plans({ version: "2.1.353" }), "old", CHAT_WORDS.old],
   ["a changed Studio", (w) => (w.dirty = " M tool/chat-host.js\n"), "build", CHAT_WORDS.shut],
   ["a self-test that fails now", (w) => w.plans({ asks: true, guard: "lets-through" }), "self-test", CHAT_WORDS.newVersion],
-  ["a kept failure", (w) => w.passed("2.1.354", "failed"), "self-test", CHAT_WORDS.newVersion],
+  ["a failure kept twice", (w) => (w.passed("2.1.354", "failed"), w.passed("2.1.354", "failed")), "self-test", CHAT_WORDS.newVersion],
   ["signed out", (w) => (w.passed(), w.plans({ auth: { loggedIn: false }, authCode: 1 })), "signed-out", CHAT_WORDS.signedOut],
   ["signed in another way", (w) => (w.passed(), w.plans({ auth: { loggedIn: true, authMethod: "apiKey" } })), "sign-in", CHAT_WORDS.shut],
   ["a table that can't be read", (w) => (w.passed(), (w.table = () => null)), "untold", CHAT_WORDS.shut],
@@ -247,7 +253,8 @@ const CHECKS = [
   }],
   ["a run record that can't be written", (w) => (w.passed(), mkdirSync(chatRunFile(w.home), { recursive: true })), "record", CHAT_WORDS.shut],
   ["a program that doesn't start", (w) => (w.passed(), w.plans({ life: 0 })), "start", CHAT_WORDS.shut],
-  ["no word from the lock's hook", (w) => (w.passed(), w.plans({ sessionStart: "none" })), "session-start", CHAT_WORDS.shut, (w) => (w.deps.limits = { ...SHORT, ready: 3000 })],
+  ["no word from the lock's hook", (w) => (w.passed(), w.plans({ sessionStart: "none" })), "time", CHAT_WORDS.shut, (w) => (w.deps.limits = { ...SHORT, ready: 3000 })],
+  ["a lock's hook that fails", (w) => (w.passed(), w.plans({ sessionStart: "failed" })), "session-start", CHAT_WORDS.shut, (w) => (w.deps.limits = { ...SHORT, ready: 3000 })],
   ["other settings in effect", (w) => (w.passed(), w.plans({ settings: "other" })), "settings", CHAT_WORDS.shut]
 ];
 
@@ -307,6 +314,36 @@ describe("the checks", () => {
     w.commit = "c".repeat(40);
     assert.equal((await h.open()).event, "opened");
     assert.equal(w.selfTests(), 3);
+  });
+
+  it("opens after one slow start of the self-test: a time-out is not kept", async (t) => {
+    const w = mac(t, { asks: true, sessionStart: "none" });
+    w.deps.limits = { ...SHORT, ready: 3000, selfTest: 30000 };
+    const h = w.host();
+    await h.ready;
+    assert.equal((await h.open()).code, "self-test");
+    w.plans({ asks: true });
+    assert.equal((await h.open()).event, "opened");
+    assert.equal(w.selfTests(), 2);
+  });
+
+  it("tries a version again after one failed self-test, and keeps two failures", async (t) => {
+    const w = mac(t, { asks: true, dies: "in-turn" });
+    const h = w.host();
+    await h.ready;
+    assert.equal((await h.open()).code, "self-test");
+    w.plans({ asks: true });
+    assert.equal((await h.open()).event, "opened", "one crash, then a normal run");
+    assert.equal(w.selfTests(), 2);
+    // Another version, so that the pass above says nothing of it.
+    w.plans({ asks: true, dies: "in-turn", version: "2.1.355" });
+    utimesSync(w.claude, new Date(1000), new Date(1000));
+    assert.equal((await h.open()).code, "self-test");
+    assert.equal((await h.open()).code, "self-test");
+    assert.equal(w.selfTests(), 4);
+    w.plans({ asks: true, version: "2.1.355" });
+    assert.equal((await h.open()).code, "self-test", "kept");
+    assert.equal(w.selfTests(), 4);
   });
 
   it("ends the chat that stops being right: a skill file changed, a report, a program that goes", async (t) => {
@@ -392,6 +429,77 @@ describe("the requests", () => {
     assert.equal(running(first), false);
   });
 
+  /** A host whose open chat has faulted on a line of its program's, which takes its time to go. */
+  const ending = async (t) => {
+    const w = mac(t, { deaf: ["SIGINT", "SIGTERM"], turns: [[{ say: ["a"] }, { raw: "not JSON" }, { hang: true }]] });
+    w.passed();
+    w.deps.limits = { ...SHORT, endInt: 1500, endTerm: 200 };
+    const h = w.host();
+    await h.ready;
+    const { id } = await h.open();
+    h.say(id);
+    await until(() => readFileSync(chatLogFile(w.home), "utf8").includes("end-sigint"), "the end to begin");
+    return { w, h, id };
+  };
+
+  it("answers an open of a chat that is being ended only once it has ended, with a new start", async (t) => {
+    const { w, h, id } = await ending(t);
+    const from = h.events.length;
+    h.send({ do: "open", id });
+    await until(() => h.events.slice(from).some((e) => e.event === "opened"), "opened");
+    const said = h.events.slice(from).filter((e) => ["shut", "opened"].includes(e.event)).map((e) => e.event);
+    assert.deepEqual(said, ["shut", "opened"]);
+    assert.equal(w.log().starts.length, 2);
+    assert.equal(w.alive(), true);
+    w.plans({});
+  });
+
+  it("answers words for a chat that is being ended only once it has said it is shut", async (t) => {
+    const { w, h, id } = await ending(t);
+    const from = h.events.length;
+    h.say(id, "too late");
+    await until(() => h.events.slice(from).some((e) => e.event === "wrong"), "the refusal");
+    assert.deepEqual(h.events.slice(from).filter((e) => ["shut", "wrong", "message"].includes(e.event)).map((e) => [e.event, e.code]), [["shut", "report"], ["wrong", "not-open"]]);
+    assert.equal(w.messages().length, 1);
+  });
+
+  it("takes no words while Studio is being updated, and says that", async (t) => {
+    const w = mac(t);
+    w.passed();
+    const h = w.host();
+    await h.ready;
+    const { id } = await h.open();
+    markUpdating({ home: w.home });
+    h.say(id);
+    const said = await h.next("wrong");
+    assert.deepEqual([said.do, said.id, said.code, said.words], ["say", id, "updating", UPDATING]);
+    assert.equal(w.messages().length, 0);
+    assert.equal(existsSync(chatsFile(w.home)), false);
+  });
+
+  it("opens no other chat while a background job runs in this one, and says why", async (t) => {
+    const w = mac(t, { turns: [[{ jobs: ["job-1"] }]] });
+    w.passed();
+    const h = w.host();
+    await h.ready;
+    const { id } = await h.open();
+    h.say(id);
+    await h.next("turn-end");
+    const first = w.log().pid;
+    for (const line of [{}, { video: "made-up.video_2" }]) {
+      const refused = await h.open(line);
+      assert.deepEqual([refused.event, refused.do, refused.code, refused.words], ["wrong", "open", "job", CHAT_WORDS.jobRunning], JSON.stringify(line));
+    }
+    assert.equal(running(first), true, "the job goes on");
+    assert.equal((await h.open({ id })).event, "opened", "the job's own chat");
+    h.send({ do: "stop-job", id, job: "job-1" });
+    await h.next("jobs");
+    const other = await h.open();
+    assert.equal(other.event, "opened");
+    assert.notEqual(other.id, id);
+    assert.equal(running(first), false);
+  });
+
   it("carries a card to her and her answer back, and a background job to stop", async (t) => {
     const w = mac(t, { turns: [[{ jobs: ["job-1"] }, { card: { questions: [{ question: "Q?", header: "H", options: [{ label: "A" }] }] } }]] });
     w.passed();
@@ -430,6 +538,211 @@ describe("the requests", () => {
   });
 });
 
+describe("Claude Code updating itself while a chat is being opened", () => {
+  /** Another file at the program's place, as an update leaves it: another version and another time. */
+  const update = (w, plan = {}, at = 1000) => {
+    w.plans({ ...plan, version: "2.1.355" });
+    utimesSync(w.claude, new Date(at), new Date(at));
+  };
+  /** Update the program while its sign-in is asked, once. */
+  const duringAuth = (w) => {
+    const short = w.run;
+    let done = false;
+    w.run = async (command, args, options) => {
+      const answer = await short(command, args, options);
+      if (args.includes("auth") && !done) {
+        done = true;
+        update(w);
+      }
+      return answer;
+    };
+  };
+
+  it("checks the new one before anything of hers reaches it, and shuts the chat when it doesn't pass", async (t) => {
+    const w = mac(t);
+    w.passed();
+    w.passed("2.1.355", "failed");
+    w.passed("2.1.355", "failed");
+    duringAuth(w);
+    const h = w.host();
+    await h.ready;
+    const answered = await h.open();
+    assert.deepEqual([answered.event, answered.code], ["shut", "self-test"]);
+    h.say(answered.id);
+    assert.equal((await h.next("wrong")).code, "not-open");
+    assert.equal(w.log().starts.length, 0);
+    assert.equal(w.messages().length, 0);
+    assert.deepEqual(w.folders(), []);
+  });
+
+  it("starts the checks over and opens with the new one when it passes", async (t) => {
+    const w = mac(t);
+    w.passed();
+    w.passed("2.1.355");
+    duringAuth(w);
+    const h = w.host();
+    await h.ready;
+    const { event, id } = await h.open();
+    assert.equal(event, "opened");
+    assert.equal(w.log().starts.length, 1);
+    assert.equal(w.log().versions, 2, "asked again");
+    assert.ok(readFileSync(chatLogFile(w.home), "utf8").includes(`opened chat=${id} claude=2.1.355`));
+  });
+
+  it("ends one started just as it changed, and starts again", async (t) => {
+    const w = mac(t);
+    w.passed();
+    w.passed("2.1.355");
+    let spawned = 0;
+    w.deps.spawn = (...given) => {
+      const child = spawn(...given);
+      if (!spawned++) update(w);
+      return child;
+    };
+    const h = w.host();
+    await h.ready;
+    assert.equal((await h.open()).event, "opened");
+    assert.equal(spawned, 2);
+    const [first, second] = w.log().starts;
+    await until(() => !running(first.pid), "the first to end");
+    assert.equal(running(second.pid), true);
+    assert.equal(w.messages().length, 0);
+    assert.equal(w.folders().length, 1);
+    assert.equal(JSON.parse(readFileSync(chatRunFile(w.home), "utf8")).claude.pid, second.pid);
+  });
+
+  it("gives up after three, and says it was just updated", async (t) => {
+    const w = mac(t);
+    w.passed();
+    w.passed("2.1.355");
+    let spawned = 0;
+    w.deps.spawn = (...given) => {
+      const child = spawn(...given);
+      update(w, {}, 1000 * ++spawned);
+      return child;
+    };
+    const h = w.host();
+    await h.ready;
+    const answered = await h.open();
+    assert.deepEqual([answered.event, answered.code, answered.words], ["shut", "changed", CHAT_WORDS.changed]);
+    assert.equal(spawned, 3);
+    await until(() => !w.alive(), "them to end");
+    assert.deepEqual(w.folders(), []);
+    assert.equal(existsSync(chatRunFile(w.home)), false);
+  });
+});
+
+describe("the app closing while a chat is being opened", () => {
+  /** What `promise` comes to, or "late" after `ms`. */
+  const within = (promise, ms) => new Promise((done) => {
+    const timer = setTimeout(done, ms, "late");
+    void promise.then((value) => (clearTimeout(timer), done(value)));
+  });
+
+  for (const [how, close] of [["closes its end", (h) => h.stdin.end()], ["says end", (h) => h.send({ do: "end" })], ["sends SIGTERM", (h) => h.signals.emit("SIGTERM")]]) {
+    it(`starts nothing more, and is gone within 15 s, when the app ${how} during codesign`, async (t) => {
+      const w = mac(t, { asks: true });
+      const h = w.host();
+      await h.ready;
+      let signing = 0;
+      const short = w.run;
+      // A codesign that takes far longer than the host may.
+      w.run = (command, args, options) => (command === "/usr/bin/codesign"
+        ? (signing++, new Promise((done) => setTimeout(done, 25000, { code: 0, stdout: "", outOfTime: false }).unref()))
+        : short(command, args, options));
+      h.send({ do: "open" });
+      await until(() => signing === 1, "codesign");
+      close(h);
+      assert.equal(await within(h.exit, 15000), 0);
+      assert.equal(w.log().starts.length, 0, "no self-test and no chat");
+      assert.deepEqual(h.events.filter((e) => ["opened", "shut"].includes(e.event)), []);
+      assert.deepEqual(h.events.at(-1), { chat: 1, event: "ended", code: "asked", words: "" });
+      assert.deepEqual(w.folders(), []);
+    });
+
+    it(`ends the program it is starting, and says nothing of it, when the app ${how} before it is ready`, async (t) => {
+      const w = mac(t, { sessionStart: "none" });
+      w.passed();
+      const h = w.host();
+      await h.ready;
+      h.send({ do: "open" });
+      await until(() => w.log().starts.length === 1, "the start");
+      close(h);
+      assert.equal(await within(h.exit, 15000), 0);
+      assert.equal(w.alive(), false);
+      assert.deepEqual(h.events.filter((e) => ["opened", "shut"].includes(e.event)), []);
+      assert.equal(h.events.at(-1).code, "asked");
+      assert.deepEqual(w.folders(), []);
+      assert.equal(existsSync(chatRunFile(w.home)), false);
+    });
+  }
+
+  it("reads end while a self-test runs, and keeps nothing of it", async (t) => {
+    const w = mac(t, { silent: true });
+    const h = w.host();
+    await h.ready;
+    h.send({ do: "open" });
+    await until(() => w.selfTests() === 1, "the self-test");
+    h.send({ do: "end" });
+    assert.equal(await within(h.exit, 15000), 0);
+    assert.equal(w.alive(), false);
+    assert.equal(h.events.some((e) => ["opened", "shut"].includes(e.event)), false);
+    assert.equal(existsSync(join(dirname(settingsFile(w.home)), "chat-claude.json")), false);
+  });
+
+  it("does what was asked before end", async (t) => {
+    const w = mac(t);
+    w.passed();
+    const h = w.host();
+    await h.ready;
+    const { id } = await h.open();
+    h.say(id);
+    await h.next("turn-end");
+    h.send({ do: "delete", id });
+    assert.equal(await h.end(), 0);
+    assert.ok(h.events.some((e) => e.event === "deleted"));
+    assert.equal(existsSync(transcriptOf(w.home, id, { env: { HOME: w.home } })), false);
+  });
+});
+
+describe("a line, or a throw, no one foresaw", () => {
+  it("shuts the chat on a line of the program's in a shape that can't be read, ends the program, and goes on", async (t) => {
+    const w = mac(t, { turns: [[{ line: { type: "control_response", response: { response: { cancelled: 5 } } } }, { hang: true }]] });
+    w.passed();
+    const h = w.host();
+    await h.ready;
+    const { id } = await h.open();
+    h.say(id);
+    assert.deepEqual(await h.next("shut"), { chat: 1, event: "shut", id, code: "report", words: CHAT_WORDS.shut });
+    await until(() => !w.alive(), "the program to end");
+    h.send({ do: "list" });
+    await h.next("chats");
+  });
+
+  for (const thrown of ["uncaughtException", "unhandledRejection"]) {
+    it(`ends Claude Code and says fault on an ${thrown}, its message kept nowhere`, async (t) => {
+      const w = mac(t, { turns: [[{ hang: true }]] });
+      w.passed();
+      const faults = new EventEmitter();
+      w.deps.faults = faults;
+      const h = w.host();
+      await h.ready;
+      const { id } = await h.open();
+      h.say(id);
+      await h.next("turn");
+      faults.emit(thrown, new Error("ZZSECRETZZ"));
+      assert.equal(await h.exit, 0);
+      assert.deepEqual(h.events.at(-1), { chat: 1, event: "ended", code: "fault", words: CHAT_WORDS.shut });
+      assert.equal(w.alive(), false);
+      assert.deepEqual(w.folders(), []);
+      const log = readFileSync(chatLogFile(w.home), "utf8");
+      assert.ok(log.includes(" fault\n"));
+      assert.equal(log.includes("ZZSECRETZZ"), false);
+      assert.equal(faults.listenerCount(thrown), 0);
+    });
+  }
+});
+
 describe("deleting, holding and ending", () => {
   it("deletes the open chat, ending it first", async (t) => {
     const w = mac(t);
@@ -449,29 +762,62 @@ describe("deleting, holding and ending", () => {
     assert.equal(existsSync(chatRunFile(w.home)), false);
   });
 
-  it("marks a chat that was shown a session's words, and deletes it the next day only once it has ended", async (t) => {
+  /** A host with a chat open that was marked, in its first reply, as shown a session's words; `w.later()` puts the clock two days
+      on. */
+  const marked = async (t, plan, limits = {}) => {
     let now = Date.now();
-    const w = mac(t, { turns: [[{ wait: 800 }]] });
+    const w = mac(t, plan);
     w.passed();
     w.deps.now = () => now;
-    w.deps.limits = { ...SHORT, sweep: 100 };
+    w.later = () => (now += 86400000 * 2);
+    w.deps.limits = { ...SHORT, ...limits };
     const h = w.host();
     await h.ready;
     const { id } = await h.open();
     h.say(id);
     await h.next("turn");
     markChat({ home: w.home, env: { CLAUDE_CODE_SESSION_ID: id }, table: new Map(), pid: 1 });
+    return { w, h, id, transcript: transcriptOf(w.home, id, { env: { HOME: w.home } }) };
+  };
+
+  it("closes and deletes a chat that was shown a session's words once its day is past, though it is open, saying why", async (t) => {
+    const { w, h, id, transcript } = await marked(t, { turns: [[{ wait: 800 }]] }, { sweep: 100 });
     await h.next("turn-end");
-    const { chats } = await h.next("chats");
-    assert.deepEqual(chats.map((c) => [c.id, c.held]), [[id, true]]);
-    now += 86400000 * 2;
-    await new Promise((done) => setTimeout(done, 400));
-    assert.equal(existsSync(transcriptOf(w.home, id, { env: { HOME: w.home } })), true, "never the open chat");
-    w.passed();
-    await h.open();
-    await until(() => !existsSync(transcriptOf(w.home, id, { env: { HOME: w.home } })), "the sweep");
-    h.send({ do: "list" });
+    // Marked at the reply's end, or by a sweep before it.
+    await until(() => h.events.some((e) => e.event === "chats" && e.chats.some((c) => c.id === id && c.held)), "the mark");
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(existsSync(transcript), true, "not on its own day");
+    w.later();
+    assert.deepEqual(await h.next("shut"), { chat: 1, event: "shut", id, code: "day-over", words: CHAT_WORDS.dayOver });
+    assert.deepEqual(await h.next("deleted"), { chat: 1, event: "deleted", id });
     assert.deepEqual((await h.next("chats")).chats, []);
+    assert.equal(existsSync(transcript), false);
+    assert.equal(w.alive(), false);
+    assert.deepEqual(w.folders(), []);
+    assert.equal(existsSync(chatRunFile(w.home)), false);
+  });
+
+  it("lets a reply under way end before it closes a chat whose day is past", async (t) => {
+    const { w, h, id, transcript } = await marked(t, { turns: [[{ wait: 1500 }, { say: ["done"] }]] }, { sweep: 100 });
+    w.later();
+    await new Promise((done) => setTimeout(done, 500));
+    assert.equal(existsSync(transcript), true);
+    assert.equal(w.alive(), true);
+    assert.equal((await h.next("turn-end")).code, "done");
+    assert.equal((await h.next("shut")).code, "day-over");
+    assert.equal((await h.next("deleted")).id, id);
+  });
+
+  it("takes no more words for, and does not open, a chat whose day is past", async (t) => {
+    const { w, h, id } = await marked(t, { turns: [[{ wait: 500 }]] });
+    await h.next("turn-end");
+    w.later();
+    h.say(id, "another");
+    const said = await h.next("wrong");
+    assert.deepEqual([said.do, said.code, said.words], ["say", "day-over", CHAT_WORDS.dayOver]);
+    const opened = await h.open({ id });
+    assert.deepEqual([opened.event, opened.code, opened.words], ["wrong", "day-over", CHAT_WORDS.dayOver]);
+    assert.equal(w.messages().length, 1);
   });
 
   it("says a chat whose Claude Code goes is held and no longer open", async (t) => {
@@ -486,6 +832,21 @@ describe("deleting, holding and ending", () => {
     await h.next("shut");
     const { chats } = await h.next("chats");
     assert.deepEqual(chats.map((c) => [c.id, c.held, c.open]), [[id, true, false]]);
+  });
+
+  it("closes a chat whose program never begins her words once she presses Stop, and another opens", async (t) => {
+    const w = mac(t, { silent: true });
+    w.passed();
+    w.deps.limits = { ...SHORT, stop: 500 };
+    const h = w.host();
+    await h.ready;
+    const { id } = await h.open();
+    h.say(id);
+    await until(() => w.messages().length === 1, "her words to arrive");
+    h.send({ do: "stop", id });
+    assert.deepEqual(await h.next("shut"), { chat: 1, event: "shut", id, code: "ended", words: CHAT_WORDS.ended });
+    w.plans({});
+    assert.equal((await h.open()).event, "opened");
   });
 
   it("is no longer answering once a Stop throws out words that were only waiting", async (t) => {
@@ -572,16 +933,60 @@ describe("deleting, holding and ending", () => {
     }
   });
 
-  it("removes only a run folder of its own kind", async (t) => {
+  for (const [whose, unread] of [["Claude Code's", (pid) => pid !== process.pid], ["its own", (pid) => pid === process.pid]]) {
+    it(`opens no chat when ${whose} start time can't be read, and leaves no record that would lock the chat`, async (t) => {
+      const w = mac(t);
+      w.passed();
+      let h = w.host({ deps: { startOf: (pid) => (unread(pid) ? null : startOf(pid)) } });
+      await h.ready;
+      const answered = await h.open();
+      assert.deepEqual([answered.event, answered.code, answered.words], ["shut", "record", CHAT_WORDS.shut]);
+      await until(() => !w.alive(), "the program to end");
+      assert.equal(existsSync(chatRunFile(w.home)), false);
+      assert.deepEqual(w.folders(), []);
+      await h.end();
+      h = w.host();
+      assert.equal((await h.ready).event, "ready");
+    });
+  }
+
+  it("removes only a run folder of its own kind: in Claude Code's temp folder, under a name of its own", async (t) => {
     const w = mac(t);
-    const keep = join(w.home, "keep");
-    mkdirSync(keep);
+    const shared = join(w.tmp, `claude-${process.getuid()}`);
+    mkdirSync(shared, { mode: 0o700 });
     mkdirSync(dirname(chatRunFile(w.home)), { recursive: true });
-    writeFileSync(chatRunFile(w.home), JSON.stringify({ version: 1, host: { pid: 1, start: "x" }, claude: { pid: 999999, start: "x" }, chat: randomUUID(), folder: keep, answering: false }));
-    const h = w.host();
-    await h.ready;
-    assert.equal(existsSync(keep), true);
-    await h.end();
+    // Right by name and wrong by place, then right by place and wrong by name.
+    for (const keep of [join(w.home, "cAAAAAA"), join(w.tmp, "cBBBBBB"), join(shared, "keep"), join(shared, "cCCCCCCC"), join(shared, "xDDDDDD")]) {
+      mkdirSync(keep);
+      writeFileSync(chatRunFile(w.home), JSON.stringify({ version: 1, host: { pid: 1, start: "x" }, claude: { pid: 999999, start: "x" }, chat: randomUUID(), folder: keep, answering: false }));
+      const h = w.host();
+      await h.ready;
+      assert.equal(existsSync(keep), true, keep);
+      assert.equal(existsSync(chatRunFile(w.home)), false);
+      await h.end();
+    }
+  });
+
+  it("says it ended on a fault, and keeps the record and the folder, when a program an earlier host left can't be ended", async (t) => {
+    const w = mac(t);
+    const folder = join(w.tmp, `claude-${process.getuid()}`, "cAAAAAA");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+    t.after(() => child.kill("SIGKILL"));
+    mkdirSync(dirname(chatRunFile(w.home)), { recursive: true });
+    const record = JSON.stringify({ version: 1, host: { pid: 1, start: "x" }, claude: { pid: child.pid, start: `start-${child.pid}` }, chat: randomUUID(), folder, answering: true });
+    writeFileSync(chatRunFile(w.home), record);
+    const signals = [];
+    // Signals that do nothing, as to a process that will not go.
+    const h = w.host({ raw: true, deps: { kill: (pid, signal) => signals.push(signal), limits: { ...SHORT, endInt: 100, endTerm: 100, endKill: 100, other: 800 } } });
+    // The first line is looked at, so that a host that went on to be ready fails here rather than being waited for.
+    await until(() => h.events.length, "a line");
+    assert.deepEqual(h.events[0], { chat: 1, event: "ended", code: "fault", words: CHAT_WORDS.shut });
+    assert.equal(await h.exit, 0);
+    assert.equal(h.events.length, 1);
+    assert.deepEqual(signals, ["SIGINT", "SIGTERM", "SIGKILL"]);
+    assert.equal(readFileSync(chatRunFile(w.home), "utf8"), record);
+    assert.equal(existsSync(folder), true);
   });
 
   for (const [what, spoil] of [["run record", (w) => writeFileSync(chatRunFile(w.home), "no")], ["chats file", (w) => writeFileSync(chatsFile(w.home), "no")]]) {

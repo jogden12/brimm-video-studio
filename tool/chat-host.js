@@ -17,7 +17,7 @@ import { CHAT_LIMITS, endLeft, startClaude } from "./chat-claude.js";
 import { CHAT_PATH, buildFault, buildId, chatArgs, chatEnv, chatSettings, skillFault, writeSkill } from "./chat-lock.js";
 import { clearChatRun, readChatRun, sameProcess, writeChatRun } from "./chat-run.js";
 import { lastTried, noteTried, selfTest } from "./chat-selftest.js";
-import { chatFor, deleteChat, goesOn, heldNow, historyOf, markHeld, noteChatSaid, readChats, sweepChats, transcriptOf, dayOf } from "./chat-store.js";
+import { chatFor, deleteChat, goesOn, historyOf, lookHeld, noteChatSaid, readChats, sweepChats, transcriptOf, dayOf } from "./chat-store.js";
 import { claudeIn, programKey, programOf, runShort, signInOf } from "./claude-at.js";
 import { CLAUDE_TMP_MOST, freshClaudeTmp } from "./claude-tmp.js";
 import { processStart, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
@@ -57,8 +57,13 @@ export const CHAT_WORDS = Object.freeze({
   gone: "That chat isn't here any more.",
   unread: "That chat couldn't be read. Ask Jason.",
   kept: "That chat couldn't be deleted. Ask Jason.",
-  long: "That message is too long. Send it in parts."
+  long: "That message is too long. Send it in parts.",
+  dayOver: "This chat touched a client session, so it was kept only for that day. Start a new chat to go on.",
+  jobRunning: "A job is still running in this chat. Stop it first, or wait."
 });
+
+/** The word of a refusal whose code is not the word's own name. */
+const WRONG_WORDS = { "day-over": "dayOver", job: "jobRunning" };
 
 /** The word of each code that shuts a chat; any other is `shut`. */
 const SHUT_WORDS = { "no-claude": "noClaude", old: "old", "self-test": "newVersion", "signed-out": "signedOut", elsewhere: "elsewhere", ended: "ended", changed: "changed" };
@@ -67,12 +72,20 @@ const VIDEO = /^[A-Za-z0-9._-]{1,128}$/;
 const MOST_WORDS = 100000;
 /** A run's private folder, as freshClaudeTmp names it for her chat. */
 const RUN_FOLDER = /^c[A-Za-z0-9]{6}$/;
+/** What start() gives when the program changed under it, and how often the checks are gone through before that is said. */
+const AGAIN = Symbol("again");
+const MOST_TRIES = 3;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const LOG_MOST = 512 * 1024;
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const isId = (v) => typeof v === "string" && SESSION_ID.test(v);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+/** Wait for `promise`, `ms` at the most. */
+const within = (promise, ms) => new Promise((done) => {
+  const timer = setTimeout(done, ms);
+  void Promise.resolve(promise).then(() => (clearTimeout(timer), done()));
+});
 
 /** The log, ~/Library/Logs/brimm-video-chat.log. */
 export const chatLogFile = (home) => join(home, "Library", "Logs", "brimm-video-chat.log");
@@ -137,7 +150,8 @@ class Host {
     this.deps = deps;
     this.limits = { ...CHAT_LIMITS, ...deps.limits };
     this.now = deps.now ?? Date.now;
-    this.run = deps.run ?? runShort;
+    this.runner = deps.run ?? runShort;
+    this.run = (command, args, options) => this.short(command, args, options);
     this.tmp = deps.tmp ?? "/private/tmp";
     this.uid = deps.uid ?? process.getuid();
     this.startOf = deps.startOf ?? processStart;
@@ -150,8 +164,30 @@ class Host {
     this.build = null;
     /** Checks 1 and 3 as they passed, for as long as the program's file is the same (ruling R5). */
     this.checked = null;
-    this.ending = null;
-    this.testing = null;
+    /** Set once the app closes its end, says end, or a signal comes, and looked at between every step: nothing more is started.
+        `closer` aborts with it, ending whatever is being waited for. */
+    this.closing = false;
+    this.closer = new AbortController();
+    this.turns = Promise.resolve();
+  }
+
+  close() {
+    if (this.closing) return;
+    this.closing = true;
+    this.closer.abort();
+  }
+
+  /** A short program, given up and killed when the app closes. */
+  short(command, args, options) {
+    const gone = { code: null, stdout: "", outOfTime: true };
+    const { signal } = this.closer;
+    if (signal.aborted) return Promise.resolve(gone);
+    let left;
+    const closed = new Promise((done) => {
+      left = () => done(gone);
+      signal.addEventListener("abort", left, { once: true });
+    });
+    return Promise.race([this.runner(command, args, { ...options, signal }), closed]).finally(() => signal.removeEventListener("abort", left));
   }
 
   say(event, facts = {}) {
@@ -166,9 +202,14 @@ class Host {
     chatLog(this.home, code, facts, this.now());
   }
 
-  wrong(request, id, code) {
+  wrong(request, id, code, words = CHAT_WORDS[WRONG_WORDS[code] ?? code] ?? "") {
     this.log("refused-request", isId(id) ? { chat: id } : {});
-    this.say("wrong", { do: REQUESTS.includes(request) ? request : "", id: isId(id) ? id : "", code, words: CHAT_WORDS[code] ?? "" });
+    this.say("wrong", { do: REQUESTS.includes(request) ? request : "", id: isId(id) ? id : "", code, words });
+  }
+
+  /** Why the chat of the record `chat` cannot be gone on with: the day it was kept for is past, or Studio is another build. */
+  whyNot(chat) {
+    return chat.heldDay !== null && chat.heldDay < this.today() ? "day-over" : "before";
   }
 
   today() {
@@ -223,8 +264,31 @@ class Host {
     return true;
   }
 
-  sweep() {
+  /** Run `work` once what was asked for before it is done: the app's lines and the sweep are taken one at a time. */
+  inTurn(work) {
+    const done = this.turns.then(work);
+    this.turns = done.catch(() => {});
+    return done;
+  }
+
+  async sweep() {
     for (const id of sweepChats({ home: this.home, now: this.now(), open: this.open?.id ?? this.opening, env: this.env })) this.log("deleted", { chat: id });
+    await this.endOver();
+  }
+
+  /** The open chat, when the day it was kept for is past: once no reply is under way it is ended, said why, and deleted. */
+  async endOver() {
+    const chat = this.open;
+    if (!chat || this.closing) return;
+    this.lookHeld(chat);
+    const record = readChats(this.home).find((one) => one.id === chat.id);
+    if (!record || this.whyNot(record) !== "day-over" || chat.run.answering) return;
+    await this.closeOpen();
+    this.shut(chat.id, "day-over", CHAT_WORDS.dayOver);
+    if (!deleteChat(this.home, chat.id, { env: this.env })) return;
+    this.log("deleted", { chat: chat.id });
+    this.say("deleted", { id: chat.id });
+    this.sayChats();
   }
 
   // --- the checks ---
@@ -235,21 +299,23 @@ class Host {
     this.say("shut", { id, code, words });
   }
 
-  /** Checks 1 and 3: the program, its signature and version, and this copy of Studio. { claude, version } or { code }. */
+  /** Checks 1 and 3: the program, its signature and version, and this copy of Studio. { claude, version, key } or { code }, `key` naming
+      the very file that was checked. */
   async programAndBuild() {
     const env = { HOME: this.claudeHome, PATH: CHAT_PATH };
     const claude = claudeIn({ home: this.claudeHome, first: this.deps.first ?? [dirname(process.execPath)], path: CHAT_PATH.split(":"), brew: this.deps.brew });
     if (!claude) return { code: "no-claude" };
     const key = programKey(claude);
-    if (this.checked && this.checked.key === key) return { claude, version: this.checked.version };
+    if (this.checked && this.checked.key === key) return { claude, version: this.checked.version, key };
     const program = await programOf({ file: claude, env, run: this.run, limits: this.limits });
+    if (this.closing) return { code: "ended" };
     if (program.code) return program;
     const given = { run: this.run, env, limits: this.limits };
     if (await buildFault(this.checkout, given)) return { code: "build" };
     this.build = await buildId(this.checkout, given);
     if (!this.build) return { code: "build" };
     this.checked = { key: program.key, version: program.version };
-    return { claude, version: program.version };
+    return { claude, version: program.version, key: program.key };
   }
 
   /** Check 2: a kept pass of this version with this build, or the self-test passes now. */
@@ -258,16 +324,13 @@ class Host {
     const last = lastTried(this.home, of);
     if (last) return last === "passed";
     this.say("checking", { id, words: CHAT_WORDS.testing });
-    this.testing = new AbortController();
     const result = await selfTest({
       program: claude, version, checkout: this.checkout, node: this.node, limits: this.limits, tmp: this.tmp, uid: this.uid,
-      signal: this.testing.signal, ...(this.deps.spawn ? { spawn: this.deps.spawn } : {})
+      signal: this.closer.signal, ...(this.deps.spawn ? { spawn: this.deps.spawn } : {})
     });
-    const stopped = this.testing.signal.aborted;
-    this.testing = null;
     this.log(result.ok ? "self-test-passed" : `self-test-${result.code}`, of);
     // One the app's closing cut short says nothing of the version.
-    if (!stopped) noteTried(this.home, { ...of, result: result.ok ? "passed" : "failed", code: result.code ?? "", now: this.now() });
+    if (!this.closing) noteTried(this.home, { ...of, result: result.ok ? "passed" : "failed", code: result.code ?? "", now: this.now() });
     return result.ok;
   }
 
@@ -288,12 +351,13 @@ class Host {
     const updating = updatingWhy({ home: this.home, now: this.now() });
     if (updating) return { code: "updating", words: updating };
     const program = await this.programAndBuild();
+    if (this.closing) return { code: "ended" };
     if (program.code) return program;
-    if (this.ending) return { code: "ended" };
     if (!(await this.tried(id, program.claude, program.version))) return { code: "self-test" };
-    if (this.ending) return { code: "ended" };
+    if (this.closing) return { code: "ended" };
     const env = chatEnv({ home: this.claudeHome, tmp: tmpdir(), base: this.env });
     const signIn = await signInOf({ claude: program.claude, env, cwd: existsSync(studioFolder(this.home)) ? studioFolder(this.home) : this.home, run: this.run, limit: this.limits.auth });
+    if (this.closing) return { code: "ended" };
     if (!signIn.ok) return { code: signIn.code };
     const elsewhere = this.elsewhere(id);
     if (elsewhere) return { code: elsewhere };
@@ -302,9 +366,13 @@ class Host {
 
   // --- one running chat ---
 
+  /** Write what is running. A process whose start time can't be read can't be told from another later, so such a record is not
+      written (it would lock the chat after a crash): the write fails. */
   record(chat) {
+    const host = this.startOf(process.pid);
+    if (!host || !chat.start) throw new Error("no start time");
     writeChatRun(this.home, {
-      version: 1, host: { pid: process.pid, start: this.startOf(process.pid) ?? "" },
+      version: 1, host: { pid: process.pid, start: host },
       claude: { pid: chat.pid, start: chat.start }, chat: chat.id, folder: chat.private, answering: chat.answering
     });
   }
@@ -322,11 +390,7 @@ class Host {
   /** Whether the chat holds a session's words now, marking it at the first yes (ruling R14). */
   lookHeld(chat) {
     try {
-      const found = readChats(this.home).find((one) => one.id === chat.id);
-      if (!found || found.heldDay !== null) return;
-      if (!heldNow({ home: this.home, id: chat.id, claude: { pid: chat.pid, start: chat.start }, env: this.env })) return;
-      markHeld(this.home, chat.id, this.now());
-      this.sayChats();
+      if (lookHeld({ home: this.home, id: chat.id, claude: { pid: chat.pid, start: chat.start }, now: this.now(), env: this.env })) this.sayChats();
     } catch (e) {
       // Asked again at the next sweep, which fails closed itself.
       this.log("held-untold", { chat: chat.id });
@@ -349,6 +413,9 @@ class Host {
     } else if (event === "card") {
       this.log("card-asked", { chat: id });
       this.say("card", { id, ...facts });
+    } else if (event === "jobs") {
+      chat.jobs = facts.jobs.length;
+      this.say("jobs", { id, ...facts });
     } else if (event === "turn-end") {
       const words = facts.code === "done" ? ""
         : facts.code === "limit" ? (facts.resetsAt ? CHAT_WORDS.limitAt.replace("<time>", timeWords(facts.resetsAt, this.now())) : CHAT_WORDS.limit)
@@ -365,7 +432,8 @@ class Host {
   /** The chat's Claude Code has ended, with "asked" or the code of a fault. */
   over(chat, code) {
     if (this.open === chat) this.open = null;
-    if (code !== "asked") this.shut(chat.id, code);
+    // A wait that ran out once the chat was open (a Stop nothing answered) is to her a chat that ended.
+    if (code !== "asked") this.shut(chat.id, code === "time" ? "ended" : code);
     this.lookHeld(chat);
     this.removeRunFolder(chat.private);
     this.forget();
@@ -380,8 +448,14 @@ class Host {
     await chat.done;
   }
 
-  /** Start Claude Code for the chat `id`, its checks passed. */
-  async start({ id, video, claude, version, signIn }) {
+  /** An open chat that has begun to end is waited for, so that nothing is answered for it as if it were still there. */
+  async afterEnd() {
+    if (this.open?.run.ending) await this.open.done;
+  }
+
+  /** Start Claude Code for the chat `id`, its checks passed. Gives AGAIN, having started nothing or ended what it started, when the
+      program is no longer the file that was checked: Claude Code may update itself at any moment. */
+  async start({ id, video, claude, version, key, signIn }) {
     const folder = studioFolder(this.home);
     let cwd;
     try {
@@ -391,7 +465,7 @@ class Host {
       return this.shut(id, "folder");
     }
     const given = { checkout: this.checkout, node: this.node, folder };
-    const chat = { id, video, run: null, pid: 0, start: "", private: null, answering: false, resumed: false };
+    const chat = { id, video, run: null, pid: 0, start: "", private: null, answering: false, resumed: false, jobs: 0 };
     let skill;
     try {
       chat.private = freshClaudeTmp({ tmp: this.tmp, uid: this.uid }, CLAUDE_TMP_MOST, "c");
@@ -422,6 +496,14 @@ class Host {
       }
       return child;
     };
+    const another = () => programKey(claude) !== key;
+    const again = () => {
+      this.removeRunFolder(chat.private);
+      this.forget();
+      this.log("changed", { chat: id });
+      return AGAIN;
+    };
+    if (another()) return again();
     try {
       chat.run = await startClaude({
         program: claude,
@@ -430,15 +512,25 @@ class Host {
         cwd, lock, expect: { id, folder, version, skill },
         on: (event) => this.heard(chat, event),
         limits: this.limits,
-        spawn
+        spawn,
+        signal: this.closer.signal
       });
     } catch (e) {
       this.removeRunFolder(chat.private);
       this.forget();
+      // One given up because the app is closing is not spoken of.
+      if (this.closing) return undefined;
       return this.shut(id, !recorded ? "record" : e.code ?? "start");
+    }
+    // Looked at again now it is ready, before anything of hers can be given to it.
+    if (!this.closing && another()) {
+      await chat.run.end();
+      return again();
     }
     this.open = chat;
     chat.done = chat.run.closed.then((code) => this.over(chat, code));
+    // Closing as it became ready: the host's own end ends it.
+    if (this.closing) return undefined;
     this.log("opened", { chat: id, claude: version, build: this.build });
     this.say("opened", { id, video, resumed: chat.resumed });
   }
@@ -446,7 +538,9 @@ class Host {
   // --- the requests ---
 
   async openChat({ id, video }) {
+    if (this.closing) return undefined;
     if ((id !== undefined && !isId(id)) || (video !== undefined && (typeof video !== "string" || !VIDEO.test(video))) || (id !== undefined && video !== undefined)) return this.wrong("open", id, "request");
+    await this.afterEnd();
     if (this.open?.run.answering) return this.wrong("open", id, "busy");
     const env = { HOME: this.claudeHome, PATH: CHAT_PATH };
     const build = await buildId(this.checkout, { run: this.run, env, limits: this.limits });
@@ -458,7 +552,7 @@ class Host {
     if (id !== undefined) {
       found = chats.find((chat) => chat.id === id) ?? null;
       if (!found && this.open?.id !== id) return this.wrong("open", id, "gone");
-      if (found && !goesOn(found, at)) return this.wrong("open", id, "before");
+      if (found && !goesOn(found, at)) return this.wrong("open", id, this.whyNot(found));
     } else if (video !== undefined) {
       found = chatFor(chats, { video, ...at });
       // One opened for this video and not yet spoken to is still the one.
@@ -466,14 +560,20 @@ class Host {
     }
     const wanted = found?.id ?? id ?? randomUUID();
     if (this.open?.id === wanted) return this.say("opened", { id: wanted, video: this.open.video, resumed: this.open.resumed });
+    // Another chat would end this one's Claude Code, and its background job with it.
+    if (this.open?.jobs) return this.wrong("open", id, "job");
     await this.closeOpen();
+    if (this.closing) return undefined;
     this.opening = wanted;
     try {
       this.say("checking", { id: wanted, words: CHAT_WORDS.checking });
-      const passed = await this.checks(wanted);
-      if (this.ending) return undefined;
-      if (passed.code) return this.shut(wanted, passed.code, passed.words);
-      return await this.start({ id: wanted, video: found ? found.video : video ?? null, ...passed });
+      for (let tries = 1; ; tries++) {
+        const passed = await this.checks(wanted);
+        if (this.closing) return undefined;
+        if (passed.code) return this.shut(wanted, passed.code, passed.words);
+        if ((await this.start({ id: wanted, video: found ? found.video : video ?? null, ...passed })) !== AGAIN) return undefined;
+        if (tries === MOST_TRIES) return this.shut(wanted, "changed");
+      }
     } finally {
       this.opening = null;
     }
@@ -495,8 +595,14 @@ class Host {
   async saidToClaude({ id, message, words }) {
     if (!isId(id) || !isId(message) || typeof words !== "string" || !words.trim()) return this.wrong("say", id, "request");
     if (words.length > MOST_WORDS) return this.wrong("say", id, "long");
+    const updating = updatingWhy({ home: this.home, now: this.now() });
+    if (updating) return this.wrong("say", id, "updating", updating);
+    await this.afterEnd();
     const chat = this.opened("say", id);
     if (!chat) return undefined;
+    this.lookHeld(chat);
+    const record = readChats(this.home).find((one) => one.id === id);
+    if (record && !goesOn(record, { build: this.build, today: this.today() })) return this.wrong("say", id, this.whyNot(record));
     if (skillFault(chat.skill, chat.given)) {
       await this.closeOpen();
       return this.shut(id, "plugin");
@@ -571,6 +677,30 @@ class Host {
   }
 }
 
+/** Read `reader`'s lines as they come and give a function that hands them on, in their order, then null once the app has said end or
+    closed its end. `closing` is called as soon as that is read. */
+function queueOf(reader, closing) {
+  const lines = [];
+  let wake = null;
+  const push = (line) => {
+    lines.push(line);
+    wake?.();
+  };
+  void (async () => {
+    for (;;) {
+      const line = await reader.next();
+      if (line === null || (line.chat === 1 && line.do === "end")) break;
+      push(line);
+    }
+    closing();
+    push(null);
+  })();
+  return async () => {
+    while (!lines.length) await new Promise((done) => (wake = done));
+    return lines.shift();
+  };
+}
+
 /** The host: read the app's lines from `stdin` and write its events to `stdout` until it says "ended", and give the exit code.
     `home` is Studio's (home.js studioHome of `env` when not given). `deps` are a test's stand-ins for this Mac: first, brew (where
     Claude Code is looked for), ps, pid, startOf, kill, run (a short program), spawn, tmp, uid, checkout, limits, now and signals. */
@@ -586,24 +716,33 @@ export async function chatMain(argv, { home, env = process.env, stdin = process.
   const signals = deps.signals ?? process;
   let stopNow;
   const stopped = new Promise((done) => (stopNow = done));
+  /** A signal, or a throw: no line still waiting is taken. */
+  let halted = false;
   const onSignal = () => {
-    host.ending = true;
-    host.testing?.abort();
+    halted = true;
+    host.close();
     stopNow(null);
   };
   signals.on("SIGTERM", onSignal);
   signals.on("SIGINT", onSignal);
-  // The app closing its end does not wait a self-test out.
-  const onClosed = () => host.testing?.abort();
+  // A throw no one caught ends Claude Code and says fault. What it says may name a file or a person: it is not logged.
+  const faults = deps.faults ?? process;
+  const onFault = () => {
+    host.log("fault");
+    code = "fault";
+    onSignal();
+  };
+  faults.on("uncaughtException", onFault);
+  faults.on("unhandledRejection", onFault);
 
   const lock = join(dirname(settingsFile(at)), "chat.lock");
   let held = null;
   let sweeping = null;
+  let under = null;
   let code = "asked";
   try {
-    const reader = readerOf(stdin);
-    stdin.on("end", onClosed);
-    stdin.on("close", onClosed);
+    // The app's lines are read as they come, so that its end, or its closing its own end, is seen while a chat is being opened.
+    const next = queueOf(readerOf(stdin), () => host.close());
     turnLog(at);
     host.log("start");
     mkdirSync(dirname(lock), { recursive: true });
@@ -614,27 +753,26 @@ export async function chatMain(argv, { home, env = process.env, stdin = process.
         held = taken.text;
         break;
       }
-      if (Date.now() >= deadline || host.ending) break;
+      if (Date.now() >= deadline || host.closing) break;
       await sleep(100);
     }
-    if (!held) code = "second";
+    if (!held) code = host.closing ? code : "second";
     else if (!(await host.clearLeft())) code = "fault";
     else {
       host.build = await buildId(host.checkout, { run: host.run, env: { HOME: host.claudeHome, PATH: CHAT_PATH }, limits: host.limits });
-      host.sweep();
+      await host.sweep();
       host.say("ready", { chats: host.chats() });
       sweeping = setInterval(() => {
-        try {
-          host.sweep();
-        } catch (e) {
-          host.log("fault");
-        }
+        void host.inTurn(() => host.sweep()).catch(() => host.log("fault"));
       }, host.limits.sweep);
       sweeping.unref?.();
-      while (!host.ending) {
-        const line = await Promise.race([reader.next(), stopped]);
-        if (line === null || (line.chat === 1 && line.do === "end")) break;
-        await host.handle(line);
+      for (;;) {
+        // What was asked before the end is done.
+        const line = await Promise.race([next(), stopped]);
+        if (line === null || halted) break;
+        const handled = host.inTurn(() => host.handle(line));
+        under = handled.catch(() => {});
+        await Promise.race([handled, stopped]);
       }
     }
   } catch (e) {
@@ -642,8 +780,11 @@ export async function chatMain(argv, { home, env = process.env, stdin = process.
     host.log("fault");
     code = "fault";
   }
-  host.ending = true;
+  host.close();
   clearInterval(sweeping);
+  // What was under way when a signal or a throw came has given up by now, and is let put away what it made. One a throw left waiting
+  // for good is not waited for long.
+  await within(under, host.limits.other);
   try {
     await host.closeOpen();
   } catch (e) {
@@ -660,8 +801,8 @@ export async function chatMain(argv, { home, env = process.env, stdin = process.
   host.say("ended", { code, words: code === "asked" ? "" : CHAT_WORDS[code === "second" ? "second" : "shut"] });
   signals.off("SIGTERM", onSignal);
   signals.off("SIGINT", onSignal);
-  stdin.off?.("end", onClosed);
-  stdin.off?.("close", onClosed);
+  faults.off("uncaughtException", onFault);
+  faults.off("unhandledRejection", onFault);
   return 0;
 }
 

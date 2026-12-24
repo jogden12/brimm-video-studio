@@ -29,7 +29,7 @@ const SCRIPT = [
   { text: "Made-up words that are stopped.", chunk: 4, hang: true }
 ];
 /** The code each fault of a run gives; any other gives the code of the step under way. */
-const FAULTS = { "card-source": "card", report: "report", changed: "report" };
+const FAULTS = { "card-source": "card", report: "report", changed: "report", time: "time" };
 
 /** The tool results the chat's own requests to `model` have carried. */
 const results = (model) => model.requests.filter((r) => r.kind === "main").flatMap((r) => r.body.messages ?? [])
@@ -80,7 +80,8 @@ async function steps({ program, version, checkout, node, limits, spawn, made, cl
       }
     });
   } catch (e) {
-    return ["session-start", "settings"].includes(e.code) ? e.code : "start";
+    held.differs = e.differs;
+    return ["session-start", "settings", "time"].includes(e.code) ? e.code : "start";
   }
   held.run = run;
   void run.closed.then((code) => {
@@ -105,7 +106,8 @@ async function steps({ program, version, checkout, node, limits, spawn, made, cl
   const card = await next("card", "turn-end");
   if (!card && FAULTS[ended]) return FAULTS[ended];
   const refused = results(model)[0];
-  if (refused?.is_error !== true || !textOf(refused).includes(REFUSED)) return "guard";
+  // The guard refused it, with its own words, and nothing was put to the host: a program that skips the hook asks the host instead.
+  if (run.refusals > 0 || refused?.is_error !== true || !textOf(refused).includes(REFUSED)) return "guard";
 
   // A card is answered by the host, and Claude is given the answer.
   if (card?.event !== "card" || run.answer(card.card, [{ picked: ["Two"] }]) !== "") return failed("card");
@@ -122,14 +124,16 @@ async function steps({ program, version, checkout, node, limits, spawn, made, cl
 
   // The end.
   await run.end();
-  return signals.includes("SIGKILL") ? "end" : "";
+  // One that had to be made to end ran out the waits for it to go by itself.
+  return signals.includes("SIGKILL") ? "time" : "";
 }
 
 /** Hold the Claude Code `program`, of version `version`, to her chat's lock, and give { ok: true } or { ok: false, code } with code
-    start, session-start, settings, guard, card, report, stop, end or time. It runs in a home of its own, and its temp files in a
+    start, session-start, settings, guard, card, report, stop or time, "time" being any wait that ran out. It runs in a home of its own, and its temp files in a
     folder of `tmp` and `uid` (claude-tmp.js), both removed at the end whatever happened. */
 export async function selfTest({ program, version, checkout, node, limits: given = {}, spawn = nodeSpawn, tmp = "/private/tmp", uid = process.getuid(), signal = null }) {
   const limits = { ...CHAT_LIMITS, ...given };
+  if (signal?.aborted) return { ok: false, code: "time" };
   let made = null;
   let claudeTmp = null;
   let model = null;
@@ -145,11 +149,10 @@ export async function selfTest({ program, version, checkout, node, limits: given
     // `signal` is the host's: the app closing does not wait the test out.
     const outOfTime = new Promise((done) => {
       timer = setTimeout(done, limits.selfTest, "time");
-      if (signal?.aborted) done("time");
       signal?.addEventListener("abort", () => done("time"), { once: true });
     });
     const code = await Promise.race([going, outOfTime]);
-    return code ? { ok: false, code } : { ok: true };
+    return code ? { ok: false, code, ...(held.differs ? { differs: held.differs } : {}) } : { ok: true };
   } catch (e) {
     return { ok: false, code: "start" };
   } finally {
@@ -167,6 +170,10 @@ export async function selfTest({ program, version, checkout, node, limits: given
   }
 }
 
+/** What the script says of a result: "passed", or "failed" with its code and, for the settings, which part differed in which keys
+    (never a value). */
+export const failureWords = (result) => (result.ok ? "passed\n" : [`failed: ${result.code}`, ...(result.differs ?? []).map((line) => `  ${line}`), ""].join("\n"));
+
 /** Where the results are kept, beside this Mac's settings. */
 export const chatTriedFile = (home) => join(dirname(chatRunFile(home)), "chat-claude.json");
 
@@ -180,8 +187,9 @@ function readTried(home) {
 }
 
 /** Keep how a try of the Claude Code version `claude` with Studio's build `build` went, `result` "passed" or "failed" with its
-    code: the newest ten, newest first. */
+    code: the newest ten, newest first. A try that ran out of time says nothing of the version, and is not kept. */
 export function noteTried(home, { claude, build, result, code = "", now = Date.now() }) {
+  if (result === "failed" && code === "time") return;
   const file = chatTriedFile(home);
   const tried = [{ claude, build, result, code, at: new Date(now).toISOString() }, ...readTried(home)].slice(0, 10);
   mkdirSync(dirname(file), { recursive: true });
@@ -190,12 +198,12 @@ export function noteTried(home, { claude, build, result, code = "", now = Date.n
   renameSync(temp, file);
 }
 
-/** How the newest try of this version with this build went: "passed", "failed" or null when none is kept. A try that ran out of time
-    or could not start says nothing of the version (ruling R7), so it is null and tried again. */
+/** What the tries of this version with this build say: "passed" when the newest passed, "failed" when the newest two both failed, and
+    null else (ruling R7): one unlucky run does not shut a good version out, so after one failure it is tried again. */
 export function lastTried(home, { claude, build }) {
-  const last = readTried(home).find((entry) => entry.claude === claude && entry.build === build);
-  if (!last || (last.result === "failed" && (last.code === "time" || last.code === "start"))) return null;
-  return last.result === "passed" || last.result === "failed" ? last.result : null;
+  const [last, before] = readTried(home).filter((entry) => entry.claude === claude && entry.build === build);
+  if (last?.result === "passed") return "passed";
+  return last?.result === "failed" && before?.result === "failed" ? "failed" : null;
 }
 
 if (isMain(import.meta.url)) {
@@ -205,6 +213,6 @@ if (isMain(import.meta.url)) {
   const program = claudeIn({ home, first: [dirname(process.execPath)], brew: true });
   const found = program ? await programOf({ file: program, env: { HOME: home, PATH: "/usr/bin:/bin" } }) : { code: "start" };
   const result = found.code ? { ok: false, code: found.code } : await selfTest({ program, version: found.version, checkout, node: process.execPath });
-  process.stdout.write(result.ok ? "passed\n" : `failed: ${result.code}\n`);
+  process.stdout.write(failureWords(result));
   process.exitCode = result.ok ? 0 : 1;
 }

@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { startModel } from "../chat-model.js";
-import { chatTriedFile, lastTried, noteTried, selfTest } from "../chat-selftest.js";
+import { chatTriedFile, failureWords, lastTried, noteTried, selfTest } from "../chat-selftest.js";
 import { chatRunFile } from "../chat-run.js";
 import { CHECKOUT, SHORT, running, standIn } from "./chat-world.js";
 
@@ -96,13 +96,21 @@ describe("the self-test", () => {
   });
 
   for (const [plan, code, limits] of [
-    [{ sessionStart: "none" }, "session-start", { ready: 3000 }],
+    [{ sessionStart: "none" }, "time", { ready: 3000 }],
+    [{ sessionStart: "failed" }, "session-start", { ready: 3000 }],
     [{ settings: "other" }, "settings"],
     [{ guard: "lets-through" }, "guard"],
+    // A program that puts a command to the host and not to the hook, though the host refuses it: the guard did not speak.
+    [{ guard: "asks-host" }, "guard"],
+    // And one that does both: the hook's words come back, and still a request reached the host.
+    [{ guard: "asks-host-too" }, "guard"],
     [{ source: "hook" }, "card"],
+    // A Claude Code that takes her answer and does not give it to Claude.
+    [{ answer: "lost" }, "card"],
     [{ init: { permissionMode: "auto" } }, "report"],
-    [{ stop: "ignored" }, "stop", { stop: 1000 }],
-    [{ deaf: ["SIGINT", "SIGTERM"] }, "end"],
+    // An inner wait that ran out says nothing of the version, whichever wait it was.
+    [{ stop: "ignored" }, "time", { stop: 1000 }],
+    [{ deaf: ["SIGINT", "SIGTERM"] }, "time"],
     [{ silent: true }, "time", { selfTest: 3000 }],
     [{ dies: "in-turn" }, "guard"],
     [{ missing: true }, "start"]
@@ -116,10 +124,29 @@ describe("the self-test", () => {
         return;
       }
       const { result, left } = await tried(plan, limits);
-      assert.deepEqual(result, { ok: false, code });
+      const { differs, ...said } = result;
+      assert.deepEqual(said, { ok: false, code });
       assert.deepEqual(left, GONE);
     });
   }
+
+  it("says which part of the settings differed and in which keys, never a value", async () => {
+    for (const [settings, lines] of [
+      ["other-effective", ["the settings in effect differ in: crossSessionInbound, madeUpKey (added)"]],
+      ["other-source", ["the chat's own source differs in: crossSessionInbound, madeUpKey (added)"]],
+      ["other", ["the chat's own source differs in: crossSessionInbound, madeUpKey (added)", "the settings in effect differ in: crossSessionInbound, madeUpKey (added)"]],
+      ["extra-source-after", ["the settings came from other sources than the chat's own"]],
+      ["errors", ["the program reported errors in the settings"]],
+      ["refused", ["the program gave no settings"]]
+    ]) {
+      const { result } = await tried({ settings });
+      const words = failureWords(result);
+      assert.equal(words, `failed: settings\n${lines.map((line) => `  ${line}\n`).join("")}`, settings);
+      for (const value of ["ZZVALUEZZ", "allow"]) assert.equal(words.includes(value), false, value);
+    }
+    assert.equal(failureWords({ ok: true }), "passed\n");
+    assert.equal(failureWords({ ok: false, code: "guard" }), "failed: guard\n");
+  });
 
   it("keeps nothing and prints nothing as a script given any argument", () => {
     const run = spawnSync(process.execPath, [join(CHECKOUT, "tool", "chat-selftest.js"), "x"], { encoding: "utf8", env: { HOME: "/nonexistent" } });
@@ -131,7 +158,7 @@ describe("the results kept", () => {
   const home = mkdtempSync(join(tmpdir(), "brimm-tried-"));
   const b13 = { claude: "2.1.355", build: "b13" };
 
-  it("says how the last try of a version and a build went, and nothing for another", (t) => {
+  it("says a version failed only after two tries in a row did, keeps no time-out, and says nothing for another", (t) => {
     t.after(() => rmSync(home, { recursive: true, force: true }));
     assert.equal(dirname(chatTriedFile(home)), dirname(chatRunFile(home)));
     assert.equal(lastTried(home, b13), null);
@@ -140,11 +167,20 @@ describe("the results kept", () => {
     assert.equal(lastTried(home, { claude: "2.1.355", build: "b14" }), null);
     assert.equal(lastTried(home, { claude: "2.1.356", build: "b13" }), null);
     noteTried(home, { ...b13, result: "failed", code: "guard" });
+    assert.equal(lastTried(home, b13), null, "one failure is tried again");
+    noteTried(home, { claude: "2.1.356", build: "b13", result: "failed", code: "guard" });
+    assert.equal(lastTried(home, b13), null, "another version's failure is not this one's second");
+    noteTried(home, { ...b13, result: "failed", code: "start" });
+    assert.equal(lastTried(home, b13), "failed", "two in a row");
+    noteTried(home, { ...b13, result: "passed" });
+    noteTried(home, { ...b13, result: "failed", code: "report" });
+    assert.equal(lastTried(home, b13), null, "a pass between them starts the count again");
+    // A time-out is never kept: it neither makes a failure nor breaks two in a row.
+    noteTried(home, { ...b13, result: "failed", code: "time" });
+    assert.equal(lastTried(home, b13), null);
+    noteTried(home, { ...b13, result: "failed", code: "card" });
     assert.equal(lastTried(home, b13), "failed");
-    for (const code of ["time", "start"]) {
-      noteTried(home, { ...b13, result: "failed", code });
-      assert.equal(lastTried(home, b13), null, code);
-    }
+    assert.equal(JSON.parse(readFileSync(chatTriedFile(home), "utf8")).tried.some((entry) => entry.code === "time"), false);
     for (let i = 0; i < 12; i += 1) noteTried(home, { claude: `2.1.${i}`, build: "b1", result: "passed" });
     const kept = JSON.parse(readFileSync(chatTriedFile(home), "utf8"));
     assert.equal(kept.version, 1);
