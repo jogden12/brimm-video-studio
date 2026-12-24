@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { updatingWhy } from "./busy.js";
 import { chainUp, processTable, readProcesses } from "./chain.js";
 import { CHAT_LIMITS, endLeft, startClaude } from "./chat-claude.js";
+import { CHAT_SHIPPED, MOVE_WORDS, noteChatFailed, noteGoodChat, oldChat } from "./chat-move.js";
 import { CHAT_PATH, buildFault, buildId, chatArgs, chatEnv, chatSettings, skillFault, writeSkill } from "./chat-lock.js";
 import { clearChatRun, readChatRun, sameProcess, writeChatRun } from "./chat-run.js";
 import { lastTried, noteTried, selfTest } from "./chat-selftest.js";
@@ -22,12 +23,13 @@ import { claudeIn, programKey, programOf, runShort, signInOf } from "./claude-at
 import { CLAUDE_TMP_MOST, freshClaudeTmp } from "./claude-tmp.js";
 import { processStart, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
 import { homeRefusal, programHome, studioHome } from "./home.js";
+import { buildOf, isInstalled } from "./build.js";
 import { isMain } from "./is-main.js";
 import { isRunning } from "./run.js";
 import { SESSION_ID } from "./scan.js";
-import { settingsFile } from "./settings.js";
+import { effectiveLock, keepsClaudeApp, readSettings, settingsFile } from "./settings.js";
 import { jsonLine, readerOf } from "./setup/protocol.js";
-import { studioFolder } from "./studio.js";
+import { studioFolder, writeHerSkill } from "./studio.js";
 import { underClaude } from "./under-claude.js";
 
 /** Every word she reads from the chat, besides the line busy.js says while Studio is being updated. */
@@ -61,6 +63,11 @@ export const CHAT_WORDS = Object.freeze({
   dayOver: "This chat touched a client session, so it was kept only for that day. Start a new chat to go on.",
   jobRunning: "A job is still running in this chat. Stop it first, or wait."
 });
+
+/** The codes of a `shut` that are no failure of the app chat (ruling M5): the chat open somewhere else, its Claude gone or updated, its
+    day over, and an update of Studio under way, which refuses the chat in the Claude app too. Any other is a failure, which holds the end
+    of that chat off (chat-move.js) and says so after its words. */
+const NO_FAILURE = new Set(["elsewhere", "ended", "changed", "day-over", "updating"]);
 
 /** The word of a refusal whose code is not the word's own name. */
 const WRONG_WORDS = { "day-over": "dayOver", job: "jobRunning" };
@@ -271,7 +278,31 @@ class Host {
     return done;
   }
 
+  /** Her folder's skill in the Claude app, as the two weeks of the move have it now (chat-move.js): the host is what runs when they end,
+      or when a failure of the app chat takes the end back. Only on an installed Mac whose app shows her chat, and never while an update
+      of Studio is under way. A write that fails is left for the next sweep. */
+  syncOld() {
+    try {
+      const build = this.deps.build ?? buildOf(this.checkout);
+      const shipped = this.deps.chatShipped ?? CHAT_SHIPPED;
+      if (!shipped || !isInstalled(build) || updatingWhy({ home: this.home, now: this.now() })) return;
+      const { settings } = readSettings(this.home);
+      if (!settings) return;
+      const { over } = oldChat(this.home, { installed: true, keep: keepsClaudeApp(settings), now: this.now(), shipped });
+      writeHerSkill(this.home, { checkout: settings.checkout, lock: effectiveLock(settings), moved: over });
+    } catch (e) {
+      this.log("old-kept");
+    }
+  }
+
+  /** The app chat could not answer: the chat in the Claude app is kept working until it answers well again. */
+  failed() {
+    noteChatFailed(this.home, this.now());
+    this.syncOld();
+  }
+
   async sweep() {
+    this.syncOld();
     for (const id of sweepChats({ home: this.home, now: this.now(), open: this.open?.id ?? this.opening, env: this.env })) this.log("deleted", { chat: id });
     await this.endOver();
   }
@@ -295,8 +326,10 @@ class Host {
 
   /** The chat was not opened, or has been closed: its Claude Code is not running. */
   shut(id, code, words = CHAT_WORDS[SHUT_WORDS[code] ?? "shut"]) {
+    const failure = !NO_FAILURE.has(code);
+    if (failure) this.failed();
     this.log(code, { chat: id });
-    this.say("shut", { id, code, words });
+    this.say("shut", { id, code, words: failure ? `${words} ${MOVE_WORDS.wayBack}` : words });
   }
 
   /** Checks 1 and 3: the program, its signature and version, and this copy of Studio. { claude, version, key } or { code }, `key` naming
@@ -417,9 +450,15 @@ class Host {
       chat.jobs = facts.jobs.length;
       this.say("jobs", { id, ...facts });
     } else if (event === "turn-end") {
+      // The first reply that ends well is what the two weeks of the move count from, and one that finds Claude signed out is a failure.
+      if (facts.code === "done") {
+        noteGoodChat(this.home, this.now());
+        this.syncOld();
+      } else if (facts.code === "signed-out") this.failed();
       const words = facts.code === "done" ? ""
         : facts.code === "limit" ? (facts.resetsAt ? CHAT_WORDS.limitAt.replace("<time>", timeWords(facts.resetsAt, this.now())) : CHAT_WORDS.limit)
-          : CHAT_WORDS[{ stopped: "stopped", "signed-out": "signedOut", offline: "offline" }[facts.code] ?? "failed"];
+          : facts.code === "signed-out" ? `${CHAT_WORDS.signedOut} ${MOVE_WORDS.wayBack}`
+            : CHAT_WORDS[{ stopped: "stopped", offline: "offline" }[facts.code] ?? "failed"];
       this.log(`turn-end-${facts.code}`, { chat: id });
       this.say("turn-end", { id, code: facts.code, words });
       this.answering(chat, chat.run?.answering ?? false);

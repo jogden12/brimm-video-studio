@@ -334,7 +334,7 @@ export function writeHerSkill(home, { checkout, lock = "strict", moved = false }
   try {
     if (readFileSync(target, "utf8") === text) return false;
   } catch (e) {
-    if (e.code !== "ENOENT") return false;
+    // One that cannot be read differs: writing it is what says why it cannot be.
   }
   return writeWhole(target, text);
 }

@@ -10,14 +10,17 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CHAT_ANSWERING, UPDATING, markUpdating } from "../busy.js";
+import { CHAT_ANSWERING, UPDATING, markUpdating, updatingFile } from "../busy.js";
 import { CHAT_WORDS, chatLog, chatLogFile, chatMain } from "../chat-host.js";
 import { chatRunFile } from "../chat-run.js";
 import { noteTried } from "../chat-selftest.js";
+import { MOVE_WORDS, moveFile, noteGoodChat } from "../chat-move.js";
 import { chatsFile, noteChatSaid, transcriptOf } from "../chat-store.js";
 import { runShort } from "../claude-at.js";
 import { markChat } from "../held.js";
-import { settingsFile } from "../settings.js";
+import { editMain } from "../edit.js";
+import { settingsFile, writeSettings } from "../settings.js";
+import { writeStudio } from "../studio.js";
 import { SHORT, running, standIn, until } from "./chat-world.js";
 
 const START = "Mon Oct 26 09:00:00 2026";
@@ -227,6 +230,13 @@ describe("a chat", () => {
   });
 });
 
+/** The codes of a `shut` that are no failure of the app chat (ruling M5; and an update under way, which shuts the old chat too). */
+const NO_FAILURE = ["elsewhere", "ended", "changed", "day-over", "updating"];
+/** The words of a `shut` as she reads them: a failure says the way back after them. */
+const shutWords = (code, words) => (NO_FAILURE.includes(code) ? words : `${words} ${MOVE_WORDS.wayBack}`);
+/** The failure chat-move.json holds: null when none stands. */
+const failedIn = (home) => JSON.parse(readFileSync(moveFile(home), "utf8")).failed;
+
 /** Each line of the plan's "The checks", in its order: how the Mac is spoilt, and the code and words it gives. */
 const CHECKS = [
   ["an update under way", (w) => markUpdating({ home: w.home }), "updating", UPDATING],
@@ -263,11 +273,13 @@ describe("the checks", () => {
     it(`shuts the chat on ${name}: ${code}`, async (t) => {
       const w = mac(t);
       atStart?.(w);
+      noteGoodChat(w.home, Date.now());
       const h = w.host();
       await h.ready;
       spoil(w);
       const answered = await h.open();
-      assert.deepEqual(answered, { chat: 1, event: "shut", id: answered.id, code, words });
+      assert.deepEqual(answered, { chat: 1, event: "shut", id: answered.id, code, words: shutWords(code, words) });
+      assert.equal(failedIn(w.home) !== null, !NO_FAILURE.includes(code), "whether the failure is noted");
       assert.equal(w.messages().length, 0);
       await until(() => !w.alive(), "the program to end");
       assert.deepEqual(w.folders(), []);
@@ -355,7 +367,7 @@ describe("the checks", () => {
     const run = JSON.parse(readFileSync(chatRunFile(w.home), "utf8"));
     writeFileSync(join(run.folder, "skill", "skills", "brimm-edit", "script.md"), "changed");
     h.say(id);
-    assert.deepEqual(await h.next("shut"), { chat: 1, event: "shut", id, code: "plugin", words: CHAT_WORDS.shut });
+    assert.deepEqual(await h.next("shut"), { chat: 1, event: "shut", id, code: "plugin", words: shutWords("plugin", CHAT_WORDS.shut) });
     assert.equal(w.messages().length, 0);
 
     ({ id } = await h.open());
@@ -713,7 +725,7 @@ describe("a line, or a throw, no one foresaw", () => {
     await h.ready;
     const { id } = await h.open();
     h.say(id);
-    assert.deepEqual(await h.next("shut"), { chat: 1, event: "shut", id, code: "report", words: CHAT_WORDS.shut });
+    assert.deepEqual(await h.next("shut"), { chat: 1, event: "shut", id, code: "report", words: shutWords("report", CHAT_WORDS.shut) });
     await until(() => !w.alive(), "the program to end");
     h.send({ do: "list" });
     await h.next("chats");
@@ -940,7 +952,7 @@ describe("deleting, holding and ending", () => {
       let h = w.host({ deps: { startOf: (pid) => (unread(pid) ? null : startOf(pid)) } });
       await h.ready;
       const answered = await h.open();
-      assert.deepEqual([answered.event, answered.code, answered.words], ["shut", "record", CHAT_WORDS.shut]);
+      assert.deepEqual([answered.event, answered.code, answered.words], ["shut", "record", shutWords("record", CHAT_WORDS.shut)]);
       await until(() => !w.alive(), "the program to end");
       assert.equal(existsSync(chatRunFile(w.home)), false);
       assert.deepEqual(w.folders(), []);
@@ -1055,5 +1067,166 @@ describe("what is private, and the words", () => {
     assert.deepEqual([...APPROVAL.chat].sort(), [...Object.values(CHAT_WORDS), CHAT_ANSWERING].sort());
     for (const line of APPROVAL.chat) if (line !== "Stopped.") assert.ok(APPROVAL.pending.includes(line), line);
     assert.equal(APPROVAL.pending.includes("Stopped."), false);
+  });
+});
+
+// The host keeps the day the two weeks of the move count from, and her folder's skill while it runs (chat-move.js; plan part 3 Task 3).
+describe("the move: the date, the failure and her folder's skill", () => {
+  const DAY = 86400000;
+  const INSTALLED = { mode: "installed", version: "1.8.0", build: 180, commit: COMMIT, short: "aaaaaaa", feed: "", channel: "stable", support: "", broken: false };
+  const NODE = process.execPath;
+  const SKILL = [".claude", "skills", "brimm-edit", "SKILL.md"];
+  const OTHERS = ["CLAUDE.md", ".claude/settings.json", ".claude/skills/brimm-edit/script.md", ".claude/skills/brimm-edit/prompts.md"];
+  const short = readFileSync(new URL("../studio/SKILL-moved.md", import.meta.url), "utf8");
+
+  /** A made-up Mac with her folder written and a clock of the test's, on an installed app that shows her chat unless `more` says so. */
+  function moving(t, plan = {}, more = {}) {
+    const w = mac(t, plan);
+    writeSettings(w.home, { machine: "Made-up", root: join(w.home, "BRIMM Video"), checkout: "/c" });
+    writeStudio(w.home, { checkout: "/c", node: NODE });
+    w.folder = join(w.home, "BRIMM Video Studio");
+    w.skill = () => readFileSync(join(w.folder, ...SKILL), "utf8");
+    w.today = w.skill();
+    w.others = () => OTHERS.map((name) => readFileSync(join(w.folder, name), "utf8"));
+    w.clock = new Date(2026, 11, 28, 15, 0).getTime();
+    w.pass = (days) => (w.clock += days * DAY);
+    w.deps = { now: () => w.clock, build: INSTALLED, chatShipped: true, limits: { ...SHORT, selfTest: 30000, other: 800, sweep: 100 }, ...more };
+    return w;
+  }
+  const began = (home) => JSON.parse(readFileSync(moveFile(home), "utf8")).began;
+  /** A turn that ends as `result` says. */
+  const ending = (result) => [{ result: { is_error: true, terminal_reason: "api_error", ...result } }];
+
+  /** The old chat's `episodes`, as her folder's Claude runs it. */
+  async function oldEpisodes(w) {
+    const said = [];
+    await editMain(["episodes"], { home: w.home, build: INSTALLED, chatShipped: true, now: () => w.clock, env: { CLAUDECODE: "1" }, cwd: w.folder, say: (line) => said.push(line) });
+    return said;
+  }
+
+  it("writes the date at the first reply that ends well, once, and at no other end", async (t) => {
+    const w = moving(t, { turns: [
+      ending({ api_error: "connection_failed" }),
+      [{ line: { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1798488000 } } }, { result: { is_error: true, terminal_reason: "api_error", api_error_status: 429 } }],
+      ending({}),
+      [{ wait: 20000 }],
+      [{ say: ["done"] }],
+      [{ say: ["done"] }]
+    ] });
+    w.passed();
+    const h = w.host();
+    await h.ready;
+    const { id } = await h.open();
+    for (const code of ["offline", "limit", "failed", "stopped", "done", "done"]) {
+      h.say(id);
+      if (code === "stopped") {
+        await h.next("turn");
+        h.send({ do: "stop", id });
+      }
+      assert.equal((await h.next("turn-end")).code, code);
+      assert.equal(existsSync(moveFile(w.home)), code === "done", code);
+      if (code === "done") break;
+    }
+    const held = readFileSync(moveFile(w.home), "utf8");
+    assert.equal(began(w.home), new Date(w.clock).toISOString());
+    w.pass(3);
+    h.say(id);
+    assert.equal((await h.next("turn-end")).code, "done");
+    assert.equal(readFileSync(moveFile(w.home), "utf8"), held);
+    assert.equal(w.skill(), w.today);
+  });
+
+  it("says the way back after a reply that finds Claude signed out, and notes the failure", async (t) => {
+    const w = moving(t, { turns: [ending({ api_error_status: 401 })] });
+    noteGoodChat(w.home, w.clock);
+    w.passed();
+    const h = w.host();
+    await h.ready;
+    const { id } = await h.open();
+    h.say(id);
+    const end = await h.next("turn-end");
+    assert.deepEqual([end.code, end.words], ["signed-out", `${CHAT_WORDS.signedOut} ${MOVE_WORDS.wayBack}`]);
+    assert.notEqual(failedIn(w.home), null);
+  });
+
+  it("writes the short skill at the sweep after the two weeks end, and nothing else of her folder", async (t) => {
+    const w = moving(t);
+    noteGoodChat(w.home, w.clock);
+    const h = w.host();
+    await h.ready;
+    const others = w.others();
+    assert.equal(w.skill(), w.today);
+    w.pass(14);
+    await until(() => w.skill() === short, "the short skill");
+    assert.deepEqual(w.others(), others);
+  });
+
+  it("opens the old chat again while the app chat fails, and ends it again at the next good reply", async (t) => {
+    const w = moving(t);
+    noteGoodChat(w.home, w.clock);
+    w.pass(20);
+    w.plans({ asks: true, guard: "lets-through" });
+    const h = w.host();
+    await h.ready;
+    assert.equal(w.skill(), short);
+    assert.deepEqual(await oldEpisodes(w), [MOVE_WORDS.moved]);
+    const answered = await h.open();
+    assert.deepEqual([answered.code, answered.words], ["self-test", `${CHAT_WORDS.newVersion} ${MOVE_WORDS.wayBack}`]);
+    assert.equal(w.skill(), w.today);
+    assert.ok(!(await oldEpisodes(w)).includes(MOVE_WORDS.moved));
+
+    // Claude Code updates itself to a version that passes.
+    w.plans({ version: "2.1.355" });
+    utimesSync(w.claude, new Date(1000), new Date(1000));
+    w.passed("2.1.355");
+    const again = await h.open();
+    assert.equal(again.event, "opened");
+    h.say(again.id);
+    assert.equal((await h.next("turn-end")).code, "done");
+    assert.equal(failedIn(w.home), null);
+    assert.equal(w.skill(), short);
+    assert.deepEqual(await oldEpisodes(w), [MOVE_WORDS.moved]);
+  });
+
+  it("writes the short skill as it starts, when the app was closed as the two weeks ended, the old chat refused all the same", async (t) => {
+    const w = moving(t);
+    noteGoodChat(w.home, w.clock);
+    w.pass(15);
+    assert.equal(w.skill(), w.today);
+    assert.deepEqual(await oldEpisodes(w), [MOVE_WORDS.moved]);
+    const h = w.host();
+    await h.ready;
+    assert.equal(w.skill(), short);
+  });
+
+  for (const [name, more] of [["a git checkout", { build: { mode: "dev" } }], ["an app that does not show her chat", { chatShipped: false }]]) {
+    it(`never writes her folder's skill on ${name}`, async (t) => {
+      const w = moving(t, {}, more);
+      noteGoodChat(w.home, w.clock);
+      w.pass(30);
+      writeFileSync(join(w.folder, ...SKILL), "made-up\n");
+      const h = w.host();
+      await h.ready;
+      await new Promise((done) => setTimeout(done, 300));
+      assert.equal(w.skill(), "made-up\n");
+    });
+  }
+
+  it("leaves her folder while an update is under way, and only logs a write that fails", async (t) => {
+    const w = moving(t);
+    noteGoodChat(w.home, w.clock);
+    const h = w.host();
+    await h.ready;
+    markUpdating({ home: w.home, now: w.clock + 14 * DAY });
+    w.pass(14);
+    await new Promise((done) => setTimeout(done, 400));
+    assert.equal(w.skill(), w.today);
+    // A folder where the skill goes cannot be written over.
+    rmSync(join(w.folder, ...SKILL));
+    mkdirSync(join(w.folder, ...SKILL));
+    rmSync(updatingFile(w.home), { force: true });
+    await until(() => readFileSync(chatLogFile(w.home), "utf8").includes(" old-kept"), "the log line");
+    h.send({ do: "list" });
+    await h.next("chats");
   });
 });
