@@ -135,8 +135,8 @@ struct LibrarySearchField: View {
         TextField(LibraryWords.find, text: $model.search)
             .font(LibraryFont.ui)
             .brandField()
-            // Narrower beside the switch, so that all fit at the window's smallest width.
-            .frame(width: model.chatOn ? 180 : 240)
+            // Narrower beside the switch, so that at the window's smallest width all fit and the switch stays in the middle.
+            .frame(width: model.chatOn ? 150 : 240)
             .foregroundColor(Brand.text)
             .tint(Brand.primary)
             .accessibilityLabel(LibraryWords.find)
@@ -318,7 +318,8 @@ final class LibraryKeys {
 /// sheet is up it is drawn alone into library-pictures/<files scenario>-sheet-<light|dark>.png; its button is never chosen. With
 /// chat/scenario, Chat is shown instead: the first chat listed is chosen (or Spring offer's video when none is), a made-up message is
 /// typed and sent to the stand-in host (twice for waiting), and the window is drawn into library-pictures/chat-<scenario>-<light|dark>.png;
-/// with chat/small, at 980 by 620, and the name ends -small. No card's button is pressed.
+/// with chat/small, at 980 by 620, and the name ends -small; with chat/hidden, with the list of chats hidden, and it ends -hidden.
+/// No card's button is pressed.
 final class LibraryPictures {
     private let window: NSWindow
     private let model: AppModel
@@ -332,9 +333,10 @@ final class LibraryPictures {
     private let choose: String?
     private let job: FilesJob?
     private let filesScenario: String
-    /// chat/scenario, nil when the chat's picture is not asked for; whether it is drawn small.
+    /// chat/scenario, nil when the chat's picture is not asked for; whether it is drawn small, and with the list of chats hidden.
     private let chatScenario: String?
     private let small: Bool
+    private let hidden: Bool
     private var asked = false
     private var watching: [AnyCancellable] = []
 
@@ -362,6 +364,7 @@ final class LibraryPictures {
         self.filesScenario = Self.plain(word(files, "scenario")) ?? "trash"
         self.chatScenario = Self.plain(word(talked, "scenario"))
         self.small = text(talked, "small") != nil
+        self.hidden = text(talked, "hidden") != nil
         NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
     }
 
@@ -412,6 +415,7 @@ final class LibraryPictures {
     private func drawChat(_ scenario: String) {
         if small { window.setContentSize(NSSize(width: 980, height: 620)) }
         model.show(.chat)
+        if hidden { model.chat.listHidden = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self else { return }
             let first = model.chat.state.entries.max { $0.last < $1.last }
@@ -424,7 +428,7 @@ final class LibraryPictures {
                         model.chat.send()
                     }
                 }
-                drawSoon(as: "chat-\(scenario)-\(appearance)\(small ? "-small" : "").png", after: 2.5)
+                drawSoon(as: "chat-\(scenario)-\(appearance)\(small ? "-small" : "")\(hidden ? "-hidden" : "").png", after: 2.5)
             }
         }
     }

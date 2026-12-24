@@ -1178,7 +1178,7 @@ describe("the window's code", () => {
     const literal = [...pictures.matchAll(/appendingPathComponent\("([^"\\]*)"\)/g)].map((m) => m[1]);
     assert.deepEqual([...new Set(literal)].sort(), ["add", "brimm-fake-engine", "chat", "files", "library", "library-pictures"]);
     const asked = [...pictures.matchAll(/\b(?:text|word)\((watched|added|files|talked), "([^"]*)"\)/g)].map((m) => `${m[1]}/${m[2]}`);
-    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "files/scenario", "talked/scenario", "talked/small", "watched/choose", "watched/job", "watched/picture", "watched/scenario"]);
+    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "files/scenario", "talked/hidden", "talked/scenario", "talked/small", "watched/choose", "watched/job", "watched/picture", "watched/scenario"]);
     // The chat's picture sends a made-up message to the stand-in, the only host a stand-in build holds; it never answers a card.
     assert.equal((pictures.match(/\.send\(\)/g) ?? []).length, 1);
     assert.doesNotMatch(pictures, /\.answer\(|\.askDelete\(|\.confirm\(/);
