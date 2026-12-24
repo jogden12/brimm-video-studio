@@ -6,7 +6,7 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { buildOf, isInstalled } from "./build.js";
 import { runShort } from "./claude-at.js";
-import { settingsOf, studioFiles } from "./studio.js";
+import { CHAT_MARK, settingsOf, studioFiles } from "./studio.js";
 
 /** The PATH her chat's Claude Code, and each command it runs, is given: the Mac's own folders and nothing else. */
 export const CHAT_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -47,7 +47,7 @@ export function chatArgs({ lock, skill, checkout, id, resume }) {
   return [
     "--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--include-hook-events",
     "--permission-prompt-tool", "stdio", "--setting-sources", "", "--settings", JSON.stringify(lock), "--strict-mcp-config", "--plugin-dir", skill,
-    "--append-system-prompt-file", join(checkout, "tool", "studio", "CLAUDE.md"), resume ? "--resume" : "--session-id", id
+    "--append-system-prompt-file", join(checkout, "tool", "studio", "CLAUDE-app.md"), resume ? "--resume" : "--session-id", id
   ];
 }
 
@@ -69,14 +69,16 @@ export function chatEnv({ home, tmp, base = process.env, signIn = {} }) {
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     DISABLE_AUTOUPDATER: "1",
+    // Every command the chat runs has it, which is how Studio knows its own chat from her old one (studio.js CHAT_MARK).
+    [CHAT_MARK]: "1",
     ...signIn
   };
 }
 
 /** The skill folder's files, by their paths in it, each with its bytes: the plugin's name, and her folder's three skill files as
-    the strict lock fills them. */
+    the strict lock fills them for her chat in the app (studio.js PLACE). */
 function skillFiles({ checkout, node, folder }) {
-  const hers = studioFiles({ checkout, node, folder });
+  const hers = studioFiles({ checkout, node, folder, place: "app" });
   const skills = ["SKILL.md", "script.md", "prompts.md"].map((name) => [join("skills", "brimm-edit", name), hers[`.claude/skills/brimm-edit/${name}`]]);
   return new Map([[join(".claude-plugin", "plugin.json"), '{"name":"studio","version":"1.0.0","description":"BRIMM Video Studio"}'], ...skills]);
 }

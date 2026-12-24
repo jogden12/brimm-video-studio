@@ -27,7 +27,7 @@ describe("the start line", () => {
 
   it("is --print first, with every guard said, and a new chat's own id", () => {
     assert.deepEqual(chatArgs(same), ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--include-hook-events",
-      "--permission-prompt-tool", "stdio", "--setting-sources", "", "--settings", '{"a":1}', "--strict-mcp-config", "--plugin-dir", "/s", "--append-system-prompt-file", "/co/tool/studio/CLAUDE.md", "--session-id", ID]);
+      "--permission-prompt-tool", "stdio", "--setting-sources", "", "--settings", '{"a":1}', "--strict-mcp-config", "--plugin-dir", "/s", "--append-system-prompt-file", "/co/tool/studio/CLAUDE-app.md", "--session-id", ID]);
   });
 
   it("goes on with a chat by --resume", () => {
@@ -36,7 +36,16 @@ describe("the start line", () => {
   });
 
   it("passes the rules file from Studio's folder, which needs no filling", () => {
-    assert.equal(readFileSync(join(TOOL, "studio", "CLAUDE.md"), "utf8").includes("{{"), false);
+    assert.equal(readFileSync(join(TOOL, "studio", "CLAUDE-app.md"), "utf8").includes("{{"), false);
+  });
+
+  it("is her folder's rules for the app but for two lines: where its pages open, and the rating line it has no button for", () => {
+    const rules = (name) => readFileSync(join(TOOL, "studio", name), "utf8");
+    const hers = rules("CLAUDE.md").split("\n").filter((line) => !line.startsWith("- When a client or group session comes up"));
+    const app = hers.map((line) => line.replace("Its storyboard and the guide are private pages in the side panel, never shared.", "Its storyboard and the guide open beside the chat, on this Mac only."));
+    assert.equal(rules("CLAUDE-app.md"), app.join("\n"));
+    assert.equal(hers.length, rules("CLAUDE.md").split("\n").length - 1, "the one line was there to take out");
+    assert.notDeepEqual(app, hers, "the sentence was there to change");
   });
 });
 
@@ -45,10 +54,10 @@ describe("the environment", () => {
   const env = () => chatEnv({ home: "/h", tmp: "/t", base });
 
   it("is built whole: nothing of the host's comes through but the Mac user's name", () => {
-    assert.deepEqual(Object.keys(env()).sort(), ["CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_DISABLE_FILE_MENTIONS", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_TMPDIR", "DISABLE_AUTOUPDATER", "HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER"]);
+    assert.deepEqual(Object.keys(env()).sort(), ["BRIMM_STUDIO_CHAT", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_DISABLE_FILE_MENTIONS", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_TMPDIR", "DISABLE_AUTOUPDATER", "HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER"]);
     assert.deepEqual(env(), {
       HOME: "/h", USER: "u", LOGNAME: "u", LANG: "en_US.UTF-8", SHELL: "/bin/zsh", TMPDIR: tmpdir(), PATH: "/usr/bin:/bin:/usr/sbin:/sbin", CLAUDE_CODE_TMPDIR: "/t",
-      CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1"
+      CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", BRIMM_STUDIO_CHAT: "1"
     });
     assert.equal(CHAT_PATH, "/usr/bin:/bin:/usr/sbin:/sbin");
   });
@@ -57,6 +66,10 @@ describe("the environment", () => {
     const bare = chatEnv({ home: "/h", tmp: "/t", base: {} });
     assert.equal(bare.USER, userInfo().username);
     assert.equal(bare.LOGNAME, userInfo().username);
+  });
+
+  it("marks the chat as the app's own, which the commands it runs hand on", () => {
+    assert.equal(chatEnv({ home: "/h", tmp: "/t", base: {} }).BRIMM_STUDIO_CHAT, "1");
   });
 
   it("takes what the way of signing in adds", () => {
@@ -123,12 +136,13 @@ describe("the skill folder made for a run", () => {
     return { ...w, at, given, skills: join(at, "skills", "brimm-edit") };
   };
 
-  it("holds the plugin's name and the three skill files as her folder has them, filled, readable by her alone", () => {
+  it("holds the plugin's name and the three skill files as the app's chat has them, filled, readable by her alone", () => {
     const m = made();
     try {
       assert.deepEqual(readdirSync(m.at).sort(), [".claude-plugin", "skills"]);
       assert.equal(readFileSync(join(m.at, ".claude-plugin", "plugin.json"), "utf8"), '{"name":"studio","version":"1.0.0","description":"BRIMM Video Studio"}');
-      const files = studioFiles(m.given);
+      const files = studioFiles({ ...m.given, place: "app" });
+      assert.notEqual(files[".claude/skills/brimm-edit/SKILL.md"], studioFiles(m.given)[".claude/skills/brimm-edit/SKILL.md"]);
       assert.deepEqual(readdirSync(m.skills).sort(), ["SKILL.md", "prompts.md", "script.md"]);
       for (const name of ["SKILL.md", "script.md", "prompts.md"]) {
         assert.equal(readFileSync(join(m.skills, name), "utf8"), files[`.claude/skills/brimm-edit/${name}`], name);

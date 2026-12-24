@@ -2,6 +2,9 @@
 // what it said is a rule of its own under "More on these rows", each rule starting with the row it belongs to, as `- "Make Reel 2": …`.
 // A test that pins a row's whole words reads the row and its rules together.
 
+import { readFileSync } from "node:fs";
+import { PLACE } from "../studio.js";
+
 /** The line of the skill that starts with these words, or undefined. */
 export const lineOf = (skill, start) => skill.split("\n").find((line) => line.startsWith(start));
 
@@ -28,3 +31,7 @@ export const rowWithRules = (skill, start) => {
   const row = lineOf(skill, start);
   return row === undefined ? undefined : withRules(skill, row);
 };
+
+/** A template of tool/studio/ as her folder in the Claude app has it: its keys (studio.js PLACE) filled for that place, the checkout's path
+    and node's left as they stand. */
+export const herWords = (name) => Object.entries(PLACE.claude).reduce((text, [key, value]) => text.split(`{{${key}}}`).join(value), readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8"));

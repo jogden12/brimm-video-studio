@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { studioFiles, writeStudio, openSettingsOf, lockBroken, workshopFolder, ALLOW_DEFAULT, ENVIRONMENT, APP_FLAGS, OPEN_LOCK_CLAUDE } from "../studio.js";
 import { bothSpellings, claudeDirName, gatedPlaces, readAllowed, realOf } from "../places.js";
 import { openWorld } from "./open-world.js";
+import { herWords } from "./skill-rows.js";
 
 describe("her folder's settings under the open lock", () => {
   let w;
@@ -177,7 +178,7 @@ describe("her folder's settings under the open lock", () => {
     // path and node's put in, and Pictures/.
     const files = studioFiles({ checkout: w.checkout, node: w.node, folder: w.folder, lock: "open", facts: w.facts });
     for (const [name, text] of Object.entries(files)) assert.equal(readFileSync(join(w.folder, name), "utf8"), text, name);
-    const template = (name) => readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8").split("{{CHECKOUT}}").join(w.checkout).split("{{NODE}}").join(w.node);
+    const template = (name) => herWords(name).split("{{CHECKOUT}}").join(w.checkout).split("{{NODE}}").join(w.node);
     assert.equal(files[".claude/skills/brimm-edit/SKILL.md"], template("SKILL-open.md"));
     assert.notEqual(files[".claude/skills/brimm-edit/SKILL.md"], studioFiles({ checkout: w.checkout, node: w.node, folder: w.folder })[".claude/skills/brimm-edit/SKILL.md"]);
     assert.ok(files[".claude/skills/brimm-edit/SKILL.md"].includes(`"${w.node}" "${w.checkout}/tool/edit.js"`));

@@ -12,7 +12,7 @@ Words with a `$`, a backtick, a backslash or a straight double quote go in singl
 ## At the start of each session
 
 Run `behind`. If it says "This folder's lock is changed on this Mac", tell her: "Something in this Claude folder's setup has changed; ask Jason before going on." Then stop: run nothing else, not even `episodes`, and show her nothing of what it says after that line. If it says "Jason has a newer BRIMM Video Studio", tell her: "Jason has a newer BRIMM Video Studio; ask him to update this Mac when it suits." If it says "BRIMM Video Studio was updated on this Mac", tell her that line as it is said, in one line.
-If it says "Her folder for Claude is out of date", tell her: "Your Claude folder needs an update from Jason; ask him when it suits." If a line starts "HyperFrames' brand kit" or says "so Studio uses" a copy of the design file, tell her that line as it is said. If a line says to open BRIMM Video Studio and choose Repair, tell her that line as it is said.
+If it says "Her folder for Claude is out of date", tell her: "Your Claude folder needs an update from Jason; ask him when it suits." If a line starts "HyperFrames' brand kit" or says "so Studio uses" a copy of the design file, tell her that line as it is said. If a line says to open BRIMM Video Studio and choose Repair, tell her that line as it is said.{{MOVE}}
 If it ends with a line about the import (node, her drop folder or Dropbox), tell her that line as it is said. Then run `episodes`, and show the card below for each video waiting for her answer.
 
 If `behind` says Claude Code has not trusted this folder yet, tell her: "Open this folder again in the Claude app and choose to trust it, then start a new chat." Then stop: run nothing else, not even `episodes`, whatever the paragraph above says to run next, since Claude Code ignores this folder's allow rules until it is trusted.
@@ -82,7 +82,7 @@ When she says "I have a new video", or says "What's next?", "Where was I?" or "G
 - "That one is all done" / "Forget that one": tell her the guide will no longer bring it up, then ask on one `AskUserQuestion`: "Stop guiding <video>?": "Yes", "No". Only on "Yes", `guide "<video>" finished`; if it says a step must be done first, say that step.
 - Claude cannot see or press anything in BRIMM Ops: take her word for each step, and never note a step she has not said is done.
 - If it says this Mac isn't set up for the guide yet, tell her so, and to ask Jason; then go on as the rest of this skill says.
-- If `episodes` or the guide says this Mac does not let BRIMM Video Studio look in her drop folder, tell her what it says, and that what she allows there is the app she talks to Claude in; then she asks again. A video she has dropped stays where it is, and she does not drop it again: say this in place of asking where she dropped it, and do not run `guide wait` again until she says she has allowed it.
+- If `episodes` or the guide says this Mac does not let BRIMM Video Studio look in her drop folder, tell her what it says, and that what she allows there is {{ALLOWED}}; then she asks again. A video she has dropped stays where it is, and she does not drop it again: say this in place of asking where she dropped it, and do not run `guide wait` again until she says she has allowed it.
 - If `behind`, `episodes` or the guide says the import cannot look in her drop folder or in Dropbox, or has not taken a video she dropped, tell her what it says, as it is said, with the switch it names. A video she has dropped stays where it is, and she does not drop it again.
 - "Look again" / "I allowed it": run `look`, and tell her its one line.
 
@@ -179,7 +179,7 @@ Each rule starts with the row it belongs to.
 
 ## A client or group session
 
-Once a session is marked, tell her: "Never rate, report or share a chat about a session: a thumbs rating or a report keeps the chat, whatever the settings say." Then ask her: "What do you want from it: its teachings (principles and Reel ideas), or the transcript only?"
+{{MARKED}} "What do you want from it: its teachings (principles and Reel ideas), or the transcript only?"
 
 Once a video is a session (by the card, a correction or "after all"), call it only by its label, or the name she gave it, and never repeat anything the chat holds of it (its file's name, its suggestions, its spellings). Never say a dialog is open once a command has returned, and never say the mark is cleared or the agreement noted unless edit.js says so after the dialog has closed.
 
@@ -215,26 +215,26 @@ A recording with Sallie on camera can go to Reel Kit after its card, beside the 
 | "Make a Reel Kit edit" (of the main video, or of Reel 2) | Ask her on one `AskUserQuestion`: "Hi-fi, lo-fi or showcase?", every time; never pick for her. Then `reelkit start "<episode>" main --mode hifi`, with reel 2 for main and lofi or showcase for hifi as she said. The rest, and the mode its kind of video leans to, is in the rules for this row, below. |
 | "How are the Reel Kit edits going?" | `reelkit status "<episode>"`: tell her each line, its time among them, always "about". What Reel Kit needs from her is in its own words: say it as printed, and that she drops it in the folder that opened in Finder, now or before. "Open the folder for it": `reelkit folder "<episode>" <edit>` |
 | "Show me the storyboard" | `reelkit storyboard "<episode>" <edit>`. The rest is in the rules for this row, below. |
-| "My notes are in" | Read the comments of the edit's page with ArtifactComments. The rest is in the rules for this row, below. |
-| "Looks good: render it" / "Looks good, render it" / "Go" | First do what "My notes are in" does. Then `reelkit go "<episode>" <edit>`: it is built, and then she's asked whether to render it. The rest is in the rules for this row, below. |
-| "Make the changes" | First do what "My notes are in" does. Then `reelkit revise "<episode>" <edit>`: its next storyboard, made from her notes |
+| "My notes are in" | {{NOTES}} |
+| "Looks good: render it" / "Looks good, render it" / "Go" | {{FIRST}} Then `reelkit go "<episode>" <edit>`: it is built, and then she's asked whether to render it. The rest is in the rules for this row, below. |
+| "Make the changes" | {{FIRST}} Then `reelkit revise "<episode>" <edit>`: its next storyboard, made from her notes |
 | "Carry on with the edit" / "Carry on" | `reelkit resume "<episode>" <edit>`: an edit that stopped picks up from its step |
 | "Render it" | `reelkit render "<episode>" <edit>`: one way out. The rest is in the rules for this row, below. |
 | "Open this edit in HyperFrames" / "open it in HyperFrames", of a built edit | `reelkit app "<episode>" <edit>`: the other way out. Reel Kit changes it no more, and she exports it there |
-| "Show my style" / "How is my style different?" | `reelkit style show`, its board published as a storyboard's is / `reelkit style diff` |
+| "Show my style" / "How is my style different?" | `reelkit style show`, {{BOARD}} / `reelkit style diff` |
 | "Change my style: …" / "Yes", to its new board / "Carry on with my style" | `reelkit style change "<what she asked>"` / `reelkit style yes` / `reelkit style resume` |
 | "My earlier styles" / "Go back to <name>" | `reelkit style back` / `reelkit style back "<copy>"`, the name as printed |
 | "Carry my style over" | `reelkit style carry`: tell her what it would change, and only on her yes `reelkit style carry yes` |
-| A Reel Kit download dropped in the chat / "How is the Reel Kit setup going?" | `reelkit install "<download>"`: tell her its steps, and that nothing is installed until Jason says yes; never add a yes to it / `reelkit status` |
+| {{DOWNLOAD}}`reelkit status` |
 
 - "Make a Reel Kit edit": Without `--yes` it starts nothing and says how long each mode takes: tell her each line, then ask on one `AskUserQuestion`: "Start the hi-fi edit now?", with the mode she picked, and the buttons Hi-fi, Lo-fi, Showcase and Not now; on the same card, "Cut out retakes and mistakes too?", with No, keep every take ("Only the pauses are trimmed; everything you say stays in, as filmed.") and Yes, cut them ("Keeps only the last clean take of each line."). For Not now, say "Nothing was started. Ask for the edit again whenever you're ready."
 - "Make a Reel Kit edit": Only her pick of a mode starts it: the same command with that mode and `--yes`, and `--cut-retakes` only for her Yes, cut them. Tell her what it says, the mode its kind of video leans to among it. Never add `--yes` without that pick. Then run `reelkit wait "<episode>"` in the background (the Bash tool's run_in_background), once, never Monitor, and say "I'll tell you here when its storyboard is ready; this Mac shows a notice too."
 - "Make a Reel Kit edit": When the wait ends, tell her its lines. A storyboard made: ask on one `AskUserQuestion` "Your storyboard is ready. Look at it now?", with Show me the storyboard (do what that phrase does) and I'll look later. Stopped: "Carry on with the edit?", with Carry on (do what "carry on" does) and Not now. Couldn't be made: no question.
 - "Go": Her "Looks good: render it" counts as go too, said or on Reel Kit's own page. Tell her what it says, then run `reelkit wait "<episode>" <edit>` in the background, as for "Make a Reel Kit edit". Built: ask on one `AskUserQuestion` "It's built. Render it now?", with Render it and Open it in HyperFrames, each doing what that phrase does. Stopped or couldn't be made: as for "Make a Reel Kit edit". Never say that "go" renders.
 - "Render it": Tell her what it says, then run `reelkit wait "<episode>" <edit>` in the background again. A failed render, or a line saying nothing new was kept, moments or not: its line, no question. Rendered: say the wait's own line for it. When that line names moments to watch, ask on one `AskUserQuestion` "Did you see a flash of the wrong picture there?", with Yes, render it again (the "Render it" row), No, hand it off (the "Hand it off" row) and Not now. Else "It's rendered. Hand it off now?", with Hand it off and Not now. Still being rendered after three hours: its line, no question.
-- "Show me the storyboard": First Read the file its For Claude line names, whole; then publish with the Artifact tool exactly the input that line gives, nothing added or changed. Never publish a page it did not print, and never share a page.
-- "Show me the storyboard": If a publish fails, run `reelkit storyboard "<episode>" <edit> local`: Reel Kit's own page opens on this Mac. Tell her what it says.
-- "My notes are in": Pass each comment to `reelkit note "<episode>" <edit> <beat> "<note>"`, her words as written, its beat p and a number, or all for the whole page; then reply exactly `On it.` and resolve it. A comment "Looks good" on beat all is her go: run `reelkit go "<episode>" <edit>` for it, never a note. Then tell her what it says.
+- "Show me the storyboard": {{SHOW}}
+- "Show me the storyboard": {{LOCAL}}
+- "My notes are in": {{PASS}}
 
 ## Not ready yet: say so, and what to do by hand
 

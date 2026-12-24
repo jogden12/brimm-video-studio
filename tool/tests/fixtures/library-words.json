@@ -591,6 +591,10 @@
     "A job is still running in this chat. Stop it first, or wait.",
     "Claude is answering in Studio's chat."
   ],
+  "move": {
+    "whichBeat": "Which beat, and what should change?",
+    "kitItself": "Reel Kit sets itself up. If it hasn't, ask Jason."
+  },
   "pending": [
     "Getting Claude ready…",
     "Claude was updated. Studio is checking the new version, which takes a minute or so.",
@@ -652,6 +656,8 @@
     "Delete chat…",
     "Delete this chat?",
     "Delete",
-    "Its words are deleted from this Mac. Your videos and what Studio keeps of them stay."
+    "Its words are deleted from this Mac. Your videos and what Studio keeps of them stay.",
+    "Which beat, and what should change?",
+    "Reel Kit sets itself up. If it hasn't, ask Jason."
   ]
 }

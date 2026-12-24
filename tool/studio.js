@@ -78,6 +78,44 @@ const PASS_OVER = {
   open: ' Pass over its "elsewhere" key: in this folder, help her with what isn\'t about her videos as CLAUDE.md says.'
 };
 
+/** What marks her chat in the app: "1" in the environment of its `claude` (chat-lock.js chatEnv), and so of every command it runs, and set
+    nowhere else. */
+export const CHAT_MARK = "BRIMM_STUDIO_CHAT";
+
+/** What her skill says by where it runs (plan 2026-12-23-chat-in-the-app-3-move, Task 1): `claude`, her folder in the Claude app, is word for
+    word what her skill said before her chat in the app, but for MOVE; `app`, her chat in the app, has no side panel, publish, comments or
+    thumbs, and its pages open beside the chat. Each key stands in a template of tool/studio/ as {{KEY}}, the same under either lock. */
+export const PLACE = Object.freeze({
+  claude: Object.freeze({
+    MOVE: " If a line starts \"You can talk to Claude in Studio now\", tell her that line as it is said.",
+    ALLOWED: "the app she talks to Claude in",
+    MARKED: "Once a session is marked, tell her: \"Never rate, report or share a chat about a session: a thumbs rating or a report keeps the chat, whatever the settings say.\" Then ask her:",
+    NOTES: "Read the comments of the edit's page with ArtifactComments. The rest is in the rules for this row, below.",
+    FIRST: "First do what \"My notes are in\" does.",
+    BOARD: "its board published as a storyboard's is",
+    DOWNLOAD: "A Reel Kit download dropped in the chat / \"How is the Reel Kit setup going?\" | `reelkit install \"<download>\"`: tell her its steps, and that nothing is installed until Jason says yes; never add a yes to it / ",
+    SHOW: "First Read the file its For Claude line names, whole; then publish with the Artifact tool exactly the input that line gives, nothing added or changed. Never publish a page it did not print, and never share a page.",
+    LOCAL: "If a publish fails, run `reelkit storyboard \"<episode>\" <edit> local`: Reel Kit's own page opens on this Mac. Tell her what it says.",
+    PASS: "Pass each comment to `reelkit note \"<episode>\" <edit> <beat> \"<note>\"`, her words as written, its beat p and a number, or all for the whole page; then reply exactly `On it.` and resolve it. A comment \"Looks good\" on beat all is her go: run `reelkit go \"<episode>\" <edit>` for it, never a note. Then tell her what it says.",
+    GUIDE: " say its first line as given, then Read the file its For Claude line names, whole, and publish with the Artifact tool exactly the input that line gives, nothing added or changed; never share the page. If the publish fails, run `prompts page local` and say its line.",
+    HOW: " say its first two lines as given, then publish the page its For Claude line gives as for \"Show me the guide\", and ask the card it prints, word for word. If that publish fails, run `prompts how \"<step>\" local` with the same step, which opens the guide in her browser at that step, and say its line before the card."
+  }),
+  app: Object.freeze({
+    MOVE: "",
+    ALLOWED: "BRIMM Video Studio",
+    MARKED: "Once a session is marked, ask her:",
+    NOTES: "`reelkit note \"<episode>\" <edit> <beat> \"<note>\"` for each note she gives. The rest is in the rules for this row, below.",
+    FIRST: "First pass on, as \"My notes are in\" does, any note she gave that isn't passed on yet.",
+    BOARD: "its board opens beside the chat",
+    DOWNLOAD: "A Reel Kit download / \"How is the Reel Kit setup going?\" | Tell her: \"Reel Kit sets itself up. If it hasn't, ask Jason.\" / ",
+    SHOW: "Tell her what it says. The page opens beside the chat by itself: read and publish nothing.",
+    LOCAL: "If she says \"open it in my browser\", run `reelkit storyboard \"<episode>\" <edit> local`: Reel Kit's own page opens on this Mac, and notes she leaves there are passed on already. Tell her what it says.",
+    PASS: "Her notes come in this chat, not on the page. Pass each to `reelkit note \"<episode>\" <edit> <beat> \"<note>\"`, her words as written, its beat p and a number, or all for the whole page. If she hasn't said what they are, ask her: \"Which beat, and what should change?\" \"Looks good\" about the whole of it is her go: run `reelkit go \"<episode>\" <edit>` for it, never a note. Then tell her what it says.",
+    GUIDE: " say its line as given. The page opens beside the chat by itself: read and publish nothing. If she says \"open it in my browser\", run `prompts page local` and say its line.",
+    HOW: " say its first two lines as given, and ask the card it prints, word for word. If she says \"open it in my browser\", run `prompts how \"<step>\" local` with the same step, and say its line."
+  })
+});
+
 /** The folder's settings for Claude Code. The hook runs in exec form, with no shell, so each path is one argument as it is,
     and a hook that cannot run blocks the call (onFailure, Claude Code 2.1.295 or later) rather than letting it through. It
     is given her folder, which reads must stay in. Hooks are said to be on (disableAllHooks false): the mode rests on it. Claude
@@ -247,19 +285,22 @@ function openBroken(settings, { checkout, folder, facts, node }) {
 /** The files of her folder, `folder`, by their paths in it, each with its text: the checkout's path and node's put in. With the
     strict lock, today's; with the open lock, its settings (for the Mac `facts` describes), its own CLAUDE.md, and its own skill,
     which asks the card exactly as `episodes` prints it and reads a session's words from the file `edit.js` names. The strict lock's
-    CLAUDE.md and skill are kept as they are, so that a Mac with the strict lock keeps today's folder. */
-export function studioFiles({ checkout, node, folder, lock = "strict", facts }) {
+    CLAUDE.md and skill are kept as they are, so that a Mac with the strict lock keeps today's folder. `place` says where the skill is
+    read (PLACE): her folder in the Claude app ("claude"), or her chat in the app ("app"), whose rules are CLAUDE-app.md (chat-lock.js). */
+export function studioFiles({ checkout, node, folder, lock = "strict", facts, place = "claude" }) {
   const open = lock === "open";
+  if (!Object.hasOwn(PLACE, place)) throw new Error(`no such place for her skill: ${place}`);
+  const here = PLACE[place];
   return {
     "CLAUDE.md": filled(open ? "CLAUDE-open.md" : "CLAUDE.md", { checkout, node }),
     ".claude/settings.json": JSON.stringify(open ? openSettingsOf({ checkout, node, folder, facts }) : settingsOf({ checkout, node, folder }), null, 2) + "\n",
-    ".claude/skills/brimm-edit/SKILL.md": filled(open ? "SKILL-open.md" : "SKILL.md", { checkout, node }),
+    ".claude/skills/brimm-edit/SKILL.md": filled(open ? "SKILL-open.md" : "SKILL.md", { checkout, node }, here),
     // The route from a script she has to a plan (PR H4): the skill's rows send Claude to read it, beside SKILL.md. The same file under either lock.
     ".claude/skills/brimm-edit/script.md": filled("script.md", { checkout, node }),
     // Her prompt guide (spec 2026-12-10-prompt-guide-design): help, the guide page and what matches no row. One row of the skill sends
     // Claude to read it, beside SKILL.md, as script.md is read. The same file under either lock, but rule 1's ending (PASS_OVER) and rule 3's
     // last sentence (ELSEWHERE).
-    ".claude/skills/brimm-edit/prompts.md": filled("prompts.md", { checkout, node }, open ? { ELSEWHERE: ELSEWHERE.open, PASS_OVER: PASS_OVER.open } : { ELSEWHERE: ELSEWHERE.strict, PASS_OVER: PASS_OVER.strict })
+    ".claude/skills/brimm-edit/prompts.md": filled("prompts.md", { checkout, node }, { ...here, ELSEWHERE: ELSEWHERE[open ? "open" : "strict"], PASS_OVER: PASS_OVER[open ? "open" : "strict"] })
   };
 }
 
