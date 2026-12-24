@@ -8,7 +8,8 @@
 // as soon as stdin closes, an opening under way included. `day-over` ends the chat once its reply is done, as for a session's words
 // whose day is past; `updating` refuses every message, as during an update. `page` shows a page beside the chat, as a command of the
 // real chat does, and says it is open only once the window says it shows it: the page is <TMPDIR>/brimm-fake-engine/chat/page, a
-// made-up storyboard of six beats written there when that folder holds none, its title the line in chat/page-title.
+// made-up storyboard of six beats written there when that folder holds none, its title the line in chat/page-title and its kind the
+// line in chat/page-kind.
 // It runs no Claude Code and reads nothing of anyone's. It appends each request's `do` to <TMPDIR>/brimm-fake-engine/library-ran/
 // ran.jsonl, never her words; besides the made-up storyboard of `page`, that is all it writes. Its `words` are the host's own (chat-host.js CHAT_WORDS, and busy.js's
 // updating line), copied, and a test holds them to the approval list; Claude's words, the cards and the history are made up.
@@ -44,7 +45,9 @@ const WORDS = {
   jobRunning: "A job is still running in this chat. Stop it first, or wait.",
   updating: "BRIMM Video Studio is being updated on this Mac. Try again once it has finished.",
   boardOpen: `The storyboard of <edit> is open beside this chat. Tell me the beat and what to change, or say "go" when it's right.`,
-  pageFault: `This page couldn't be shown. Say "open it in my browser".`
+  pageFault: `This page couldn't be shown. Say "open it in my browser".`,
+  guideOpen: "The guide is open beside this chat.",
+  styleNew: `The new board of your style is open beside this chat. Does this look like you? Say "yes" to keep it, or say what to change.`
 };
 
 function scenarioOf() {
@@ -197,11 +200,24 @@ function pageTitle() {
   }
 }
 
+/** The kind of page shown, the line in chat/page-kind: guide, style-board or, when there is none, storyboard. */
+function pageKind() {
+  try {
+    const kind = readFileSync(join(ROOT, "chat", "page-kind"), "utf8").trim();
+    return ["guide", "style-board"].includes(kind) ? kind : "storyboard";
+  } catch {
+    return "storyboard";
+  }
+}
+
+/** What Claude says once a page of `kind` is open. */
+const opened = (kind) => (kind === "guide" ? WORDS.guideOpen : kind === "style-board" ? WORDS.styleNew : WORDS.boardOpen.replace("<edit>", "Spring offer (lo-fi, version 1)"));
+
 /** Ask the window to show the page, and give whether it said it does, false too once 8 s have passed. */
 function showPage(id) {
   const folder = pageFolder();
   const at = Date.now();
-  say("page", { id, at, kind: "storyboard", title: pageTitle(), folder, file: join(folder, "index.html") });
+  say("page", { id, at, kind: pageKind(), title: pageTitle(), folder, file: join(folder, "index.html") });
   return new Promise((done) => {
     asking = { at, then: done };
     later(8000, () => {
@@ -264,7 +280,7 @@ function turn() {
       break;
     case "page":
       void showPage(id).then((shown) => {
-        reply([shown ? WORDS.boardOpen.replace("<edit>", "Spring offer (lo-fi, version 1)") : WORDS.pageFault], () => turnEnd("done"));
+        reply([shown ? opened(pageKind()) : WORDS.pageFault], () => turnEnd("done"));
       });
       break;
     default:

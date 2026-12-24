@@ -285,7 +285,9 @@
     "Claude is answering…",
     "Studio was updated since this chat. You can read it here. Start a new chat to go on.",
     "That message is too long. Send it in parts.",
-    "Claude will read this next."
+    "Claude will read this next.",
+    "Close",
+    "This page couldn't be shown. Say \"open it in my browser\"."
   ],
   "replies": [
     "a video of <size>",

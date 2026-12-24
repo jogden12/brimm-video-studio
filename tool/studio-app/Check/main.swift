@@ -532,6 +532,8 @@ func checkPageLoad(_ args: [String]) -> Never {
     if clicks {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds / 2) { web()?.evaluateJavaScript("document.getElementById('it').click()") }
     }
+    // A picture that never comes is said, with how far the page got, so that a run does not only time out.
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 40) { fail("page-load drew nothing: loaded \(loaded), at \(web()?.url?.lastPathComponent ?? "nothing")") }
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
         guard let view = web() else { emit(["loaded": false, "title": NSNull(), "url": NSNull(), "opened": opened, "drags": 0, "red": 0, "blue": 0]) }
         view.takeSnapshot(with: nil) { picture, _ in

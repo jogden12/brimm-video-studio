@@ -72,7 +72,7 @@ function libraryWordsLiterals() {
     .split("\n")
     .filter((line) => !line.trim().startsWith("//"))
     .join("\n");
-  return [...body.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => markedSwift(m[1]));
+  return [...body.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => markedSwift(m[1]).replace(/\\"/g, '"'));
 }
 
 describe("the library line", { skip: noChecker }, () => {

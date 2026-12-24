@@ -98,7 +98,7 @@ async function listener(t) {
 /** studio-check's page-load, run beside this process so that its listener answers. Null where there is no window server. */
 const load = (t, args) =>
   new Promise((done, failed) => {
-    execFile(checkerPath(), ["page-load", ...args], { timeout: 60000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(checkerPath(), ["page-load", ...args], { timeout: 120000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
       if (error?.code === 3) return done(null);
       if (error) return failed(new Error(`page-load: ${error.message}\n${stderr}`));
       done(JSON.parse(stdout));
