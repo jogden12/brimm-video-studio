@@ -1797,6 +1797,7 @@ func checkChatRun(_ args: [String]) -> Never {
         case "started": state.started()
         case "hostEnded": state.hostEnded(status: Int32(step[1] as? Int ?? 0))
         case "gaveUp": state.gaveUp()
+        case "quitting": state.quitting = true
         case "took":
             guard let data = try? JSONSerialization.data(withJSONObject: step[1]), let event = readChatLine(String(decoding: data, as: UTF8.self)) else { fail("\(step[1]) is no event.") }
             out = state.took(event)

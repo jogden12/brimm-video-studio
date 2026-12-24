@@ -210,6 +210,15 @@ describe("the chat's state: choosing and opening", { skip: noChecker }, () => {
   });
 });
 
+describe("an app that is quitting", { skip: noChecker }, () => {
+  it("no longer counts a chat as answering, so a quit that is asked for twice asks once", () => {
+    const sent = run(...up(), ["choose", "new", null], ...opened(A, null), ["type", "go"], ["send", "m1"]);
+    assert.equal(sent.state.answering, true);
+    const quit = run(...up(), ["choose", "new", null], ...opened(A, null), ["type", "go"], ["send", "m1"], ["quitting"]);
+    assert.equal(quit.state.answering, false);
+  });
+});
+
 describe("the head of the thread", { skip: noChecker }, () => {
   it("knows the video of the chat shown: the one asked for, the listed one's, or the one opened here", () => {
     assert.equal(run(...up(), ["choose", { video: V }, null]).state.shownVideo, V);
@@ -522,5 +531,24 @@ describe("the thread, the cards and the box", () => {
     const cardView = topLevel(views(), "struct ChatCardView");
     for (const want of [".accessibilityLabel(option.label)", ".accessibilityHint(option.description)", ".accessibilityAddTraits(", "LibraryWords.asks("]) assert.ok(cardView.includes(want), want);
     assert.doesNotMatch(views(), /\.keyboardShortcut|\.onTapGesture|\.onSubmit/);
+  });
+});
+
+// MARK: Quitting and closing during a reply (AppDelegate.swift)
+
+describe("a quit while Claude answers", () => {
+  const app = () => code("AppDelegate.swift");
+
+  it("asks before a quit stops a reply, changes nothing on Cancel, and waits at most 20 s for the host", () => {
+    const quit = member(app(), "    func applicationShouldTerminate(");
+    assert.match(quit, /if addWaiting \|\| filesWaiting \|\| chatWaiting \{ return \.terminateLater \}/);
+    assert.match(quit, /if model\.chat\.state\.answering, !chatAlert\(LibraryWords\.stillAnswering, LibraryWords\.quitChatText, act: LibraryWords\.quitStop\) \{ return \.terminateCancel \}/);
+    assert.ok(quit.indexOf("quitChatText") < quit.indexOf("LibraryWords.quitTitle"), "the chat is asked about first");
+    assert.ok(quit.indexOf("terminateCancel") < quit.indexOf("model.quitAsked()"));
+    assert.equal((quit.match(/chat\.endForQuit\(\)/g) ?? []).length, 1);
+    const rule = member(app(), "    private func quitByRule()");
+    assert.ok(rule.indexOf("filesHoldQuit") < rule.indexOf("chat.holdsQuit") && rule.indexOf("chat.holdsQuit") < rule.indexOf("switch model.quit"));
+    assert.match(app(), /private let chatWaitLimit = 20\.0/);
+    assert.match(member(app(), "    private func chatDone()"), /guard chatWaiting, !mayQuit else \{ return \}/);
   });
 });

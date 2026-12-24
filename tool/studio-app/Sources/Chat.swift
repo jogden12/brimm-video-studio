@@ -506,9 +506,10 @@ struct ChatState: Equatable {
         }
     }
 
-    /// Whether the chat the host has open is answering: a turn under way, or a message of hers not yet read.
+    /// Whether the chat the host has open is answering: a turn under way, or a message of hers not yet read. Once the app is
+    /// quitting none is, so a quit asked for again does not ask about it again.
     var answering: Bool {
-        guard let id = openID else { return false }
+        guard !quitting, let id = openID else { return false }
         return turnOpen || !(threads[id]?.held.isEmpty ?? true)
     }
 

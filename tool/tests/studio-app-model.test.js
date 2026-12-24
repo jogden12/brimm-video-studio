@@ -296,6 +296,10 @@ const swiftFiles = () => readdirSync(SOURCES).filter((name) => name.endsWith(".s
 /** The text of the Sources/ file `name`. */
 const source = (name) => readFileSync(join(SOURCES, name), "utf8");
 
+// The one quit the app cancels: hers, at the chat's question while Claude is answering (L5, part 2).
+const CHAT_CANCEL = "if model.chat.state.answering, !chatAlert(LibraryWords.stillAnswering, LibraryWords.quitChatText, act: LibraryWords.quitStop) { return .terminateCancel }";
+const cancels = (text) => text.split("\n").filter((line) => line.includes(".terminateCancel")).map((line) => line.trim());
+
 /** Typechecks every Swift file in Sources/ with `more` flags, and asserts that it passed with no warning. */
 function typecheck(more = []) {
   mkdirSync(MODULES, { recursive: true });
@@ -425,7 +429,7 @@ describe("the app's sources", () => {
     assert.ok(from >= 0, "applicationShouldTerminate has no case .now");
     const branch = asked.slice(from, asked.indexOf("case ", from + "case .now:".length));
     assert.ok(branch.includes("updateQuit("), "a quit that may end at once never asks updateQuit");
-    assert.ok(!text.includes(".terminateCancel"), "AppDelegate.swift cancels a quit");
+    assert.deepEqual(cancels(text), [CHAT_CANCEL], "AppDelegate.swift cancels a quit");
     assert.ok(text.includes("reply(toApplicationShouldTerminate: true)"), "AppDelegate.swift never gives AppKit its reply");
 
     // Each arm of the update's rule, by itself.
@@ -473,7 +477,7 @@ describe("the app's sources", () => {
     // Stop and quit stops adding, waits for its end or the cancel's limit, and SIGTERMs it then.
     for (const words of ["model.stopAdding()", "cancelWaitLimit", "return .terminateLater"]) assert.ok(alert.includes(words), `a quit while adding never holds ${words}`);
     assert.ok(!alert.includes(".terminateNow"), "a quit while adding ends at once");
-    assert.ok(!text.includes(".terminateCancel"), "AppDelegate.swift cancels a quit");
+    assert.deepEqual(cancels(text), [CHAT_CANCEL], "AppDelegate.swift cancels a quit");
     assert.ok(body(text, "private func addWaitEnded()").includes("model.stopAddingNow()"), "the limit never stops add.js");
     // Once adding has ended, today's rule runs, as it would have at once.
     const ended = body(text, "private func addingDone()");
@@ -802,7 +806,7 @@ describe("the app's sources", () => {
     const branch = (name, next) => asked.slice(asked.indexOf(`case .${name}:`), next ? asked.indexOf(`case .${next}:`) : undefined);
     assert.match(branch("cancel", "wait"), /return \.terminateLater/);
     assert.match(branch("wait"), /return \.terminateLater/);
-    assert.ok(!asked.includes(".terminateCancel"), "applicationShouldTerminate still cancels a quit");
+    assert.deepEqual(cancels(asked), [CHAT_CANCEL], "applicationShouldTerminate still cancels a quit");
     assert.ok(text.includes("reply(toApplicationShouldTerminate: true)"), "AppDelegate.swift never gives AppKit its reply");
   });
 

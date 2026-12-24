@@ -98,6 +98,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var addWaiting = false
     /// Whether AppKit was told .terminateLater while a move to the Trash or a delete was under way, and waits for it to end.
     private var filesWaiting = false
+    /// Whether AppKit was told .terminateLater while the chat's host was still ending, and waits for it or for its limit.
+    private var chatWaiting = false
+    /// How long a quit waits for the chat's host to end.
+    private let chatWaitLimit = 20.0
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         let items = MenuChoices(
@@ -307,8 +311,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// then (addingDone). Return is Quit when done's, so Return never stops a copy.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if mayQuit { return .terminateNow }
-        // A quit already waits for adding, or a move to the Trash or a delete, to end.
-        if addWaiting || filesWaiting { return .terminateLater }
+        // A quit already waits for adding, a move to the Trash or a delete, or the chat's host, to end.
+        if addWaiting || filesWaiting || chatWaiting { return .terminateLater }
+        // A quit that would stop a reply asks first. Cancel changes nothing. The host is then ended at once, so it has gone while
+        // adding or a file job is waited for; the question about adding has no Cancel.
+        if model.chat.state.answering { front() }
+        if model.chat.state.answering, !chatAlert(LibraryWords.stillAnswering, LibraryWords.quitChatText, act: LibraryWords.quitStop) { return .terminateCancel }
+        model.chat.endForQuit()
         if addQuit(adding: model.isAdding) == .ask {
             let alert = NSAlert()
             alert.messageText = LibraryWords.quitTitle
@@ -346,6 +355,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // A take that never answers holds no quit or logout for good.
             if let limit = model.filesRun.flatMap({ filesLimit(for: $0.job) }) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self] in self?.filesWaitEnded() }
+            }
+            return .terminateLater
+        }
+        if model.chat.holdsQuit {
+            chatWaiting = true
+            model.chat.onEnded = { [weak self] in self?.chatDone() }
+            // A host that never ends holds no quit or logout for good.
+            DispatchQueue.main.asyncAfter(deadline: .now() + chatWaitLimit) { [weak self] in
+                guard let self, self.chatWaiting, !self.mayQuit else { return }
+                self.model.chat.letGo()
+                self.chatDone()
             }
             return .terminateLater
         }
@@ -405,6 +425,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard filesWaiting, !mayQuit else { return }
         filesWaiting = false
         model.onFilesDone = nil
+        if quitByRule() == .terminateNow {
+            replyOwed = true
+            quitNow()
+        }
+    }
+
+    /// The chat's host that a quit waited for has ended, or been let go: today's rule is asked, as filesDone does.
+    private func chatDone() {
+        guard chatWaiting, !mayQuit else { return }
+        chatWaiting = false
+        model.chat.onEnded = nil
         if quitByRule() == .terminateNow {
             replyOwed = true
             quitNow()
