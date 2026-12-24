@@ -118,7 +118,7 @@ The release that turns on Chat inside Studio (L5; `docs/superpowers/plans/2026-1
 | 5 | Promoted, with `--lock-checked` on his word. Then The BRIMM Guide is published again, not before | Claude, on his yes |
 | 6 | Within a day, her laptop's status is healthy with no `seat` note | Claude, by `fleet.js` |
 
-**If the new chat fails for her** there is nothing to do at first: the old chat works again by itself. If Studio can't tell that it failed (its chat never starts at all), Jason runs this on her laptop, in Terminal:
+**If the new chat fails for her** there is nothing to do at first: the old chat works again by itself, a chat that can't start among the failures. If the old chat still only says that her chat is in Studio while the new one fails her (a fault nothing saw, or a Mac where Studio's own node can't run), Jason runs this on her laptop, in Terminal:
 
 ```
 "/Applications/BRIMM Video Studio.app/Contents/Resources/node/bin/node" "/Applications/BRIMM Video Studio.app/Contents/Resources/Studio/tool/settings.js" set --claude-app keep

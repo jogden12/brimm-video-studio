@@ -17,7 +17,9 @@
 | The release lands on a laptop | Library \| Chat shows. "Talk to Claude" opens the new chat | Works as today. Each new chat starts with one line saying she can talk to Claude in Studio |
 | The first good reply in the app | The day is written down, once | The line now says until which day it works |
 | 14 days later, to the hour | No change | Every Studio command answers one line, "Your videos' chat is in Studio now…", and does nothing. New chats get a short skill that says the same |
-| The app's chat can't open on that Mac, at any time | Its words say to use the Claude app until it works | Works again by itself, until the next good reply in the app |
+| The app's chat fails on that Mac, at any time (M5, M17, M18: a chat shut or faulted, Claude signed out, a second reply in a row unfinished, a chat that couldn't start) | Its words say to use the Claude app until it works | Works again by itself, until the next good reply in the app |
+| It fails before the first good reply there | The same | Works as today, and says nothing of Studio's chat until the first good reply |
+| One reply can't be finished, or there is no internet, or her plan's limit is reached | The words of that alone | No change |
 | Jason runs `settings.js set --claude-app keep` | No change | Works for as long as the setting stays |
 
 ## Where the design needed settling
@@ -47,14 +49,15 @@ All pending. `<day>` is like "11 January". `<edit>` is as Studio names an edit t
 | `soon` | Old chat, at its start, before the first good chat in the app | "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat." |
 | `until` | The same, after it | "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat. This chat works until `<day>`." |
 | `moved` | Old chat, after the two weeks | "Your videos' chat is in Studio now. Open BRIMM Video Studio and choose Chat." |
-| `wayBack` | After the words of a chat in the app that could not open | "Until it works, use your Studio chat in the Claude app." |
+| `wayBack` | After the words of a chat in the app that failed, "Chat couldn't start. Ask Jason." among them | "Until it works, use your Studio chat in the Claude app." |
 | `guideOpen` | App chat, "Show me the guide" and a how-to | "The guide is open beside this chat." |
 | `boardOpen` | App chat, "Show me the storyboard" | "The storyboard of `<edit>` is open beside this chat. Tell me the beat and what to change, or say "go" when it's right." |
 | `styleNew` | App chat, a changed style | "The new board of your style is open beside this chat. Does this look like you? Say "yes" to keep it, or say what to change." |
 | `styleNow` | App chat, "Show my style" | "Your Reel Kit style is open beside this chat." |
 | `whichBeat` | App chat, "My notes are in", with no note said | "Which beat, and what should change?" |
 | `kitItself` | App chat, a Reel Kit download | "Reel Kit sets itself up. If it hasn't, ask Jason." |
-| `pageFault` | The page's pane, when it can't be drawn | "This page couldn't be shown. Say "open it in my browser"." |
+| `pageFault` | The page's pane, when a guide or a storyboard can't be drawn | "This page couldn't be shown. Say "open it in my browser"." |
+| `stylePageFault` | The same, for her style board, which has no page of its own in the browser | "This page couldn't be shown. Say "show my style" to try again, or ask Jason." |
 | `close` | The page's button | "Close" |
 | `boardStep` | Both chats, the guide's next step (`guide.js:566`) | "`<its>` Reel Kit storyboard is ready. Say "show me the storyboard" to see it and give your notes, then "make the changes", or "looks good, render it" if it is right." |
 | `boardDoes` | The guide page and cards (`prompts.js:105`) | "The edit's storyboard, for your notes." |
@@ -83,6 +86,10 @@ The smallest safe choice where the design left something open.
 | M14 | `say(_:)`, the old "copy and open the Claude app", stays in the code behind `chatOffered` | A few lines no build uses |
 | M15 | The strict and the open lock's skills get the same keys, though the app's chat is always strict, so the two files stay alike | A few unused fills |
 | M16 | The setup still warns when the Claude app is missing: it is the way back | One warning too many, later |
+| M17 | After the review: a fault of the host, and every time the app itself says "Chat couldn't start. Ask Jason." (the host never starts, ends with nothing said, ready or not, or never answers), is a failure too. A failure before the first good reply is kept, with no date. A quit she asked for, or an update under way, is none | One crash keeps the Claude app's chat open until the next good reply |
+| M18 | Two replies in a row that could not be finished, with no good reply between, on this Mac, are a failure. No internet, her plan's limit and her Stop neither count nor break the row | Two unrelated hiccups keep the old way open until the next good reply |
+| M19 | The app writes the failure itself, then runs `chat-host.js --failed`, which puts her folder's skill back and ends | Where node itself can't run, her folder keeps the short skill: Jason's `--claude-app keep` is the way out |
+| M20 | Only the guide gets a 20 point margin in the pane, on its own cream ground, drawn by the app: the guide's file, its print and its look in a browser are as they were | None known |
 
 ## Global Constraints
 
@@ -110,7 +117,7 @@ The smallest safe choice where the design left something open.
 | Name | Is |
 |---|---|
 | `BRIMM_STUDIO_CHAT` | `"1"` in the environment of the app chat's `claude` (`chatEnv`), and so of every command it runs. Set nowhere else |
-| `chat-move.json` | Beside `settings.json`: `{"version":1,"began":"<ISO>","failed":"<ISO>" or null}`. Mode 600, written whole then renamed, at most 1 KB read, never through a link |
+| `chat-move.json` | Beside `settings.json`: `{"version":1,"began":"<ISO>" or null,"failed":"<ISO>" or null}`, with `"missed":true` while the last reply that counts was unfinished (M17, M18). Mode 600, written whole then renamed, at most 1 KB read, never through a link. The app writes it too (M19) |
 | `chat-page.json` | Beside it, as strictly: `{"version":1,"at":<ms>,"chat":"<chat id>","page":"<registry id>"}` |
 | `claudeApp` | A setting: absent or `"timed"`, or `"keep"`. Set by `settings.js set --claude-app timed\|keep` |
 | `MOVE_MS` | `1209600000`, 14 days |

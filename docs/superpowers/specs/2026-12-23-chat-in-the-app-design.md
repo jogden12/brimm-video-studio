@@ -130,6 +130,7 @@ Studio's own consent dialogs (`dialog.js`) are unchanged, and consent is still r
 **Note, 23 Dec 2026, from part 3's build** (`../plans/2026-12-23-chat-in-the-app-3-move.md`, "Where the design needed settling"):
 
 - **The overlap.** `writeStudio` runs only at a set-up, so it cannot act on the day. The chat's host writes her folder's skill again when it starts and each hour. A skill reaches only chats started after it, so the stop is also in `edit.js`, which every Studio command goes through.
+- **What counts as the new chat failing.** A chat shut or faulted, a reply that finds Claude signed out, a second reply in a row that could not be finished, and a chat that could not start, which the app notes itself. While one stands the chat in the Claude app is as before, and before the first good reply it says nothing of Studio's chat (part 3 plan, M17 to M19).
 - **The page beside the chat.** `loadFileURL(_:allowingReadAccessTo:)` does not keep a page inside its folder: tried with a made-up page, it drew a picture from the folder beside its own. A content rule that lets through only the page's own folder does. Scripts are off.
 - **Her notes on a storyboard.** They were the web page's own comments, which a page in the app cannot take. She says them in the chat; "open it in my browser" still opens Reel Kit's own page with its note boxes.
 
