@@ -13,7 +13,7 @@ import { sameProcess } from "./chat-run.js";
 /** Every time limit of her chat, in ms (plan part 1, Time limits). */
 export const CHAT_LIMITS = Object.freeze({
   version: 10000, git: 10000, sign: 30000, auth: 30000, app: 60000, ready: 15000, quiet: 20000, stop: 10000,
-  endInterrupt: 3000, endInt: 5000, endTerm: 5000, endKill: 2000, selfTest: 90000, other: 15000, sweep: 3600000
+  endInterrupt: 3000, endInt: 5000, endTerm: 5000, endKill: 2000, selfTest: 90000, other: 15000, sweep: 3600000, page: 500
 });
 
 /** A fault that ends a run or keeps it from starting. Its message is its code alone: nothing the program said is kept in it. */

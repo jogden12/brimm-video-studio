@@ -30,7 +30,7 @@ async function inWorld(plan, check) {
 
 describe("the time limits", () => {
   it("are the plan's, and no one changes them", () => {
-    assert.deepEqual({ ...CHAT_LIMITS }, { version: 10000, git: 10000, sign: 30000, auth: 30000, app: 60000, ready: 15000, quiet: 20000, stop: 10000, endInterrupt: 3000, endInt: 5000, endTerm: 5000, endKill: 2000, selfTest: 90000, other: 15000, sweep: 3600000 });
+    assert.deepEqual({ ...CHAT_LIMITS }, { version: 10000, git: 10000, sign: 30000, auth: 30000, app: 60000, ready: 15000, quiet: 20000, stop: 10000, endInterrupt: 3000, endInt: 5000, endTerm: 5000, endKill: 2000, selfTest: 90000, other: 15000, sweep: 3600000, page: 500 });
     assert.equal(Object.isFrozen(CHAT_LIMITS), true);
   });
 });

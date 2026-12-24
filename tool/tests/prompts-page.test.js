@@ -166,7 +166,8 @@ describe("the prompt guide page", () => {
 // Set anew on 15 Dec for the brand's version 2.0 (its colours, square boxes and Bodoni Moda headings); before it, e28b2c76….
 // Set anew on 23 Dec for the "not here" line of freeing space (the library window, plan L4b); before it, e617568b….
 // Set anew on 23 Dec for the "not here" line of deleting a video (Delete from Dropbox…, plan L4c); before it, a5b156c3….
-const TODAY_SHA = "c19c7619238fe2f72bb34e28f9c40c1caef54909c73e01228da663084448359a";
+// Set anew on 23 Dec for the two storyboard prompts, which name no side panel (her chat in the app, plan L5 part 3); before it, c19c7619….
+const TODAY_SHA = "2369964b3923565290fc87f38dcbe1607430dfe0d9bcf381da661ba7afbde519";
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
 /** The rule a page with a step first adds at the end of its style, and only such a page: room between that step's section and the flowchart. */

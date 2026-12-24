@@ -563,7 +563,7 @@ function kitStep(edit, handOff, app) {
       return toDo(stage, edit.usage === true
         ? `Your Claude usage ran out, so ${lower} stopped${at}. Once it's back, say "carry on with the edit".`
         : `${name} stopped${at} before it was done. Say "carry on with the edit".`);
-    case "storyboard": return toDo(stage, `${its} Reel Kit storyboard is ready. Say "show me the storyboard" to see it in the side panel and leave your notes there, then "make the changes", or "looks good, render it" if it is right.`);
+    case "storyboard": return toDo(stage, `${its} Reel Kit storyboard is ready. Say "show me the storyboard" to see it and give your notes, then "make the changes", or "looks good, render it" if it is right.`);
     case "ready": return toDo(stage, app ? `${name} is built. Say "render it", or "open it in HyperFrames" to change it there.` : `${name} is built. Say "render it".`);
     case "opened": return toDo(stage, `${name} is open in HyperFrames. When you are done there, export it on This Mac, as MP4, then say "${handOff}".`);
     case "refused": return toDo(stage, `${name} isn't as Reel Kit left it, so it can't be rendered: ask Jason.`);

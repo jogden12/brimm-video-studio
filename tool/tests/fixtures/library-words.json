@@ -597,7 +597,14 @@
     "soon": "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat.",
     "until": "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat. This chat works until <day>.",
     "moved": "Your videos' chat is in Studio now. Open BRIMM Video Studio and choose Chat.",
-    "wayBack": "Until it works, use your Studio chat in the Claude app."
+    "wayBack": "Until it works, use your Studio chat in the Claude app.",
+    "guideOpen": "The guide is open beside this chat.",
+    "boardOpen": "The storyboard of <edit> is open beside this chat. Tell me the beat and what to change, or say \"go\" when it's right.",
+    "styleNew": "The new board of your style is open beside this chat. Does this look like you? Say \"yes\" to keep it, or say what to change.",
+    "styleNow": "Your Reel Kit style is open beside this chat.",
+    "boardStep": "<its> Reel Kit storyboard is ready. Say \"show me the storyboard\" to see it and give your notes, then \"make the changes\", or \"looks good, render it\" if it is right.",
+    "boardDoes": "The edit's storyboard, for your notes.",
+    "notesDoes": "Pass on your notes on the storyboard."
   },
   "pending": [
     "Getting Claude ready…",
@@ -666,6 +673,13 @@
     "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat.",
     "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat. This chat works until <day>.",
     "Your videos' chat is in Studio now. Open BRIMM Video Studio and choose Chat.",
-    "Until it works, use your Studio chat in the Claude app."
+    "Until it works, use your Studio chat in the Claude app.",
+    "The guide is open beside this chat.",
+    "The storyboard of <edit> is open beside this chat. Tell me the beat and what to change, or say \"go\" when it's right.",
+    "The new board of your style is open beside this chat. Does this look like you? Say \"yes\" to keep it, or say what to change.",
+    "Your Reel Kit style is open beside this chat.",
+    "<its> Reel Kit storyboard is ready. Say \"show me the storyboard\" to see it and give your notes, then \"make the changes\", or \"looks good, render it\" if it is right.",
+    "The edit's storyboard, for your notes.",
+    "Pass on your notes on the storyboard."
   ]
 }

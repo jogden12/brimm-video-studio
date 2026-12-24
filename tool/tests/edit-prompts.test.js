@@ -12,7 +12,8 @@ import { COMMAND_NAMES, HELP } from "../edit.js";
 import { NO_FIT, NOT_SET_UP } from "../guide.js";
 import { NOT_HERE, STEPS, cardFor, likeCard, notHereLine, notHereList, stepCard } from "../prompts.js";
 import { pageHtml } from "../prompts-page.js";
-import { CAPABILITIES, STORYBOARDS, openingDecision, pageOf, publishInput, publishLine, readRegistry, recordUrl, registryFile } from "../storyboard-opening.js";
+import { pageFile as pageFile_, readShow } from "../chat-page.js";
+import { CAPABILITIES, STORYBOARDS, openingDecision, pageOf, publishInput, publishLine, readRegistry, recordUrl, registryFile, stagedPage } from "../storyboard-opening.js";
 import { guardDecision, studioFolder } from "../studio.js";
 import { episodeAs } from "./episodes.js";
 import { ANSWERED } from "./exports-world.js";
@@ -506,6 +507,60 @@ describe("prompts: its forms", () => {
       const r = await on(deps, "prompts", ...words);
       assert.deepEqual({ code: r.code, said: r.said }, { code: 2, said: [HELP] }, words.join(" "));
     }
+  });
+});
+
+describe("prompts page and how, in her chat in the Mac app: the guide opens beside the chat (L5, part 3)", () => {
+  const CHAT = "0b0f4a3e-6c55-4d3a-9a4e-0c3f6d1a2b4c";
+  const APP = { BRIMM_STUDIO_CHAT: "1", CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: CHAT };
+  const OPEN_BESIDE = "The guide is open beside this chat.";
+
+  it("opens the guide beside the app's chat and prints nothing to publish", async () => {
+    const w = made();
+    herFolder(w);
+    const { deps, asked } = depsFor(w, { build: INSTALLED, env: APP });
+    const r = await on(deps, "prompts", "page");
+    assert.deepEqual([r.said, r.code], [[OPEN_BESIDE], 0]);
+    assert.deepEqual(asked, []);
+    const shown = readShow(w.t.home);
+    assert.deepEqual([shown.chat, shown.page, Number.isInteger(shown.at)], [CHAT, "guide", true]);
+    assert.equal(stagedPage(w.t.home, studioFolder(w.t.home), "guide").file, stagedFile(w, 1));
+  });
+
+  it("says a how-to's line, that the guide is open beside the chat, and its card", async () => {
+    const w = made();
+    herFolder(w);
+    const { deps } = depsFor(w, { build: INSTALLED, env: APP });
+    const r = await on(deps, "prompts", "how", "drop");
+    assert.equal(r.code, 0, r.text);
+    assert.deepEqual(r.said.slice(0, 2), [STEPS.find((s) => s.id === "drop").line, OPEN_BESIDE]);
+    assert.equal(r.said.length, 3, r.text);
+    assert.deepEqual(cardIn(r.said[2]), stepCard("drop"));
+    assert.equal(readShow(w.t.home).page, "guide");
+  });
+
+  it("does today's in the old chat", async () => {
+    const w = made();
+    herFolder(w);
+    const { deps } = depsFor(w, { build: INSTALLED, env: { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: CHAT } });
+    for (const words of [["page"], ["how", "drop"]]) {
+      const r = await on(deps, "prompts", ...words);
+      assert.equal(r.code, 0, r.text);
+      assert.ok(r.said.some((line) => line.startsWith(PUBLISH)), r.text);
+      assert.ok(r.said.includes(READY), r.text);
+    }
+    assert.equal(readShow(w.t.home), null);
+  });
+
+  it("says the page could not be made where the chat's id can't be told, or the file to show it can't be written", async () => {
+    const w = made();
+    herFolder(w);
+    const none = await on(depsFor(w, { build: INSTALLED, env: { BRIMM_STUDIO_CHAT: "1" } }).deps, "prompts", "page");
+    assert.equal(none.code, 1, none.text);
+    assert.deepEqual(none.said, ["The guide page could not be made on this Mac. Say it again. If it says this again, tell Jason."]);
+    mkdirSync(pageFile_(w.t.home), { recursive: true });
+    const kept = await on(depsFor(w, { build: INSTALLED, env: APP }).deps, "prompts", "page");
+    assert.deepEqual([kept.code, kept.said], [1, none.said]);
   });
 });
 

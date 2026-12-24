@@ -35,6 +35,7 @@
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { chatOf } from "./app.js";
+import { PAGE_WORDS, inAppChat, showStaged } from "./chat-page.js";
 import { releaseEpisodeLock, startDetached, takeEpisodeLock } from "./detached.js";
 import { HELD_NARROWED } from "./held.js";
 import { lockFor } from "./loosened.js";
@@ -286,6 +287,9 @@ function stageBoard(ctx, h, { from, holder, slug, title }) {
   }
   const page = pageOf(ctx.home, slug);
   if (!page) return false;
+  // In her chat in the app the board is shown beside the chat (chat-page.js): nothing is published.
+  const env = ctx.deps.env || process.env;
+  if (inAppChat(env)) return showStaged(ctx.home, page.id, { env, now: ctx.now() });
   ctx.say(h.publishLine(page));
   return true;
 }
@@ -319,7 +323,7 @@ async function show(ctx, more, h) {
       return stageBoard(ctx, h, { from: join(realpathSync.native("."), "board"), holder: `${here.dev}:${here.ino}`, slug: pending.state.slug, title: "Your Reel Kit style, changed" });
     });
     if (staged !== true) return refuse(ctx, STYLE_SAY.notStaged);
-    ctx.say(STYLE_SAY.ready);
+    ctx.say(inAppChat(ctx.deps.env || process.env) ? PAGE_WORDS.styleNew : STYLE_SAY.ready);
     return 0;
   }
   const o = packOpts(ctx);
@@ -335,7 +339,7 @@ async function show(ctx, more, h) {
     return refuse(ctx, e.message);
   }
   if (!staged) return refuse(ctx, STYLE_SAY.notStaged);
-  ctx.say(STYLE_SAY.current);
+  ctx.say(inAppChat(ctx.deps.env || process.env) ? PAGE_WORDS.styleNow : STYLE_SAY.current);
   if (shippedMoved(o)) ctx.say(STYLE_SAY.newBase);
   return 0;
 }

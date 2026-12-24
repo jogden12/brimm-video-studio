@@ -15,6 +15,8 @@ import { CHAT_WORDS, chatLog, chatLogFile, chatMain } from "../chat-host.js";
 import { chatRunFile } from "../chat-run.js";
 import { noteTried } from "../chat-selftest.js";
 import { MOVE_WORDS, moveFile, noteGoodChat } from "../chat-move.js";
+import { pageFile, showPage } from "../chat-page.js";
+import { stagePage } from "../storyboard-opening.js";
 import { chatsFile, noteChatSaid, transcriptOf } from "../chat-store.js";
 import { runShort } from "../claude-at.js";
 import { markChat } from "../held.js";
@@ -76,7 +78,7 @@ function mac(t, plan = {}) {
       home, env: { HOME: home, USER: "made-up", LOGNAME: "made-up", ...env }, stdin, stdout,
       deps: {
         first: [], brew: false, ps: () => w.table(), pid: process.pid, startOf, run: (...given) => w.run(...given), tmp,
-        limits: { ...SHORT, selfTest: 30000, other: 800 }, signals, ...w.deps, ...deps
+        limits: { ...SHORT, selfTest: 30000, other: 800, page: 20 }, signals, ...w.deps, ...deps
       }
     });
     let seen = 0;
@@ -1071,6 +1073,80 @@ describe("what is private, and the words", () => {
 });
 
 // The host keeps the day the two weeks of the move count from, and her folder's skill while it runs (chat-move.js; plan part 3 Task 3).
+describe("the page beside the chat", () => {
+  const NOW_AT = 1767000000000;
+  /** A page staged in her folder as Studio stages one. */
+  const staged = (w, slug = "guide", title = "Your Studio guide") => {
+    const from = join(w.home, `from-${slug}`);
+    mkdirSync(from, { recursive: true });
+    writeFileSync(join(from, "index.html"), "<!doctype html><p>Made up.</p>");
+    writeFileSync(join(from, "files.json"), "[]");
+    return stagePage(w.home, join(w.home, "BRIMM Video Studio"), { from, slug, kind: "guide", title });
+  };
+  const pages = (h) => h.events.filter((e) => e.event === "page");
+  /** Long enough for several looks. */
+  const looked = () => new Promise((done) => setTimeout(done, 200));
+  const logged = (w) => readFileSync(chatLogFile(w.home), "utf8").split("\n").map((line) => line.split(" ").slice(1).join(" ")).filter((line) => line.startsWith("page"));
+  const opened = async (t) => {
+    const w = mac(t);
+    w.passed();
+    const h = w.host();
+    await h.ready;
+    const { id } = await h.open();
+    return { w, h, id };
+  };
+
+  it("gives the window the page its chat asked for, once, with where it is staged", async (t) => {
+    const { w, h, id } = await opened(t);
+    const { stage } = staged(w);
+    assert.equal(showPage(w.home, { chat: id, page: "guide", now: NOW_AT }), true);
+    assert.deepEqual(await h.next("page"), { chat: 1, event: "page", id, kind: "guide", title: "Your Studio guide", folder: stage, file: join(stage, "index.html") });
+    assert.equal(stage, realpathSync.native(stage), "the folder by its real path");
+    await looked();
+    assert.equal(pages(h).length, 1, "the same asking is not shown again");
+    assert.equal(showPage(w.home, { chat: id, page: "guide", now: NOW_AT + 1 }), true);
+    await h.next("page");
+    assert.deepEqual(logged(w), [`page chat=${id}`, `page chat=${id}`]);
+    assert.equal(readFileSync(chatLogFile(w.home), "utf8").includes("Studio guide"), false);
+    assert.equal(await h.end(), 0);
+  });
+
+  it("shows nothing for another chat, garbage, or a page changed since it was staged", async (t) => {
+    const { w, h, id } = await opened(t);
+    const { stage } = staged(w);
+    assert.equal(showPage(w.home, { chat: randomUUID(), page: "guide", now: NOW_AT }), true);
+    await looked();
+    writeFileSync(pageFile(w.home), "garbage");
+    await looked();
+    assert.deepEqual([pages(h), logged(w)], [[], []]);
+    writeFileSync(join(stage, "index.html"), "<!doctype html><p>Changed.</p>");
+    assert.equal(showPage(w.home, { chat: id, page: "guide", now: NOW_AT + 1 }), true);
+    await until(() => logged(w).length, "the refusal's line");
+    assert.equal(showPage(w.home, { chat: id, page: "style", now: NOW_AT + 2 }), true);
+    await until(() => logged(w).length === 2, "the second refusal's line");
+    await looked();
+    assert.deepEqual([pages(h), logged(w)], [[], [`page-refused chat=${id}`, `page-refused chat=${id}`]]);
+    assert.equal(await h.end(), 0);
+  });
+
+  it("does not show one asked for before the chat was opened", async (t) => {
+    const { w, h, id } = await opened(t);
+    h.say(id);
+    await h.next("turn-end");
+    assert.equal(await h.end(), 0);
+    staged(w);
+    assert.equal(showPage(w.home, { chat: id, page: "guide", now: NOW_AT }), true);
+    const again = w.host();
+    await again.ready;
+    assert.equal((await again.open({ id })).event, "opened");
+    await looked();
+    assert.deepEqual(pages(again), []);
+    assert.equal(showPage(w.home, { chat: id, page: "guide", now: NOW_AT + 1 }), true);
+    await again.next("page");
+    assert.equal(await again.end(), 0);
+  });
+});
+
 describe("the move: the date, the failure and her folder's skill", () => {
   const DAY = 86400000;
   const INSTALLED = { mode: "installed", version: "1.8.0", build: 180, commit: COMMIT, short: "aaaaaaa", feed: "", channel: "stable", support: "", broken: false };

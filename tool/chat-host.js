@@ -18,6 +18,7 @@ import { CHAT_SHIPPED, MOVE_WORDS, noteChatFailed, noteGoodChat, oldChat } from 
 import { CHAT_PATH, buildFault, buildId, chatArgs, chatEnv, chatSettings, skillFault, writeSkill } from "./chat-lock.js";
 import { clearChatRun, readChatRun, sameProcess, writeChatRun } from "./chat-run.js";
 import { lastTried, noteTried, selfTest } from "./chat-selftest.js";
+import { readShow } from "./chat-page.js";
 import { chatFor, deleteChat, goesOn, historyOf, lookHeld, noteChatSaid, readChats, sweepChats, transcriptOf, dayOf } from "./chat-store.js";
 import { claudeIn, programKey, programOf, runShort, signInOf } from "./claude-at.js";
 import { CLAUDE_TMP_MOST, freshClaudeTmp } from "./claude-tmp.js";
@@ -29,6 +30,7 @@ import { isRunning } from "./run.js";
 import { SESSION_ID } from "./scan.js";
 import { effectiveLock, keepsClaudeApp, readSettings, settingsFile } from "./settings.js";
 import { jsonLine, readerOf } from "./setup/protocol.js";
+import { stagedPage } from "./storyboard-opening.js";
 import { studioFolder, writeHerSkill } from "./studio.js";
 import { underClaude } from "./under-claude.js";
 
@@ -397,6 +399,22 @@ class Host {
     return { ...program, signIn: signIn.env };
   }
 
+  // --- the page beside the chat ---
+
+  /** Tell the window of a page a command of the open chat asked to show (chat-page.js), once for each asking, after looking at every file
+      of the page again. One asked for before the chat was opened, or for another chat, is not shown. */
+  lookPage(chat) {
+    if (this.open !== chat) return;
+    const show = readShow(this.home);
+    if (!show || show.at === chat.shown) return;
+    chat.shown = show.at;
+    if (show.chat !== chat.id) return;
+    const page = stagedPage(this.home, studioFolder(this.home), show.page);
+    if (!page) return this.log("page-refused", { chat: chat.id });
+    this.log("page", { chat: chat.id });
+    this.say("page", { id: chat.id, kind: page.kind, title: page.title, folder: page.stage, file: join(page.stage, "index.html") });
+  }
+
   // --- one running chat ---
 
   /** Write what is running. A process whose start time can't be read can't be told from another later, so such a record is not
@@ -470,6 +488,7 @@ class Host {
 
   /** The chat's Claude Code has ended, with "asked" or the code of a fault. */
   over(chat, code) {
+    clearInterval(chat.looks);
     if (this.open === chat) this.open = null;
     // A wait that ran out once the chat was open (a Stop nothing answered) is to her a chat that ended.
     if (code !== "asked") this.shut(chat.id, code === "time" ? "ended" : code);
@@ -504,7 +523,7 @@ class Host {
       return this.shut(id, "folder");
     }
     const given = { checkout: this.checkout, node: this.node, folder };
-    const chat = { id, video, run: null, pid: 0, start: "", private: null, answering: false, resumed: false, jobs: 0 };
+    const chat = { id, video, run: null, pid: 0, start: "", private: null, answering: false, resumed: false, jobs: 0, looks: null, shown: readShow(this.home)?.at ?? null };
     let skill;
     try {
       chat.private = freshClaudeTmp({ tmp: this.tmp, uid: this.uid }, CLAUDE_TMP_MOST, "c");
@@ -572,6 +591,14 @@ class Host {
     if (this.closing) return undefined;
     this.log("opened", { chat: id, claude: version, build: this.build });
     this.say("opened", { id, video, resumed: chat.resumed });
+    chat.looks = setInterval(() => {
+      try {
+        this.lookPage(chat);
+      } catch (e) {
+        this.log("fault");
+      }
+    }, this.limits.page);
+    chat.looks.unref?.();
   }
 
   // --- the requests ---

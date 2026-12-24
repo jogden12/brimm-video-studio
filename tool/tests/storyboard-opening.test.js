@@ -17,6 +17,7 @@ import {
 } from "../storyboard-opening.js";
 import { pageHtml } from "../prompts-page.js";
 import { STEPS } from "../prompts.js";
+import { readShow } from "../chat-page.js";
 import { spawn, spawnSync } from "node:child_process";
 import { lockBroken, settingsOf } from "../studio.js";
 import { neverCaught, neverDenyRules } from "../never.js";
@@ -666,6 +667,41 @@ async function reelkit(w, words) {
 }
 const hers = (said) => said.filter((line) => !line.startsWith(FOR_CLAUDE));
 const publishOf = (said) => JSON.parse(said.find((line) => line.startsWith(`${FOR_CLAUDE}publish`)).replace(/^[^{]*/, ""));
+
+describe("reelkit storyboard in her chat in the Mac app: it opens beside the chat (L5, part 3)", () => {
+  const CHAT = "0b0f4a3e-6c55-4d3a-9a4e-0c3f6d1a2b4c";
+  const APP = { BRIMM_STUDIO_CHAT: "1", CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: CHAT };
+  const ask = async (w, env) => {
+    const said = [];
+    const code = await editMain(["reelkit", "storyboard", FOLDER, SLUG], { ...w.t.ctx.deps, env, reelKit: w.reelKit, say: (line) => said.push(line) });
+    return { code, said };
+  };
+
+  it("says it is open, prints nothing to publish, and holds the Mac from being quiet as before", async () => {
+    const { shownNoteFile } = await import("../busy.js");
+    const w = edited();
+    const r = await ask(w, APP);
+    assert.deepEqual([r.said, r.code], [[`The storyboard of Reel 2 (lo-fi, version 1) is open beside this chat. Tell me the beat and what to change, or say "go" when it's right.`], 0]);
+    assert.deepEqual(readShow(w.t.home), { at: w.t.now(), chat: CHAT, page: SLUG });
+    assert.ok(existsSync(shownNoteFile(w.t.home)));
+  });
+
+  it("does today's in the old chat", async () => {
+    const w = edited();
+    const r = await ask(w, { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: CHAT });
+    assert.equal(r.code, 0, r.said.join("\n"));
+    assert.deepEqual(hers(r.said), [STORYBOARD_SAY.first("Reel 2 (lo-fi, version 1)")]);
+    assert.equal(publishOf(r.said).file_path, pageOf(w.t.home, SLUG).file);
+    assert.equal(readShow(w.t.home), null);
+  });
+
+  it("says the storyboard can't be shown where the chat's id can't be told", async () => {
+    const w = edited();
+    const r = await ask(w, { BRIMM_STUDIO_CHAT: "1" });
+    assert.deepEqual([r.code, r.said], [1, [STORYBOARD_SAY.unread]]);
+    assert.equal(readShow(w.t.home), null);
+  });
+});
 
 describe("reelkit storyboard", () => {
   it("stages the newest storyboard and prints, for her chat, the exact publish to make; then its URL is recorded once and later versions go to it", async () => {

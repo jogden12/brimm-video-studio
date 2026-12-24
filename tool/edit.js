@@ -86,6 +86,7 @@ import { stamp, localDay } from "./shared/text.js";
 import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind, namedByFile } from "./episode.js";
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName, keepsClaudeApp } from "./settings.js";
 import { MOVE_WORDS, isOldChat, oldChat } from "./chat-move.js";
+import { PAGE_WORDS, inAppChat, showStaged } from "./chat-page.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
 import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, archiveAction, freeAction, filesAction, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
@@ -8719,7 +8720,8 @@ const versionWords = (ctx) => (isInstalled(ctx.build) ? `${ctx.build.version} (b
     guide/, with a files.json beside it that names no other file, each by a temporary file renamed onto it, so that a write that fails leaves the
     last page as it was; then staged in her folder as her one guide page (storyboard-opening.js stagePage, kind "guide"), and her line said,
     then the line for her chat with the exact publish to make (publishLine), as a storyboard's is: to the page's own URL once it has one, so
-    that it is the same page each time. Nothing is opened. With `local`, the guide (with `first`, that step's section first) written there
+    that it is the same page each time. In her chat in the app it is shown beside the chat instead, its one line said and nothing to publish
+    (chat-page.js). Nothing is opened. With `local`, the guide (with `first`, that step's section first) written there
     alone and opened in her browser, as before: where her chat could not publish it. The support folder holds this Mac's settings: where it is
     not there, nothing is made, and Jason is asked. Nothing she reads names a path. */
 async function promptsPage(ctx, { first = null, local = false } = {}) {
@@ -8756,6 +8758,13 @@ async function promptsPage(ctx, { first = null, local = false } = {}) {
     page = null;
   }
   if (!page) return refuse(ctx, PAGE_NOT_MADE);
+  // In her chat in the app the page is shown beside the chat (chat-page.js): nothing is published.
+  const env = ctx.deps.env || process.env;
+  if (inAppChat(env)) {
+    if (!showStaged(ctx.home, page.id, { env, now: ctx.now() })) return refuse(ctx, PAGE_NOT_MADE);
+    ctx.say(PAGE_WORDS.guideOpen);
+    return 0;
+  }
   ctx.say(PAGE_READY);
   ctx.say(publishLine(page));
   return 0;
