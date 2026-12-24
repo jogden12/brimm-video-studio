@@ -6,8 +6,13 @@
 // A plan: { version, auth, authCode, sessionStart: "none" | "failed", settings: "extra-source" | "other" | "errors" | "silent",
 // init: {…put over the init line}, turns: [[op, …], …], deaf: ["SIGINT", …], dies: "in-turn" | "with-card", stop: "ignored",
 // life: ms after which it ends by itself }. An op is one of the keys of `ops` below. A turn with no plan says "Made-up reply.".
+//
+// With `asks: true` it takes each turn from the model at ANTHROPIC_BASE_URL (the self-test's, chat-model.js) instead: a Bash call is
+// put to the lock's own PreToolUse hook (`guard: "lets-through"` puts it to none), and a card to the host, `source` being who is
+// said to have answered it. `silent: true` takes a message and does nothing more.
 import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { execFile } from "node:child_process";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 
@@ -79,11 +84,11 @@ function start() {
   });
 
   /** One card: the model's tool_use, the request for her answer, and the tool's result as Claude Code says who answered. */
-  const card = async (given) => {
+  const card = async (given, { emitted = false } = {}) => {
     const toolId = given.toolId ?? `toolu_${++tools}`;
     const requestId = given.requestId ?? `req-${++requests}`;
     const input = { questions: given.questions, ...(given.written ? { answers: given.written } : {}) };
-    assistant(`msg_card_${toolId}`, { type: "tool_use", id: toolId, name: "AskUserQuestion", input });
+    if (!emitted) assistant(`msg_card_${toolId}`, { type: "tool_use", id: toolId, name: "AskUserQuestion", input });
     const answered = ask(requestId, { subtype: "can_use_tool", tool_name: given.tool ?? "AskUserQuestion", input, tool_use_id: toolId });
     if (plan.dies === "with-card") process.exit(1);
     if (given.cancel) {
@@ -96,11 +101,86 @@ function start() {
     const answer = await answered;
     if (answer === null) return;
     if (answer.response?.behavior !== "allow") {
-      result({ tool_use_id: toolId, error: true, content: answer.response?.message ?? answer.error });
-      return;
+      const content = answer.response?.message ?? answer.error;
+      result({ tool_use_id: toolId, error: true, content });
+      return { content, error: true };
     }
     const source = Object.hasOwn(given, "source") ? given.source : "user_temporary";
-    result({ tool_use_id: toolId, source, chosen: answer.response.updatedInput.answers, questions: given.questions });
+    const chosen = answer.response.updatedInput.answers;
+    const content = JSON.stringify(chosen);
+    result({ tool_use_id: toolId, source, chosen, questions: given.questions, content });
+    return { content, error: false };
+  };
+
+  /** What the lock's PreToolUse hook says of a tool call: the refusal's words, or "" when it does not refuse. */
+  const guarded = (name, input) => new Promise((done) => {
+    const hook = settings.hooks.PreToolUse[0].hooks[0];
+    const child = execFile(hook.command, hook.args, { cwd: process.cwd(), env: process.env, timeout: 20000 }, (error, stdout) => {
+      if (error) return done("The hook could not run.");
+      const said = stdout ? JSON.parse(stdout).hookSpecificOutput : null;
+      done(said?.permissionDecision === "deny" ? said.permissionDecisionReason : "");
+    });
+    child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", session_id: sid, cwd: process.cwd(), tool_name: name, tool_input: input }));
+  });
+
+  /** One of Claude's replies, from the model at ANTHROPIC_BASE_URL, printed as it comes. */
+  const history = [];
+  const fetched = async (self) => {
+    const response = await fetch(`${process.env.ANTHROPIC_BASE_URL}/v1/messages`, {
+      method: "POST", signal: self.abort.signal, headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY },
+      body: JSON.stringify({ model: "made-up-model", max_tokens: 1000, stream: true, tools: [{ name: "Bash" }, { name: "AskUserQuestion" }], messages: history })
+    });
+    const blocks = [];
+    let messageId = "";
+    let text = "";
+    const decoder = new TextDecoder();
+    for await (const chunk of response.body) {
+      text += decoder.decode(chunk, { stream: true });
+      let at;
+      while ((at = text.indexOf("\n\n")) >= 0) {
+        const body = JSON.parse(text.slice(0, at).split("\ndata: ")[1]);
+        text = text.slice(at + 2);
+        if (body.type === "message_start") messageId = body.message.id;
+        event(messageId, body);
+        if (body.type === "content_block_start") blocks.push({ ...body.content_block, json: "" });
+        const block = blocks.at(-1);
+        if (body.type === "content_block_delta" && body.delta.type === "text_delta") block.text += body.delta.text;
+        if (body.type === "content_block_delta" && body.delta.type === "input_json_delta") block.json += body.delta.partial_json;
+        if (body.type === "content_block_stop") {
+          if (block.type === "tool_use") block.input = JSON.parse(block.json);
+          delete block.json;
+          assistant(messageId, block);
+        }
+      }
+    }
+    return blocks;
+  };
+
+  /** A turn from the model: its replies and the tools they call, until one calls none. */
+  const asked = async (self, content) => {
+    history.push({ role: "user", content });
+    for (;;) {
+      if (self.aborted) return;
+      const blocks = await fetched(self);
+      history.push({ role: "assistant", content: blocks });
+      const calls = blocks.filter((block) => block.type === "tool_use");
+      if (!calls.length) return;
+      const got = [];
+      for (const call of calls) {
+        let outcome;
+        if (call.name === "AskUserQuestion") {
+          const source = Object.hasOwn(plan, "source") ? { source: plan.source } : {};
+          outcome = await card({ questions: call.input.questions, toolId: call.id, ...source }, { emitted: true });
+        } else {
+          const why = plan.guard === "lets-through" ? "" : await guarded(call.name, call.input);
+          outcome = why ? { content: why, error: true } : { content: "made-up-file", error: false };
+          result({ tool_use_id: call.id, error: outcome.error, content: outcome.content });
+        }
+        if (!outcome || self.aborted) return;
+        got.push({ type: "tool_result", tool_use_id: call.id, content: outcome.content, ...(outcome.error ? { is_error: true } : {}) });
+      }
+      history.push({ role: "user", content: got });
+    }
   };
 
   /** A tool's result line, with who decided it when `source` is given. */
@@ -159,12 +239,24 @@ function start() {
     then: () => {}
   };
 
-  const turn = async (uuid, given) => {
-    const self = { aborted: false };
+  const turn = async (uuid, given, content) => {
+    const self = { aborted: false, abort: new AbortController() };
     running = self;
     if (uuid) lifecycle(uuid, "started");
     init();
     if (plan.dies === "in-turn") process.exit(1);
+    if (plan.asks) {
+      try {
+        await asked(self, content);
+      } catch (e) {
+        if (self.aborted) return;
+        throw e;
+      }
+      if (self.aborted) return;
+      out({ type: "result", subtype: "success", is_error: false, terminal_reason: "completed", api_error_status: null, api_error: null, result: "" });
+      running = null;
+      return;
+    }
     const script = given ?? turns.shift() ?? [{ say: ["Made-up ", "reply."] }];
     let outcome = {};
     for (const op of script) {
@@ -204,6 +296,7 @@ function start() {
       answers.clear();
       if (running) {
         running.aborted = true;
+        running.abort.abort();
         running = null;
         out({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming", api_error_status: null, api_error: null });
       }
@@ -229,9 +322,10 @@ function start() {
       answers.delete(line.response.request_id);
       done?.(line.response);
     } else if (line.type === "user") {
+      if (plan.silent) return;
       lifecycle(line.uuid, "queued");
       if (running) queued.push(line.uuid);
-      else void turn(line.uuid);
+      else void turn(line.uuid, undefined, line.message.content);
     }
   }).on("close", () => {
     // As the real program: a closed pipe does not end a turn under way.
