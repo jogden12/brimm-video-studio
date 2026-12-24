@@ -2,6 +2,13 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-23: her chat in the app, L5 part 2 (the window) built, off
+
+- Plan `docs/superpowers/plans/2026-12-23-chat-in-the-app-2-window.md`, Tasks 1-9, on `claude/library-l5-window` (local). `chatShipped` is false: a real build shows no chat and starts no host.
+- Its new words are in `library-words.json` `window`, 33 of them new in `pending`, waiting for Jason with part 1's.
+- Looked at in pictures from a stand-in build, and the message box and the model run in scratch harnesses. Not tried: a person's pointer and keys in the built app (⌘1, ⌘2, ⌘., ⌘Q's two answers, a card by Tab and Space, a file really dragged onto the box), VoiceOver, and an input method's Return.
+- Next: an independent review, then part 3 (the move), which turns it on.
+
 ## 2026-12-23: her chat in the app, L5 part 1 (the host) built
 
 - Plan `docs/superpowers/plans/2026-12-23-chat-in-the-app-1-host.md`, Tasks 1-9, on `claude/library-l5` (local). Nothing shows yet: no window starts `chat-host.js`.
