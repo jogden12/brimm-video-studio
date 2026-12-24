@@ -412,6 +412,14 @@ private struct ChatBlockView: View {
 
 // MARK: A card
 
+/// An option's button: its words as they are drawn, faded only while it is pressed. The system's plain style would also fade it once
+/// the card is answered, and her choice with it.
+private struct CardOptionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
 /// Her choices on one card until she answers it.
 final class CardChoice: ObservableObject {
     @Published var draft: CardDraft
@@ -480,6 +488,7 @@ struct ChatCardView: View {
 
     private func option(_ at: Int, _ number: Int, _ option: ChatOption) -> some View {
         let picked = filled(at, number, option)
+        let words = picked ? Brand.onPrimary : (card.answers != nil && !picked ? Brand.muted : Brand.text)
         return Button(action: {
             choice.typing.remove(at)
             choice.draft.pick(at, number)
@@ -491,7 +500,7 @@ struct ChatCardView: View {
                     Text(verbatim: option.description).font(LibraryFont.small).foregroundColor(picked ? Brand.onPrimary : Brand.muted)
                 }
             }
-            .foregroundColor(picked ? Brand.onPrimary : Brand.text)
+            .foregroundColor(words)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -499,7 +508,7 @@ struct ChatCardView: View {
             .overlay(Rectangle().stroke(picked ? Brand.primary : Brand.lineStrong, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardOptionStyle())
         .disabled(card.answers != nil)
         .accessibilityLabel(option.label)
         .accessibilityHint(option.description)

@@ -527,6 +527,13 @@ describe("the thread, the cards and the box", () => {
     }
   });
 
+  it("an answered card keeps her choice plain: its options are off without being faded", () => {
+    const cardView = topLevel(views(), "struct ChatCardView");
+    // The system's plain style fades a button that is off, and the picked one became hard to read, most of all in dark.
+    assert.match(cardView, /\.buttonStyle\(CardOptionStyle\(\)\)\s*\.disabled\(card\.answers != nil\)/);
+    assert.match(cardView, /card\.answers != nil && !picked \? Brand\.muted/);
+  });
+
   it("a card's buttons are buttons with their words for VoiceOver, and no key is given one", () => {
     const cardView = topLevel(views(), "struct ChatCardView");
     for (const want of [".accessibilityLabel(option.label)", ".accessibilityHint(option.description)", ".accessibilityAddTraits(", "LibraryWords.asks("]) assert.ok(cardView.includes(want), want);
