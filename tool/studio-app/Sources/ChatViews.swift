@@ -199,12 +199,6 @@ struct ChatThread: View {
     }
 }
 
-/// Where the column of messages is in the scrolled view, so that new words can be followed (macOS 13 gives no scroll position).
-private struct ColumnPlace: PreferenceKey {
-    static let defaultValue = CGRect.zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
-}
-
 /// Whether the thread follows its end. It is not published: it only decides the next scroll.
 private final class Following: ObservableObject {
     var on = true
@@ -234,20 +228,19 @@ private struct ChatMessages: View {
                     .frame(maxWidth: 680, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
+                    // Where the column is in the scrolled view, so that new words can be followed: macOS 13 gives no scroll position,
+                    // and a preference set in a ScrollView's content did not reach it here.
                     .background(
                         GeometryReader { column in
-                            Color.clear.preference(key: ColumnPlace.self, value: column.frame(in: .named("chat-thread")))
+                            Color.clear.onChange(of: column.frame(in: .named("chat-thread"))) { place in
+                                placed(place, in: space.size.height, scroll)
+                            }
                         })
                 }
                 .coordinateSpace(name: "chat-thread")
-                .onPreferenceChange(ColumnPlace.self) { column in
-                    // Words that grew keep the decision made before they came; a scroll of hers makes it anew.
-                    if column.height == following.height {
-                        following.on = followsEnd(below: Double(column.maxY - space.size.height))
-                    } else {
-                        following.height = column.height
-                        if following.on { go(scroll) }
-                    }
+                // A foot that grew takes from the view: the end stays in sight.
+                .onChange(of: space.size.height) { _ in
+                    if following.on { go(scroll) }
                 }
                 .onChange(of: hers) { _ in
                     following.on = true
@@ -259,6 +252,16 @@ private struct ChatMessages: View {
                 }
                 .onAppear { go(scroll) }
             }
+        }
+    }
+
+    /// Words that grew keep the decision made before they came; a scroll of hers makes it anew.
+    private func placed(_ column: CGRect, in height: CGFloat, _ scroll: ScrollViewProxy) {
+        if column.height == following.height {
+            following.on = followsEnd(below: Double(column.maxY - height))
+        } else {
+            following.height = column.height
+            if following.on { go(scroll) }
         }
     }
 
