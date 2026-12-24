@@ -173,7 +173,7 @@ function bashDecision(command, background, cwd, ctx) {
 
 /** Today's guard's answer (studio.js guardDecision) to `input`, each refusal saying `reason`. */
 function todays(input, ctx, reason) {
-  const answer = guardDecision(input, { checkout: ctx.checkout, node: ctx.node, folder: ctx.folder, home: ctx.home, tmp: ctx.tmp, uid: ctx.uid });
+  const answer = guardDecision(input, { checkout: ctx.checkout, node: ctx.node, folder: ctx.folder, skill: ctx.skill, home: ctx.home, tmp: ctx.tmp, uid: ctx.uid });
   return answer.decision === "deny" ? deny(reason) : answer;
 }
 
@@ -492,8 +492,8 @@ function lookUp(host) {
     session is hers when its transcript is in her folder's projects folder (R30), its folder then taken as hers, whatever `cwd` says
     after a sandboxed `cd`, when that `cwd` is her folder or inside it. A chat is held by the held check (held.js), its claude the one
     above the guard. */
-export async function guardAnswer(input, { checkout, node, folder, deps = {} }) {
-  const today = () => guardDecision(input, { checkout, node, folder, ...(deps.tmp !== undefined ? { tmp: deps.tmp } : {}), ...(deps.uid !== undefined ? { uid: deps.uid } : {}) });
+export async function guardAnswer(input, { checkout, node, folder, skill = "", deps = {} }) {
+  const today = () => guardDecision(input, { checkout, node, folder, skill, ...(deps.tmp !== undefined ? { tmp: deps.tmp } : {}), ...(deps.uid !== undefined ? { uid: deps.uid } : {}) });
   if (typeof folder !== "string" || !isAbsolute(folder)) return today();
   const home = dirname(folder);
   const settings = readSettings(home).settings;
@@ -505,7 +505,7 @@ export async function guardAnswer(input, { checkout, node, folder, deps = {} }) 
   }
   const facts = factsOf(home, settings, { tmp: deps.tmp, uid: deps.uid, env: deps.env });
   const ctx = {
-    checkout, node, folder, home, claudeHome: facts.claudeHome, uid: facts.uid, tmp: facts.tmp,
+    checkout, node, folder, skill, home, claudeHome: facts.claudeHome, uid: facts.uid, tmp: facts.tmp,
     index: gatedIndex(gatedPlaces(facts), [join(realOf(facts.root), "Assets")]), workshop: workshopIndex(home),
     allow: facts.allow, web: facts.web, resolve: deps.resolve || lookUp, loosened: false, held: false,
   };

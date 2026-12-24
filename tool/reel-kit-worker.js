@@ -18,7 +18,7 @@
 // Task 17's `reelkit app` owes it is said there). Either fails the run, `why: "own"`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { catchStops, endBy, reelKitWorkerLockOf as macLock, processStart, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
@@ -38,6 +38,10 @@ import { cutoutProfile, cutoutProgramsOf, programsOf, renderProfile, sandboxProg
 import { cutoutReady } from "./reel-kit-install.js";
 import { isRunning } from "./run.js";
 import { findPrograms } from "./unedited.js";
+import { freshClaudeTmp } from "./claude-tmp.js";
+
+// The run's short folder for Claude Code's temp files, in a leaf of its own so that her chat's host makes one the same way.
+export { CLAUDE_TMP_MOST, claudeTmpOf, freshClaudeTmp } from "./claude-tmp.js";
 
 export { OWN_NAMES, WORKER_MODEL, WORKER_OFFERED, WORKER_TOOLS, workerArgs, workerDecision, workerSettings } from "./reel-kit-worker-tools.js";
 export { JOBS, JOB_ENDS, TAKES, startFault, usageLimited, workerPrompt } from "./reel-kit-worker-jobs.js";
@@ -358,36 +362,6 @@ export const logLine = (text) => String(text ?? "").replace(ESCAPES, "").replace
     paragraph separator made a line break, and every other control or invisible format character but the tab taken out, so that the file
     shows what was printed, line by line, and nothing in it acts on the terminal it is read in. */
 export const plainOutput = (text) => String(text ?? "").replace(ESCAPES, "").replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, "");
-
-/** The most bytes Claude Code (2.1.334) lets its own temp folder have, `<CLAUDE_CODE_TMPDIR>/claude-<uid>`: with a longer one it gives
-    every command, as its TMPDIR and as a place the command may write whole, /tmp/claude-<uid>, the folder every Claude Code process of
-    this Mac user shares (RK7-7). */
-export const CLAUDE_TMP_MOST = 44;
-
-/** Claude Code's own temp folder for the worker's commands, as Claude Code names it in the short folder freshClaudeTmp makes for
-    `tmp` and `uid` (the six characters mkdtemp adds written as X): what CLAUDE_TMP_MOST holds. */
-export const claudeTmpOf = ({ tmp, uid }) => join(tmp, `claude-${uid}`, "rXXXXXX", `claude-${uid}`);
-
-/** Make the run's own folder for Claude Code's temp files (the worker's CLAUDE_CODE_TMPDIR), fresh, unguessable and this user's alone
-    (mkdtemp: 0700), and give its path: in Claude Code's shared temp folder for this user, `<tmp>/claude-<uid>` (this Mac's facts,
-    settings.js factsOf; made 0700 when it is not there, as Claude Code makes it), which her chat's commands are already kept from
-    reading (places.js gatedPlaces), and short enough (`most` bytes, claudeTmpOf) that Claude Code keeps its own temp folder for the
-    worker's commands in it. Throws, making nothing, when that would be longer, or when the shared folder is not a folder of this user's
-    that only this user may write (a link put there, say): the caller fails its job by name. The worker's sandbox may write the folder
-    made (reel-kit-worker-tools.js workerSandbox) and never the shared one around it. */
-export function freshClaudeTmp({ tmp, uid }, most = CLAUDE_TMP_MOST) {
-  const theirs = claudeTmpOf({ tmp, uid });
-  if (Buffer.byteLength(theirs) > most) throw new Error(`${theirs} would be longer than the ${most} bytes Claude Code keeps its temp folder at`);
-  const shared = join(tmp, `claude-${uid}`);
-  try {
-    mkdirSync(shared, { mode: 0o700 });
-  } catch (e) {
-    if (e.code !== "EEXIST") throw e;
-  }
-  const there = lstatSync(shared);
-  if (!there.isDirectory() || there.uid !== process.getuid() || (there.mode & 0o022) !== 0) throw new Error(`${shared} is not a folder of this user's alone`);
-  return mkdtempSync(join(shared, "r"));
-}
 
 /** Make the run's temporary folder fresh: what an earlier run left there taken away (a link in its place taken away as a link). Throws
     when what is there can't be taken away, or the folder can't be made: a run is never started in a temp folder that holds an earlier

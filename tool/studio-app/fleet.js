@@ -92,8 +92,8 @@ export function promoteOf({ list, statuses, items, shipped, now, lowest }) {
   return { build: release.build, ready: waits.length === 0, waits, from: hourOf(published + PROMOTE_WAIT_MS) };
 }
 
-/** The advisory checks a status holds, in their order (a Mac on a build before them has none, and statusFault lets a status hold both
-    of them or neither). */
+/** The advisory checks a status holds, in their order (a Mac on a build before them has none, or design and kit alone, and
+    statusFault lets a status hold those sets whole). */
 const advisoryOf = (status) => ADVISORY.filter((name) => Object.hasOwn(status.checks, name));
 
 /** A status's failed advisory checks, each as `name:code`, in their order. */

@@ -658,6 +658,12 @@ function pageStill(page) {
   return true;
 }
 
+/** The page `id` of the registry, when its stage is in her folder `folder` and every file of it is as it was staged; null else. */
+export function stagedPage(home, folder, id) {
+  const page = pagesIn(home, folder)?.find((p) => p.id === id);
+  return page && pageStill(page) ? page : null;
+}
+
 // --- The guard's answer ---
 
 const allow = (reason) => ({ decision: "allow", reason });

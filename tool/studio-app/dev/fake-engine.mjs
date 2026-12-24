@@ -118,7 +118,7 @@ const SETUP_LINE = {
 };
 /** The update run's done body and its note, as tool/setup/engine.js words them. */
 const UPDATED_BODY = "BRIMM Video Studio was updated on this Mac.";
-const UPDATED_NOTE = "Start a new chat in Claude so it reads this version.";
+const UPDATED_NOTE = "Start a new chat so it reads this version.";
 const LABELS = {
   programs: "Checking BRIMM Video Studio",
   model: "Transcription model",

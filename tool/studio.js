@@ -78,6 +78,44 @@ const PASS_OVER = {
   open: ' Pass over its "elsewhere" key: in this folder, help her with what isn\'t about her videos as CLAUDE.md says.'
 };
 
+/** What marks her chat in the app: "1" in the environment of its `claude` (chat-lock.js chatEnv), and so of every command it runs, and set
+    nowhere else. */
+export const CHAT_MARK = "BRIMM_STUDIO_CHAT";
+
+/** What her skill says by where it runs (plan 2026-12-23-chat-in-the-app-3-move, Task 1): `claude`, her folder in the Claude app, is word for
+    word what her skill said before her chat in the app, but for MOVE; `app`, her chat in the app, has no side panel, publish, comments or
+    thumbs, and its pages open beside the chat. Each key stands in a template of tool/studio/ as {{KEY}}, the same under either lock. */
+export const PLACE = Object.freeze({
+  claude: Object.freeze({
+    MOVE: " If a line starts \"You can talk to Claude in Studio now\", tell her that line as it is said.",
+    ALLOWED: "the app she talks to Claude in",
+    MARKED: "Once a session is marked, tell her: \"Never rate, report or share a chat about a session: a thumbs rating or a report keeps the chat, whatever the settings say.\" Then ask her:",
+    NOTES: "Read the comments of the edit's page with ArtifactComments. The rest is in the rules for this row, below.",
+    FIRST: "First do what \"My notes are in\" does.",
+    BOARD: "its board published as a storyboard's is",
+    DOWNLOAD: "A Reel Kit download dropped in the chat / \"How is the Reel Kit setup going?\" | `reelkit install \"<download>\"`: tell her its steps, and that nothing is installed until Jason says yes; never add a yes to it / ",
+    SHOW: "First Read the file its For Claude line names, whole; then publish with the Artifact tool exactly the input that line gives, nothing added or changed. Never publish a page it did not print, and never share a page.",
+    LOCAL: "If a publish fails, run `reelkit storyboard \"<episode>\" <edit> local`: Reel Kit's own page opens on this Mac. Tell her what it says.",
+    PASS: "Pass each comment to `reelkit note \"<episode>\" <edit> <beat> \"<note>\"`, her words as written, its beat p and a number, or all for the whole page; then reply exactly `On it.` and resolve it. A comment \"Looks good\" on beat all is her go: run `reelkit go \"<episode>\" <edit>` for it, never a note. Then tell her what it says.",
+    GUIDE: " say its first line as given, then Read the file its For Claude line names, whole, and publish with the Artifact tool exactly the input that line gives, nothing added or changed; never share the page. If the publish fails, run `prompts page local` and say its line.",
+    HOW: " say its first two lines as given, then publish the page its For Claude line gives as for \"Show me the guide\", and ask the card it prints, word for word. If that publish fails, run `prompts how \"<step>\" local` with the same step, which opens the guide in her browser at that step, and say its line before the card."
+  }),
+  app: Object.freeze({
+    MOVE: "",
+    ALLOWED: "BRIMM Video Studio",
+    MARKED: "Once a session is marked, ask her:",
+    NOTES: "`reelkit note \"<episode>\" <edit> <beat> \"<note>\"` for each note she gives. The rest is in the rules for this row, below.",
+    FIRST: "First pass on, as \"My notes are in\" does, any note she gave that isn't passed on yet.",
+    BOARD: "its board opens beside the chat",
+    DOWNLOAD: "A Reel Kit download / \"How is the Reel Kit setup going?\" | Tell her: \"Reel Kit sets itself up. If it hasn't, ask Jason.\" / ",
+    SHOW: "Tell her what it says. The page opens beside the chat by itself: read and publish nothing.",
+    LOCAL: "If she says \"open it in my browser\", run `reelkit storyboard \"<episode>\" <edit> local`: Reel Kit's own page opens on this Mac, and notes she leaves there are passed on already. Tell her what it says.",
+    PASS: "Her notes come in this chat, not on the page. Pass each to `reelkit note \"<episode>\" <edit> <beat> \"<note>\"`, her words as written, its beat p and a number, or all for the whole page. If she hasn't said what they are, ask her: \"Which beat, and what should change?\" \"Looks good\" about the whole of it is her go: run `reelkit go \"<episode>\" <edit>` for it, never a note. Then tell her what it says.",
+    GUIDE: " say its line as given. The page opens beside the chat by itself: read and publish nothing. If she says \"open it in my browser\", run `prompts page local` and say its line.",
+    HOW: " say its first two lines as given, and ask the card it prints, word for word. If she says \"open it in my browser\", run `prompts how \"<step>\" local` with the same step, and say its line."
+  })
+});
+
 /** The folder's settings for Claude Code. The hook runs in exec form, with no shell, so each path is one argument as it is,
     and a hook that cannot run blocks the call (onFailure, Claude Code 2.1.295 or later) rather than letting it through. It
     is given her folder, which reads must stay in. Hooks are said to be on (disableAllHooks false): the mode rests on it. Claude
@@ -247,20 +285,74 @@ function openBroken(settings, { checkout, folder, facts, node }) {
 /** The files of her folder, `folder`, by their paths in it, each with its text: the checkout's path and node's put in. With the
     strict lock, today's; with the open lock, its settings (for the Mac `facts` describes), its own CLAUDE.md, and its own skill,
     which asks the card exactly as `episodes` prints it and reads a session's words from the file `edit.js` names. The strict lock's
-    CLAUDE.md and skill are kept as they are, so that a Mac with the strict lock keeps today's folder. */
-export function studioFiles({ checkout, node, folder, lock = "strict", facts }) {
+    CLAUDE.md and skill are kept as they are, so that a Mac with the strict lock keeps today's folder. `place` says where the skill is
+    read (PLACE): her folder in the Claude app ("claude"), or her chat in the app ("app"), whose rules are CLAUDE-app.md (chat-lock.js). */
+export function studioFiles({ checkout, node, folder, lock = "strict", facts, place = "claude", moved = false }) {
   const open = lock === "open";
+  if (!Object.hasOwn(PLACE, place)) throw new Error(`no such place for her skill: ${place}`);
+  const here = PLACE[place];
   return {
     "CLAUDE.md": filled(open ? "CLAUDE-open.md" : "CLAUDE.md", { checkout, node }),
     ".claude/settings.json": JSON.stringify(open ? openSettingsOf({ checkout, node, folder, facts }) : settingsOf({ checkout, node, folder }), null, 2) + "\n",
-    ".claude/skills/brimm-edit/SKILL.md": filled(open ? "SKILL-open.md" : "SKILL.md", { checkout, node }),
+    ".claude/skills/brimm-edit/SKILL.md": skillText({ checkout, node, lock, place, moved }),
     // The route from a script she has to a plan (PR H4): the skill's rows send Claude to read it, beside SKILL.md. The same file under either lock.
     ".claude/skills/brimm-edit/script.md": filled("script.md", { checkout, node }),
     // Her prompt guide (spec 2026-12-10-prompt-guide-design): help, the guide page and what matches no row. One row of the skill sends
     // Claude to read it, beside SKILL.md, as script.md is read. The same file under either lock, but rule 1's ending (PASS_OVER) and rule 3's
     // last sentence (ELSEWHERE).
-    ".claude/skills/brimm-edit/prompts.md": filled("prompts.md", { checkout, node }, open ? { ELSEWHERE: ELSEWHERE.open, PASS_OVER: PASS_OVER.open } : { ELSEWHERE: ELSEWHERE.strict, PASS_OVER: PASS_OVER.strict })
+    ".claude/skills/brimm-edit/prompts.md": filled("prompts.md", { checkout, node }, { ...here, ELSEWHERE: ELSEWHERE[open ? "open" : "strict"], PASS_OVER: PASS_OVER[open ? "open" : "strict"] })
   };
+}
+
+/** The text of SKILL.md: the lock's own template filled for `place`, or, when `moved` (chat-move.js: her chat is in the app now), the one
+    that says so and does no more. */
+const skillText = ({ checkout, node, lock, place, moved }) => filled(moved ? "SKILL-moved.md" : lock === "open" ? "SKILL-open.md" : "SKILL.md", { checkout, node }, PLACE[place]);
+
+/** The node her folder's settings run the guard with, or null when the folder `folder` has no settings that name one. */
+export function folderNode(folder) {
+  try {
+    return JSON.parse(readFileSync(join(folder, ".claude", "settings.json"), "utf8")).hooks.PreToolUse[0].hooks[0].args[1] || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Writes her folder's SKILL.md alone, the one the lock and `moved` call for, whole then renamed, and only when it differs: the two
+    weeks of the move end while Studio runs, with no one to run the installer. It makes no folder, and does nothing where her folder, its
+    skill's folder or the node its settings name is not there. Gives back whether it wrote. */
+export function writeHerSkill(home, { checkout, lock = "strict", moved = false }) {
+  let folder;
+  try {
+    folder = realpathSync.native(studioFolder(home));
+  } catch (e) {
+    return false;
+  }
+  const node = folderNode(folder);
+  if (!node || quotingFault({ checkout, node })) return false;
+  const target = join(folder, ".claude", "skills", "brimm-edit", "SKILL.md");
+  const text = skillText({ checkout, node, lock, place: "claude", moved });
+  try {
+    if (readFileSync(target, "utf8") === text) return false;
+  } catch (e) {
+    // One that cannot be read differs: writing it is what says why it cannot be.
+  }
+  return writeWhole(target, text);
+}
+
+/** `text` written to a name beside `target` and renamed into place, so a chat that starts meanwhile never reads half a file. The rename
+    replaces the name itself: a link put there becomes a plain file, and what it led to is not written. False, with nothing left beside it,
+    when the folder it goes in is not there; any other failure is thrown. */
+function writeWhole(target, text) {
+  const temp = join(dirname(target), `.${basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    writeFileSync(temp, text);
+    renameSync(temp, target);
+    return true;
+  } catch (error) {
+    rmSync(temp, { force: true });
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 /** Write her folder in `home`: its files, each written to a name beside it and renamed into place, so a chat that starts meanwhile
@@ -268,7 +360,7 @@ export function studioFiles({ checkout, node, folder, lock = "strict", facts }) 
     which is the folder Claude Code runs in, even when it was made by hand in another case. With the open lock it also makes
     the workshop, readable by her alone. A node or a checkout that cannot go inside double quotes (quotable) makes it throw before
     it makes anything. Gives back the folder. */
-export function writeStudio(home, { checkout, node, lock = "strict", facts }) {
+export function writeStudio(home, { checkout, node, lock = "strict", facts, moved = false }) {
   const fault = quotingFault({ checkout, node });
   if (fault) throw new Error(fault);
   if (lock === "open") {
@@ -277,19 +369,11 @@ export function writeStudio(home, { checkout, node, lock = "strict", facts }) {
   }
   mkdirSync(studioFolder(home), { recursive: true });
   const folder = realpathSync.native(studioFolder(home));
-  for (const [name, text] of Object.entries(studioFiles({ checkout, node, folder, lock, facts }))) {
+  for (const [name, text] of Object.entries(studioFiles({ checkout, node, folder, lock, facts, moved }))) {
     const target = join(folder, name);
     mkdirSync(dirname(target), { recursive: true });
-    const temp = join(dirname(target), `.${basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
-    // The rename replaces the name itself: a link put at one of these names becomes a plain file, and what it led to is not
-    // written, and a file whose mode was changed by hand takes a new file's mode. Studio never puts either in her folder.
-    try {
-      writeFileSync(temp, text);
-      renameSync(temp, target);
-    } catch (error) {
-      rmSync(temp, { force: true });
-      throw error;
-    }
+    // A file whose mode was changed by hand takes a new file's mode. Studio never puts one in her folder.
+    writeWhole(target, text);
   }
   mkdirSync(join(folder, "Pictures"), { recursive: true });
   // The scripts she puts in her folder to have a plan made of: a Read inside her folder passes the guard, so Scripts/ needs no change to it.
@@ -298,7 +382,7 @@ export function writeStudio(home, { checkout, node, lock = "strict", facts }) {
 }
 
 /** Why the guard refuses a tool call, as Claude says it to her. */
-const REFUSED = "In this folder Claude runs only BRIMM Video Studio's own commands. Ask Jason for anything else.";
+export const REFUSED = "In this folder Claude runs only BRIMM Video Studio's own commands. Ask Jason for anything else.";
 
 /** The tools the guard leaves to Claude Code's own rules: Claude's own bookkeeping, its list of what it is doing, its
     questions to her, and ToolSearch, which only loads a tool that then meets this guard. Read is left to them only inside
@@ -374,6 +458,29 @@ export function quotingFault({ checkout, node }) {
 /** Her skill, the one the guard lets her session use. */
 const SKILL = "brimm-edit";
 
+/** Her skill as her chat in the app has it, from a plugin folder made for the run (chat-lock.js writeSkill), and the three files
+    beside one another in it, which are all the chat may read there. */
+const PLUGIN_SKILL = `studio:${SKILL}`;
+const PLUGIN_FILES = ["SKILL.md", "script.md", "prompts.md"];
+
+/** For a Read of a path in the chat's skill folder, `skill`: whether it is one of the three skill files, the path asked taken from the
+    session's folder with .. resolved, and still that very file with its links followed, so that neither a file nor a folder on the way
+    made a link leads anywhere else (a file that is not there is not one). Null for a path that is not in the skill folder, or with no
+    skill folder: the folder's own rules (readable) answer those. */
+function skillRead(input, folder, skill) {
+  const given = input.tool_input && input.tool_input.file_path;
+  if (typeof given !== "string" || !given || typeof skill !== "string" || !isAbsolute(skill)) return null;
+  const path = resolve(input.cwd || folder || "/", given);
+  if (path !== join(skill) && !path.startsWith(join(skill, sep))) return null;
+  const name = PLUGIN_FILES.find((file) => path === join(skill, "skills", SKILL, file));
+  if (!name) return false;
+  try {
+    return realpathSync(path) === join(realpathSync(skill), "skills", SKILL, name);
+  } catch (e) {
+    return false;
+  }
+}
+
 /** A text as a regular expression matches it, letter for letter. */
 export const literally = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -411,15 +518,22 @@ export function editStart({ checkout, node }, { quotedOnly = false } = {}) {
     and for her skill. The node may be spelled three ways (editStart): this Mac's node in double quotes, the word node, or a plain
     path to node bare. Artifact and ArtifactComments are the narrow opening's (storyboard-opening.js openingDecision), asked first, its
     answer taken. "pass" for a tool left to Claude Code's own rules, which gives no answer, and for a read inside her
-    folder, `folder`; and "deny" for everything else, any other read, any other skill and any tool added later among them. */
-export function guardDecision(input, { checkout, node, folder = "", home, tmp = process.env.CLAUDE_CODE_TMPDIR || "/tmp", uid = process.getuid() }) {
+    folder, `folder`; and "deny" for everything else, any other read, any other skill and any tool added later among them. Her chat in
+    the app also names `skill`, the folder its skill is in: "allow" for a read of the three skill files there (skillRead), since they
+    are outside her folder, where Claude Code would ask and her chat grants no request, and "allow" for that skill. */
+export function guardDecision(input, { checkout, node, folder = "", home, tmp = process.env.CLAUDE_CODE_TMPDIR || "/tmp", uid = process.getuid(), skill = "" }) {
   const name = input && input.tool_name;
   // The narrow opening answers first for its two tools (storyboard-opening.js): a storyboard Studio staged in her folder, its page and its
   // comments, and nothing else. The home is the folder above hers, as for the open guard (R25).
   if (NARROW.includes(name)) return openingDecision(input, { home: home ?? (folder ? dirname(folder) : ""), folder });
   if (LEFT_TO_CLAUDE_CODE.has(name)) return { decision: "pass", reason: "" };
-  if (name === "Read") return readable(input, folder, tmp, uid) ? { decision: "pass", reason: "" } : { decision: "deny", reason: REFUSED };
-  if (name === "Skill" && input.tool_input && input.tool_input.skill === SKILL) return { decision: "allow", reason: "her skill" };
+  if (name === "Read") {
+    const ofSkill = skillRead(input, folder, skill);
+    if (ofSkill) return { decision: "allow", reason: "her skill" };
+    return (ofSkill ?? readable(input, folder, tmp, uid)) ? { decision: "pass", reason: "" } : { decision: "deny", reason: REFUSED };
+  }
+  const asked = name === "Skill" && input.tool_input ? input.tool_input.skill : null;
+  if (asked === SKILL || (asked === PLUGIN_SKILL && typeof skill === "string" && isAbsolute(skill))) return { decision: "allow", reason: "her skill" };
   if (name === "Bash") {
     const command = input.tool_input && input.tool_input.command;
     const start = editStart({ checkout, node });

@@ -63,6 +63,7 @@ import { putHereNow } from "./put-here.js";
 import { oweAtImport } from "./originals.js";
 import { hasXcodeTools, helperCommand, ownBin } from "./helpers.js";
 import { noteWaited, updatingWhy } from "./busy.js";
+import { claudeIn } from "./claude-at.js";
 
 /** How often a file's size is looked at while it arrives, and how many looks before it is left for the next time. They are the
     transcript tool's own numbers. */
@@ -106,7 +107,7 @@ const CLAUDE_PRINTED = 2000000;
     is looked for. swift comes with Xcode's command line tools, in /usr/bin. A file of that name is there on every Mac: until
     the tools are installed it is macOS's own stand-in, which finds no face and puts up a window offering to install them. So
     swift counts as found only when `xcodeTools` says the tools are here, and it is asked only when a file of that name is
-    there. swift is never looked for in `bin`. claude is Claude Code, which Claude is asked through. It is looked for in `bin` (node's own folder), then on PATH, then in /opt/homebrew/bin and /usr/local/bin, and last in .local/bin in the home folder,
+    there. swift is never looked for in `bin`. claude is Claude Code, which Claude is asked through. It is looked for as claude-at.js claudeIn looks, the one finder all of Studio uses: in `bin` (node's own folder), then on PATH, then in /opt/homebrew/bin and /usr/local/bin, and last in .local/bin in the home folder,
     where its own installer puts it: the launch agent's PATH has no home folder in it. `missing` says what is not there, in plain words. swift and claude are never among it: without
     swift the work goes on, and a Reel candidate is cropped at the centre of the picture, and without claude a reading and `ask` cannot ask
     Claude (the import never does). */
@@ -118,7 +119,7 @@ export function findPrograms(given = {}) {
   const ffprobe = dirs.map((dir) => join(dir, "ffprobe")).find((file) => exists(file)) || "";
   const named = [...path, "/usr/bin"].map((dir) => join(dir, "swift")).find((file) => exists(file)) || "";
   const swift = named && xcodeTools() ? named : "";
-  const claude = [bin, ...path, "/opt/homebrew/bin", "/usr/local/bin", join(env.HOME || homedir(), ".local", "bin")].map((dir) => join(dir, "claude")).find((file) => exists(file)) || "";
+  const claude = claudeIn({ home: env.HOME || homedir(), first: [bin], path, brew: true, exists }) || "";
   return { ...found, ffprobe, swift, claude, bin, missing: ffprobe ? found.missing : [...found.missing, "ffprobe is not installed. It comes with ffmpeg."] };
 }
 

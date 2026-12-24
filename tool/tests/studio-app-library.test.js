@@ -72,7 +72,7 @@ function libraryWordsLiterals() {
     .split("\n")
     .filter((line) => !line.trim().startsWith("//"))
     .join("\n");
-  return [...body.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => markedSwift(m[1]));
+  return [...body.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => markedSwift(m[1]).replace(/\\"/g, '"'));
 }
 
 describe("the library line", { skip: noChecker }, () => {
@@ -570,10 +570,11 @@ describe("the window's shell", () => {
     const window = codeOf(swiftSource("LibraryWindow.swift"));
     assert.match(window, /final class LibraryToolbar: NSObject, NSToolbarDelegate/);
     assert.match(window, /\.brandField\(\)/, "the search is a brandField");
-    // The centre is left out until L5 brings its Library | Chat switch: an empty item still draws its own glass on macOS 26 and later.
-    assert.doesNotMatch(window, /centeredItemIdentifiers/, "no centre item until L5");
-    assert.doesNotMatch(window, /library\.centre/, "no centre item until L5");
-    assert.match(window, /items: \[NSToolbarItem\.Identifier\] = \[\.flexibleSpace, search, add, newIdea\]/);
+    // The Library | Chat switch is the centre item only where the chat is offered: an empty item is never made, since it draws its
+    // own glass on macOS 26 and later.
+    assert.match(window, /chat \? \[\.flexibleSpace, pane, \.flexibleSpace, search, add, newIdea\] : \[\.flexibleSpace, search, add, newIdea\]/);
+    assert.match(window, /if model\.chatOn \{\s*toolbar\.centeredItemIdentifiers = \[LibraryToolbar\.pane\]/);
+    assert.doesNotMatch(window, /library\.centre/);
     assert.match(window, /\.toolbarStyle = \.unified/);
     assert.match(window, /LibraryWords\.find\b/);
     // + Add videos opens the Open panel from L2 (library window design 5.9).
@@ -1175,9 +1176,12 @@ describe("the window's code", () => {
     // The folders and files it names are these and no others: it reads the stand-in library's folder and add's, and writes
     // library-pictures. Every other path it makes is a name joined to one of these.
     const literal = [...pictures.matchAll(/appendingPathComponent\("([^"\\]*)"\)/g)].map((m) => m[1]);
-    assert.deepEqual([...new Set(literal)].sort(), ["add", "brimm-fake-engine", "files", "library", "library-pictures"]);
-    const asked = [...pictures.matchAll(/\b(?:text|word)\((watched|added|files), "([^"]*)"\)/g)].map((m) => `${m[1]}/${m[2]}`);
-    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "files/scenario", "watched/choose", "watched/job", "watched/picture", "watched/scenario"]);
+    assert.deepEqual([...new Set(literal)].sort(), ["add", "brimm-fake-engine", "chat", "files", "library", "library-pictures"]);
+    const asked = [...pictures.matchAll(/\b(?:text|word)\((watched|added|files|talked), "([^"]*)"\)/g)].map((m) => `${m[1]}/${m[2]}`);
+    assert.deepEqual([...new Set(asked)].sort(), ["added/drop", "added/scenario", "files/scenario", "talked/hidden", "talked/scenario", "talked/small", "watched/choose", "watched/job", "watched/picture", "watched/scenario"]);
+    // The chat's picture sends a made-up message to the stand-in, the only host a stand-in build holds; it never answers a card.
+    assert.equal((pictures.match(/\.send\(\)/g) ?? []).length, 1);
+    assert.doesNotMatch(pictures, /\.answer\(|\.askDelete\(|\.confirm\(/);
     assert.equal((pictures.match(/contentsOfFile:/g) ?? []).length, 1, "one reader, of a file it names");
     // Its one write is a PNG into library-pictures; it removes, moves, copies and starts nothing.
     assert.equal((pictures.match(/\.write\(to:/g) ?? []).length, 1);

@@ -5,6 +5,7 @@ import AppKit
 import CoreText
 import Foundation
 import PDFKit
+import WebKit
 
 /// Prints `value` as JSON and ends with 0. A nil prints as null, a Bool as true or false and a String as a JSON string.
 func emit(_ value: Any?) -> Never {
@@ -455,6 +456,117 @@ func checkPDF(_ args: [String]) -> Never {
         let box = page.bounds(for: .mediaBox)
         emit(["pages": document.pageCount, "width": Double(box.width), "height": Double(box.height)])
     }
+    app.run()
+    exit(1)
+}
+
+// MARK: PageRule.swift and PageView.swift
+
+/// page-rules <folder>: the content rules of a page in that folder.
+func checkPageRules(_ args: [String]) -> Never {
+    let words = exactly(1, args, "page-rules")
+    let rules = pageRules(folder: URL(fileURLWithPath: words[0], isDirectory: true))
+    emit(try? JSONSerialization.jsonObject(with: Data(rules.utf8)))
+}
+
+/// page-move <folder> <url> <clicked> <new window>: show, cut or refuse.
+func checkPageMove(_ args: [String]) -> Never {
+    let words = exactly(4, args, "page-move")
+    guard let url = URL(string: words[1]) else { fail("\(words[1]) is no URL.") }
+    emit(pageMove(to: url, folder: URL(fileURLWithPath: words[0], isDirectory: true), clicked: trueOrFalse(words[2]), newWindow: trueOrFalse(words[3])).rawValue)
+}
+
+/// How many pixels of the picture are plainly red, and how many plainly blue.
+private func redAndBlue(_ picture: NSImage) -> (Int, Int) {
+    guard let data = picture.tiffRepresentation, let map = NSBitmapImageRep(data: data) else { return (0, 0) }
+    var red = 0
+    var blue = 0
+    for y in 0..<map.pixelsHigh {
+        for x in 0..<map.pixelsWide {
+            guard let colour = map.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+            if colour.redComponent > 0.8 && colour.greenComponent < 0.3 && colour.blueComponent < 0.3 { red += 1 }
+            if colour.blueComponent > 0.8 && colour.redComponent < 0.3 && colour.greenComponent < 0.3 { blue += 1 }
+        }
+    }
+    return (red, blue)
+}
+
+private var pageHeld: [Any] = []
+
+/// page-load <folder> <seconds> [plain|click]: the folder's index page held by PageHolder, as the window holds it, in a window that is wholly clear,
+/// and looked at after that many seconds: { loaded, title, url, opened, drags, red, blue }. With `plain`, a web view with no rule, no
+/// guard and scripts on, to show what the listener and the picture would catch. With `click`, once the page has loaded the link with
+/// the id "it" is clicked by the app's own script. It ends with 3 when there is no window server.
+func checkPageLoad(_ args: [String]) -> Never {
+    let words = atLeast(2, args, "page-load")
+    guard CGSessionCopyCurrentDictionary() != nil else {
+        FileHandle.standardError.write(Data("no window server\n".utf8))
+        exit(3)
+    }
+    guard let seconds = Double(words[1]) else { fail("page-load takes a number of seconds.") }
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    // On a Mac at full load macOS starves a program with no window on screen, and WebKit then draws nothing for it: the run says it is
+    // at work for the person, and its window is put on screen wholly clear, where it takes no click and no focus.
+    pageHeld = [ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "page-load")]
+    let folder = URL(fileURLWithPath: words[0], isDirectory: true)
+    let file = folder.appendingPathComponent("index.html")
+    let frame = NSRect(x: 0, y: 0, width: 800, height: 900)
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.orderFrontRegardless()
+    var loaded = false
+    var opened: [String] = []
+    var web: () -> WKWebView? = { nil }
+    let clicks = words.count > 2 && words[2] == "click"
+    if words.count > 2 && !clicks {
+        let view = WKWebView(frame: frame)
+        window.contentView = view
+        view.loadFileURL(file, allowingReadAccessTo: folder.deletingLastPathComponent())
+        web = { view }
+        pageHeld += [view]
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds - 0.5) { loaded = !view.isLoading }
+    } else {
+        let holder = PageHolder(folder: folder, file: file, open: { opened.append($0.absoluteString) }, said: { loaded = $0 })
+        holder.frame = frame
+        window.contentView = holder
+        web = { holder.web }
+        pageHeld += [holder]
+    }
+    var asked = 0
+    // A picture that never comes is said, with how far the page got, so that a run does not only time out.
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 100) { fail("page-load drew nothing: loaded \(loaded), at \(web()?.url?.lastPathComponent ?? "nothing"), after \(asked) askings") }
+    // The page is given `seconds`, and then as long as it needs to have loaded (40 s at most). With `click`, the link is clicked once the
+    // page has loaded, and the page is given `seconds` again. WebKit sometimes never answers one asking for a picture of a window that
+    // is not on screen, on a Mac at full load, so it is asked again every 4 s until one is answered; the first answer ends the run.
+    var clicked = !clicks
+    let began = Date()
+    var from = began
+    func picture() {
+        guard let view = web() else { emit(["loaded": false, "title": NSNull(), "url": NSNull(), "opened": opened, "drags": 0, "red": 0, "blue": 0]) }
+        asked += 1
+        view.takeSnapshot(with: nil) { picture, _ in
+            let (red, blue) = picture.map(redAndBlue) ?? (0, 0)
+            emit(["loaded": loaded, "title": view.title ?? "", "url": view.url?.absoluteString ?? "", "opened": opened,
+                  "drags": view.registeredDraggedTypes.count, "red": red, "blue": blue])
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { picture() }
+    }
+    func wait() {
+        let ready = loaded || Date().timeIntervalSince(began) > 40
+        if !clicked && ready {
+            clicked = true
+            from = Date()
+            web()?.evaluateJavaScript("document.getElementById('it').click()")
+        } else if clicked && ready && Date().timeIntervalSince(from) >= seconds {
+            picture()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { wait() }
+    }
+    DispatchQueue.main.async { wait() }
     app.run()
     exit(1)
 }
@@ -1651,6 +1763,289 @@ func checkAddClient(_ args: [String]) -> Never {
     dispatchMain()
 }
 
+// MARK: Chat.swift
+
+/// The Bool that `word` says: true or false.
+func trueOrFalse(_ word: String) -> Bool {
+    switch word {
+    case "true": return true
+    case "false": return false
+    default: fail("\"\(word)\" is neither true nor false.")
+    }
+}
+
+/// stdin as a JSON object.
+func objectInput() -> [String: Any] {
+    guard let object = objectOf(String(decoding: readInput(), as: UTF8.self)) else { fail("stdin is not a JSON object.") }
+    return object
+}
+
+/// The lines of stdin, each ended by a line feed.
+func chatInputLines() -> [String] {
+    var lines = String(decoding: readInput(), as: UTF8.self).components(separatedBy: "\n")
+    if lines.last == "" { lines.removeLast() }
+    return lines
+}
+
+func checkChatOffered(_ args: [String]) -> Never {
+    let words = exactly(2, args, "chat-offered")
+    emit(["offered": chatOffered(shipped: trueOrFalse(words[0]), fake: trueOrFalse(words[1])), "shipped": chatShipped])
+}
+
+/// chat-failed <home> <now in ms>: the failure noted in that home, as the app notes a chat that couldn't start.
+func checkChatFailed(_ args: [String]) -> Never {
+    let words = exactly(2, args, "chat-failed")
+    guard let now = Double(words[1]) else { fail("chat-failed takes a home and a time in milliseconds.") }
+    emit(["noted": noteChatStartFailed(home: words[0], now: Date(timeIntervalSince1970: now / 1000))])
+}
+
+/// chat-failed-command <app> <dev|laptop> <checkout|none>: the host's command when it is run only to note a failure.
+func checkChatFailedCommand(_ args: [String]) -> Never {
+    let words = exactly(3, args, "chat-failed-command")
+    emit(commandValue(chatFailedCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2])))
+}
+
+/// page-kind <kind>: the margin beside a page of that kind, and what is said of one that couldn't be shown.
+func checkPageKind(_ args: [String]) -> Never {
+    let words = exactly(1, args, "page-kind")
+    emit(["margin": pageMargin(kind: words[0]), "fault": pageFaultLine(kind: words[0])])
+}
+
+func checkChatCommand(_ args: [String]) -> Never {
+    let words = exactly(3, args, "chat-command")
+    emit(commandValue(chatCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2])))
+}
+
+/// Whether each line of stdin is one readChatLine reads: { read }.
+func checkChatLines(_ args: [String]) -> Never {
+    _ = exactly(0, args, "chat-lines")
+    emit(["read": chatInputLines().map { readChatLine($0) != nil }])
+}
+
+/// The title and the line under it of each chat of a `chats` line: stdin { line, names }, `zone` the time zone's name.
+func checkChatTitles(_ args: [String]) -> Never {
+    let words = exactly(1, args, "chat-titles")
+    let input = objectInput()
+    guard let zone = TimeZone(identifier: words[0]), let line = input["line"] as? String, let names = input["names"] as? [String: String],
+          case .chats(let chats)? = readChatLine(line) else { fail("chat-titles takes a zone, and stdin's chats line and names.") }
+    emit(chats.map { [chatTitle($0, names: names, zone: zone), chatUnder($0, names: names, zone: zone) as Any? ?? NSNull()] })
+}
+
+/// A card's draft after its acts: stdin { questions, acts: [["pick", q, o] | ["type", q, words]] }, printed as { atOnce, answers }.
+func checkChatCard(_ args: [String]) -> Never {
+    _ = exactly(0, args, "chat-card")
+    let input = objectInput()
+    let line: [String: Any] = ["chat": 1, "event": "card", "id": "a", "card": "c", "questions": input["questions"] ?? NSNull()]
+    guard let data = try? JSONSerialization.data(withJSONObject: line), case .card(_, _, let questions)? = readChatLine(String(decoding: data, as: UTF8.self)),
+          let acts = input["acts"] as? [[Any]] else { fail("chat-card takes questions and acts.") }
+    var draft = CardDraft(questions)
+    for act in acts {
+        guard act.count == 3, let what = act[0] as? String, let question = act[1] as? Int else { fail("An act is three words.") }
+        if what == "pick", let option = act[2] as? Int {
+            draft.pick(question, option)
+        } else if what == "type", let words = act[2] as? String {
+            draft.typing(question, words)
+        } else {
+            fail("An act picks or types.")
+        }
+    }
+    emit(["atOnce": draft.atOnce, "answers": draft.answers.map { $0.map(\.object) } as Any? ?? NSNull()])
+}
+
+/// The ChatTarget a step's word or object names: "new", { video } or { chat }.
+func chatTargetOf(_ value: Any) -> ChatTarget {
+    if value as? String == "new" { return .new }
+    if let object = value as? [String: String] {
+        if let video = object["video"] { return .video(video) }
+        if let chat = object["chat"] { return .chat(chat) }
+    }
+    fail("\(value) is no target.")
+}
+
+func chatTargetValue(_ target: ChatTarget) -> Any {
+    switch target {
+    case .new: return "new"
+    case .video(let video): return ["video": video]
+    case .chat(let id): return ["chat": id]
+    }
+}
+
+func chatStateValue(_ state: ChatState) -> [String: Any] {
+    let null: Any = NSNull()
+    let host: String
+    switch state.host {
+    case .off: host = "off"
+    case .starting: host = "starting"
+    case .up: host = "up"
+    case .ended: host = "ended"
+    }
+    let phase: String
+    switch state.phase {
+    case .none: phase = "none"
+    case .opening: phase = "opening"
+    case .ready: phase = "ready"
+    case .old: phase = "old"
+    case .shut: phase = "shut"
+    }
+    var ask: Any = null
+    switch state.ask {
+    case .leave(let target, _)?: ask = ["leave", chatTargetValue(target)]
+    case .delete(let id)?: ask = ["delete", id]
+    case nil: break
+    }
+    let items: [[Any]] = state.items.map { item in
+        switch item.kind {
+        case .hers(let words, let waits): return ["hers", words, waits]
+        case .claude(let text): return ["claude", text]
+        case .card(let card): return ["card", card.card, card.answers.map { $0.map(\.object) } as Any? ?? null, card.gone]
+        case .note(let words): return ["note", words]
+        }
+    }
+    return ["host": host, "hostGone": state.hostGone, "failures": state.failures, "entries": state.entries.map(\.id), "shown": state.shown.map(chatTargetValue) ?? null,
+            "phase": phase, "ask": ask, "jobs": state.jobs, "quitting": state.quitting, "items": items, "itemIds": state.items.map(\.id),
+            "older": state.older, "draft": state.draft, "line": state.line as Any? ?? null, "working": state.working,
+            "boxOpen": state.boxOpen, "canSend": state.canSend, "canStop": state.canStop, "canDelete": state.canDelete,
+            "answering": state.answering, "openID": state.openID as Any? ?? null, "waitsForOpen": state.waitsForOpen, "shownVideo": state.shownVideo as Any? ?? null,
+            "startsAnew": state.startsAnew,
+            "page": state.page.map { ["at": $0.at, "kind": $0.kind, "title": $0.title, "folder": $0.folder, "file": $0.file] as [String: Any] } as Any? ?? null,
+            "cards": state.items.compactMap { item -> [Any]? in
+                guard case .card(let card) = item.kind else { return nil }
+                let draft = state.cardDraft(item.id, card.questions)
+                return [card.card, draft.typed(0) as Any? ?? null, draft.answers.map { $0.map(\.object) } as Any? ?? null]
+            }]
+}
+
+/// Steps applied to a new state: stdin a list of ["took", event], ["choose", target, words|null] and each other act by its name with
+/// its arguments. Printed as { sent, state }: every request's line without "chat", and the state with what VoiceOver was told.
+func checkChatRun(_ args: [String]) -> Never {
+    _ = exactly(0, args, "chat-run")
+    guard let steps = (try? JSONSerialization.jsonObject(with: readInput())) as? [[Any]] else { fail("chat-run takes a list of steps.") }
+    var state = ChatState()
+    var sent: [Any] = []
+    var says: [String] = []
+    for step in steps {
+        guard let act = step.first as? String else { fail("A step starts with its name.") }
+        let word = { (at: Int) -> String in
+            guard step.count > at, let word = step[at] as? String else { fail("\(act) takes a word at \(at).") }
+            return word
+        }
+        let before = state
+        var out: [ChatRequest] = []
+        switch act {
+        case "started": state.started()
+        case "hostEnded": state.hostEnded(status: Int32(step[1] as? Int ?? 0))
+        case "gaveUp": state.gaveUp()
+        case "quitting": state.quitting = true
+        case "took":
+            guard let data = try? JSONSerialization.data(withJSONObject: step[1]), let event = readChatLine(String(decoding: data, as: UTF8.self)) else { fail("\(step[1]) is no event.") }
+            out = state.took(event)
+        case "choose": out = state.choose(chatTargetOf(step[1]), words: step.count > 2 ? step[2] as? String : nil)
+        case "confirm": out = state.confirm()
+        case "cancelAsk": state.cancelAsk()
+        case "type": state.type(word(1))
+        case "send": out = state.send(message: word(1))
+        case "answer":
+            guard let answers = step[2] as? [[String: Any]] else { fail("answer takes a card and answers.") }
+            out = state.answer(word(1), answers.map { answer in
+                if let labels = answer["picked"] as? [String] { return .picked(labels) }
+                return .typed(answer["typed"] as? String ?? "")
+            })
+        case "stop": out = state.stop()
+        case "stopJobs": out = state.stopJobs()
+        case "askDelete": state.askDelete(word(1))
+        case "openAgain": out = state.openAgain()
+        case "pickCard": state.pickCard(word(1), step[2] as? Int ?? -1, step[3] as? Int ?? -1)
+        case "typeCard": state.typeCard(word(1), step[2] as? Int ?? -1, step[3] as? String ?? "")
+        case "suggest": state.suggest(word(1), video: step[2] as? String)
+        case "closePage": state.closePage()
+        case "pageShown": out = state.pageShown(at: step[1] as? Int ?? -1, shown: step[2] as? Bool ?? false)
+        default: fail("chat-run knows no act \"\(act)\".")
+        }
+        for request in out {
+            guard let line = request.line, var object = objectOf(line) else { fail("a request made no line.") }
+            object["chat"] = nil
+            sent.append(object)
+        }
+        if let said = chatSays(from: before, to: state) { says.append(said) }
+    }
+    var value = chatStateValue(state)
+    value["says"] = says
+    emit(["sent": sent, "state": value])
+}
+
+func checkBoxKey(_ args: [String]) -> Never {
+    let words = exactly(2, args, "box-key")
+    emit(boxKey(command: words[0], shift: words[1] == "true").rawValue)
+}
+
+func checkFollowsEnd(_ args: [String]) -> Never {
+    let words = exactly(1, args, "follows-end")
+    guard let below = Double(words[0]) else { fail("follows-end takes a number.") }
+    emit(followsEnd(below: below))
+}
+
+// MARK: ChatText.swift
+
+private func chatSpanValue(_ span: ChatSpan) -> Any {
+    if span.link { return ["a", span.text] }
+    return span.medium ? ["m", span.text] : span.text
+}
+
+/// stdin's text as its blocks: ["p",spans], ["h",spans], ["li",depth,mark,spans], ["code",text], ["table",header,rows].
+func checkChatText(_ args: [String]) -> Never {
+    _ = exactly(0, args, "chat-text")
+    let value = { (spans: [ChatSpan]) -> [Any] in spans.map(chatSpanValue) }
+    let blocks: [[Any]] = chatBlocks(String(decoding: readInput(), as: UTF8.self)).map { block in
+        switch block {
+        case .paragraph(let spans): return ["p", value(spans)]
+        case .heading(let spans): return ["h", value(spans)]
+        case .item(let depth, let mark, let spans): return ["li", depth, mark, value(spans)]
+        case .code(let text): return ["code", text]
+        case .table(let header, let rows): return ["table", header.map(value), rows.map { $0.map(value) }]
+        }
+    }
+    emit(blocks)
+}
+
+func checkChatLink(_ args: [String]) -> Never {
+    let words = exactly(1, args, "chat-link")
+    emit(chatLink(words[0])?.absoluteString)
+}
+
+// MARK: ChatClient.swift
+
+private var chatClient: ChatClient?
+
+/// Runs the program, sends it stdin's lines, ends it and waits for its end, at most 5 s: { started, lines, code, ends }, each line
+/// as its JSON.
+func checkChatClient(_ args: [String]) -> Never {
+    let words = atLeast(1, args, "chat-client")
+    let requests = chatInputLines()
+    let client = ChatClient(command: Command(program: words[0], arguments: Array(words.dropFirst())), environment: ProcessInfo.processInfo.environment)
+    var lines: [Any] = []
+    var code: Int32?
+    var ends = 0
+    let report = { (started: Bool) in
+        emit(["started": started, "lines": lines, "code": code.map { Int($0) } as Any? ?? NSNull(), "ends": ends])
+    }
+    client.onLines = { batch in
+        for line in batch { lines.append(objectOf(line) ?? ["unread": line]) }
+    }
+    client.onEnd = { status in
+        ends += 1
+        code = status
+        // A second end, which there must never be, would be counted here.
+        if ends == 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { report(true) } }
+    }
+    if !client.start() { report(false) }
+    chatClient = client
+    for request in requests { client.send(request) }
+    client.end()
+    client.send("{\"chat\":1,\"do\":\"list\"}")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { report(true) }
+    dispatchMain()
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -1763,5 +2158,26 @@ case "trash-command": checkTrashCommand(rest)
 case "trash-look": checkTrashLook(rest)
 case "trash-request": checkTrashRequest(rest)
 case "wrap": checkWrap(rest)
+case "chat-offered": checkChatOffered(rest)
+case "chat-command": checkChatCommand(rest)
+case "chat-failed": checkChatFailed(rest)
+case "chat-failed-command": checkChatFailedCommand(rest)
+case "page-kind": checkPageKind(rest)
+case "chat-lines": checkChatLines(rest)
+case "chat-titles": checkChatTitles(rest)
+case "chat-card": checkChatCard(rest)
+case "chat-run": checkChatRun(rest)
+case "card-settled":
+    let at = rest.compactMap(Double.init)
+    guard at.count == 2 else { fail("card-settled takes when the card moved and now.") }
+    emit(cardSettled(since: at[0], now: at[1]))
+case "chat-text": checkChatText(rest)
+case "box-key": checkBoxKey(rest)
+case "follows-end": checkFollowsEnd(rest)
+case "chat-link": checkChatLink(rest)
+case "chat-client": checkChatClient(rest)
+case "page-rules": checkPageRules(rest)
+case "page-move": checkPageMove(rest)
+case "page-load": checkPageLoad(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

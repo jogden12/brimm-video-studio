@@ -477,7 +477,7 @@ describe("the window's code for the files jobs", () => {
     assert.match(model(), /var filesHoldQuit: Bool \{ !filesWaitOver && /);
     assert.match(member(model(), "    private func runFiles("), /filesWaitOver = false/);
     assert.match(member(app, "    private func filesDone()"), /guard filesWaiting, !mayQuit[\s\S]*quitByRule\(\) == \.terminateNow[\s\S]*quitNow\(\)/);
-    assert.match(member(app, "    func applicationShouldTerminate("), /if addWaiting \|\| filesWaiting \{ return \.terminateLater \}/);
+    assert.match(member(app, "    func applicationShouldTerminate("), /if addWaiting \|\| filesWaiting \|\| chatWaiting \{ return \.terminateLater \}/);
     assert.match(member(model(), "    private func filesEnded("), /onFilesDone\?\(\)/);
     assert.doesNotMatch(member(app, "    func applicationShouldTerminate("), /filesRun/);
     assert.match(model(), /self\.endFilesForQuit\(\)\s*self\.updater\.install\(\)/);

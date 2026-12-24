@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CHAT_QUIET_MS, CHAT_RECENT, CHAT_UNTOLD, chatNoteFile, noteChat, quietWhy } from "../busy.js";
+import { CHAT_ANSWERING, CHAT_QUIET_MS, CHAT_RECENT, CHAT_UNTOLD, chatNoteFile, noteChat, quietWhy } from "../busy.js";
+import { writeChatRun } from "../chat-run.js";
 import { macLock } from "../reel-kit-worker.js";
 import { lockFile } from "../run.js";
 import { runsFolder, settingsFile } from "../settings.js";
@@ -216,5 +217,18 @@ describe("quiet", () => {
       assert.equal(noteChat({ home, now: NOW }), false);
       assert.equal(noteShown({ home, now: NOW }), false);
     });
+  });
+});
+
+describe("quiet and her chat in the app", () => {
+  it("is not quiet while a reply is under way, and is while the chat only stands open", () => {
+    const host = { pid: 4321, start: "Mon Oct 26 09:00:00 2026" };
+    const on = (answering) =>
+      withHome((home) => {
+        writeChatRun(home, { version: 1, host, claude: host, chat: "made-up", folder: "/nowhere", answering });
+        return quietOn(home, { alive: (pid) => pid === host.pid, startOf: () => host.start });
+      });
+    assert.equal(on(true), CHAT_ANSWERING);
+    assert.equal(on(false), "");
   });
 });

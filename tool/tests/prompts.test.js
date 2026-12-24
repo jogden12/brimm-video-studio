@@ -8,11 +8,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { REEL_KIT_STATES } from "../guide.js";
 import { NOT_HERE, PROMPTS, STEPS, cardFor, likeCard, notHereLine, notHereList, offered, stepCard, stepOf } from "../prompts.js";
+import { herWords } from "./skill-rows.js";
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
 const GUIDE_SOURCE = readFileSync(join(TOOL, "guide.js"), "utf8");
-const SKILL = readFileSync(join(TOOL, "studio", "SKILL.md"), "utf8");
-const SKILL_OPEN = readFileSync(join(TOOL, "studio", "SKILL-open.md"), "utf8");
+const SKILL = herWords("SKILL.md");
+const SKILL_OPEN = herWords("SKILL-open.md");
 
 // Every stage the guide can return: each toDo("…") of guide.js, BRIMM Ops' steps, done, and each Reel Kit state's.
 const STAGES = [...new Set([...[...GUIDE_SOURCE.matchAll(/toDo\("([a-z0-9-]+)"/g)].map((m) => m[1]), "ops", "done", ...REEL_KIT_STATES.map((s) => `reel-kit-${s}`)])];

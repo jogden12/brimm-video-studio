@@ -102,7 +102,7 @@ export const TAKE_OVER_SAY = Object.freeze({
   waiting: "Waiting for this Mac to be free: something is at work on it.",
   putting: "Putting the new copy in place.",
   finishing: "Finishing the install on this Mac. This can take a few minutes.",
-  installed: (version, build) => `BRIMM Video Studio ${version}, build ${build}, is installed and set up. Start a new chat in Claude so it reads this version.`,
+  installed: (version, build) => `BRIMM Video Studio ${version}, build ${build}, is installed and set up. Start a new chat so it reads this version.`,
   window: (version, build, place) => `BRIMM Video Studio ${version}, build ${build}, is in ${place}, and its window is open to set this Mac up.`,
   windowShut: (version, build, place) => `BRIMM Video Studio ${version}, build ${build}, is in ${place}. Open it to set this Mac up.`,
   unfinished: (version, build, place) =>

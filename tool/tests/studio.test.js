@@ -9,7 +9,7 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, op
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { studioFiles, writeStudio, guardDecision, openSettingsOf, studioFolder } from "../studio.js";
+import { CHAT_MARK, PLACE, studioFiles, writeStudio, guardDecision, openSettingsOf, studioFolder } from "../studio.js";
 import { OPENING_REFUSED } from "../storyboard-opening.js";
 import { COMMAND_NAMES, HELP, LOCK_CHANGED, editMain, wordsLine } from "../edit.js";
 import { HELD_NARROWED, HELD_REFUSED } from "../held.js";
@@ -23,7 +23,7 @@ import { episodeAs, FOLDER as FOLDER_NAME } from "./episodes.js";
 import { episode } from "./phase4.js";
 import { CHECKOUT, NODE, EDIT, ALLOWED, NODE_CASES, UNQUOTABLE_NODES, UNQUOTABLE_CHECKOUTS, spellingsOf, APP_NODE, HOME_APP_NODE, APP_ONLY, appOnlyRuns, OWN, REFUSED as NOT_OWN, NODE_FAULT, CHECKOUT_FAULT, strictStartsOf, tailRefusals } from "./guard-cases.js";
 import { openWorld } from "./open-world.js";
-import { lineOf, rowWithRules, rulesOf, rulesOfRow, withRules } from "./skill-rows.js";
+import { herWords, lineOf, rowWithRules, rulesOf, rulesOfRow, withRules } from "./skill-rows.js";
 import { NOT_HERE, notHereLine, notHereList } from "../prompts.js";
 
 const FOLDER = "/Users/sallie/BRIMM Video Studio";
@@ -209,7 +209,7 @@ describe("her folder's settings", () => {
     assert.doesNotMatch(skill, /OpusClip/i);
   });
   it("keep the two skills in step on the Reels: the same list row, the same row for making one, the same line of what is not ready, and OpusClip in neither", () => {
-    const [strict, open] = ["SKILL.md", "SKILL-open.md"].map((name) => readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8"));
+    const [strict, open] = ["SKILL.md", "SKILL-open.md"].map((name) => herWords(name));
     const starts = ['| "Show me the Reels" |', '| "Make Reel 2" / "Open Reel 2 in HyperFrames" |', "- A Reel from Claude's suggestions, when it says this Mac isn't set up for HyperFrames:"];
     const lines = (text) => starts.map((start) => text.split("\n").find((line) => line.startsWith(start)));
     assert.ok(lines(strict).every(Boolean), "the strict skill holds all three");
@@ -274,7 +274,7 @@ describe("her folder's settings", () => {
     // `spell` says part by part what still keeps the old spelling and what changes it: a part exported again from HyperFrames and handed off,
     // a part shown in Final Cut, Shared and finished again, a finished video's Reel handed off with "hand off the Reels". The skill used to say
     // Final Cut's way of every one, which is wrong for a part made in HyperFrames. Its two files say it in one row, word for word.
-    const [strict, open] = ["SKILL.md", "SKILL-open.md"].map((name) => readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8"));
+    const [strict, open] = ["SKILL.md", "SKILL-open.md"].map((name) => herWords(name));
     const rowsOf = (text) => text.split("\n").filter((line) => line.startsWith('| "It\'s Hormozi, not Hormozy" |'));
     for (const text of [strict, open]) {
       const [bare, ...others] = rowsOf(text);
@@ -289,7 +289,7 @@ describe("her folder's settings", () => {
     const LINE = '- Checking the setup: "That isn\'t ready yet; ask Jason." Archiving a video: "Archive it in the library window: choose the video, then Archive." Freeing space: "Do it in the library window: choose the video, then Free up space." The Trash: "Do it in the library window: choose the video, then Move to Trash…." Deleting a video: "To delete a video, use the library window: choose the video. Delete from Dropbox… takes its recording out of Dropbox; Move to Trash… takes this Mac\'s files."';
     assert.ok(LINE.length < 600, `${LINE.length} characters`);
     for (const [name, under] of [["SKILL.md", 271], ["SKILL-open.md", 270]]) {
-      const text = readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8");
+      const text = herWords(name);
       const notReady = text.slice(text.indexOf("## Not ready yet"), text.indexOf("## Keeping an episode's folder on this Mac"));
       assert.equal(notReady.split("\n").filter((line) => line === LINE).length, 1, `${name}: ${notReady}`);
       assert.equal(text.split("Free up space").length, 2, `${name}: said once`);
@@ -576,7 +576,7 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
   });
   it("keeps Jason's line, passes the unfinished update on, and offers no update (Studio app, phase 3)", () => {
     for (const name of ["SKILL.md", "SKILL-open.md"]) {
-      const text = readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8");
+      const text = herWords(name);
       const start = sectionOf(text, "## At the start of each session");
       for (const words of [
         'If it says "Jason has a newer BRIMM Video Studio", tell her: "Jason has a newer BRIMM Video Studio; ask him to update this Mac when it suits."',
@@ -859,7 +859,7 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
     const AGAIN = 'When it ends with a For Claude line, tell her the line before it in plain words, then run the command that line gives after "next:", exactly as written, in the background, without asking; never say the For Claude line.';
     const SAME = 'That run is the same wait going on, so "once per video" allows it.';
     for (const name of ["SKILL.md", "SKILL-open.md"]) {
-      const text = readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8");
+      const text = herWords(name);
       const lines = text.split("\n");
       const runs = lines.filter((line) => line.includes('run `guide "<video>" tell` in the background'));
       assert.equal(runs.length, 2, `${name}: the line for "Tell me when it's ready" and the one for work in the background`);
@@ -893,7 +893,7 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
     assert.ok(guide.includes("I'll tell you here; the Mac doing the work shows a notice too"));
   });
   it("says nothing of Final Cut in either skill, and the two keep the same sections for what is not ready and how to hand it off (Phase 2, F8)", () => {
-    const [strict, open] = ["SKILL.md", "SKILL-open.md"].map((name) => readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8"));
+    const [strict, open] = ["SKILL.md", "SKILL-open.md"].map((name) => herWords(name));
     for (const text of [strict, open]) {
       assert.doesNotMatch(text.split("also for a video it says was edited in Final Cut before").join(""), /Final Cut|Share it|Export XML|## By hand in/);
       assert.ok(text.includes('"Shall I open it in HyperFrames?" when it says to open it there, also for a video it says was edited in Final Cut before'));
@@ -901,7 +901,7 @@ describe("her skill, and the card she answers what a video is on (spec 2026-10-2
     for (const head of ["## Not ready yet", "## Keeping an episode's folder on this Mac", "## In HyperFrames, to hand it off"]) assert.equal(sectionOf(open, head), sectionOf(strict, head), head);
   });
   it("tells her to export into the exports folder this Mac was set up with, when the guide or the open names one, in both skills (Phase 3, L1b fix 2)", () => {
-    const [strict, open] = ["SKILL.md", "SKILL-open.md"].map((name) => readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8"));
+    const [strict, open] = ["SKILL.md", "SKILL-open.md"].map((name) => herWords(name));
     for (const [name, text] of [["SKILL.md", strict], ["SKILL-open.md", open]]) {
       const steps = sectionOf(text, "## In HyperFrames, to hand it off").split("\n");
       const step = (n) => steps.find((line) => line.startsWith(`${n}. `)) ?? "";
@@ -1204,6 +1204,117 @@ describe("the guard and her skill", () => {
     const skill = (name) => guardDecision({ tool_name: "Skill", tool_input: { skill: name } }, { checkout: CHECKOUT, node: NODE }).decision;
     assert.equal(skill("brimm-edit"), "allow");
     for (const other of ["something-else", "brimm-edit-2", "", undefined]) assert.equal(skill(other), "deny", other);
+  });
+});
+
+describe("the guard and the chat's skill folder", () => {
+  // Her chat in the app gives Claude Code its skill from a folder made for that run (chat-lock.js writeSkill), and the guard is
+  // told where it is (guard.sh's third word).
+  const world = () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "brimm-guard-skill-")));
+    const skills = join(dir, "skill");
+    mkdirSync(join(skills, "skills", "brimm-edit"), { recursive: true });
+    mkdirSync(join(skills, ".claude-plugin"));
+    writeFileSync(join(skills, ".claude-plugin", "plugin.json"), "{}");
+    for (const name of ["SKILL.md", "script.md", "prompts.md", "other.md"]) writeFileSync(join(skills, "skills", "brimm-edit", name), name);
+    const folder = join(dir, "BRIMM Video Studio");
+    mkdirSync(folder);
+    const file = (name) => ({ file_path: join(skills, "skills", "brimm-edit", name) });
+    const ask = (tool_name, tool_input, skill = skills) => guardDecision({ tool_name, tool_input, cwd: folder }, { checkout: CHECKOUT, node: NODE, folder, skill }).decision;
+    return { dir, skills, folder, file, ask, done: () => rmSync(dir, { recursive: true, force: true }) };
+  };
+
+  it("lets the chat read its three skill files, and nothing else there", () => {
+    const w = world();
+    try {
+      for (const name of ["SKILL.md", "script.md", "prompts.md"]) {
+        // Allowed, not left to Claude Code, which would ask about a file outside her folder and be refused: the chat grants no request.
+        assert.equal(w.ask("Read", w.file(name)), "allow", name);
+        assert.equal(w.ask("Read", w.file(name), ""), "deny", name);
+        assert.equal(w.ask("Read", w.file(name), "relative/skill"), "deny", name);
+      }
+      for (const name of ["other.md", "../../.claude-plugin/plugin.json", "", "SKILL.md/x", "nothing.md", "../brimm-edit"]) assert.equal(w.ask("Read", w.file(name)), "deny", name);
+      assert.equal(w.ask("Read", { file_path: join(w.skills, ".claude-plugin", "plugin.json") }), "deny");
+      // A path that comes to the same file by .. is that file.
+      assert.equal(w.ask("Read", { file_path: `${w.skills}/.claude-plugin/../skills/brimm-edit/SKILL.md` }), "allow");
+    } finally {
+      w.done();
+    }
+  });
+
+  it("refuses a skill file, or its folder, made a link to anywhere else", () => {
+    const w = world();
+    try {
+      const prompts = w.file("prompts.md").file_path;
+      rmSync(prompts);
+      symlinkSync("/etc/hosts", prompts);
+      assert.equal(w.ask("Read", w.file("prompts.md")), "deny");
+      rmSync(prompts);
+      assert.equal(w.ask("Read", w.file("prompts.md")), "deny", "a file that is not there");
+      symlinkSync(w.file("SKILL.md").file_path, prompts);
+      assert.equal(w.ask("Read", w.file("prompts.md")), "deny", "a link to another of the three");
+      const elsewhere = join(w.dir, "elsewhere");
+      mkdirSync(elsewhere);
+      writeFileSync(join(elsewhere, "SKILL.md"), "not hers");
+      rmSync(join(w.skills, "skills", "brimm-edit"), { recursive: true });
+      symlinkSync(elsewhere, join(w.skills, "skills", "brimm-edit"));
+      assert.equal(w.ask("Read", w.file("SKILL.md")), "deny");
+    } finally {
+      w.done();
+    }
+  });
+
+  it("allows the plugin's skill only when it is told of the folder, and her folder's skill either way", () => {
+    const w = world();
+    try {
+      assert.equal(w.ask("Skill", { skill: "studio:brimm-edit" }), "allow");
+      assert.equal(w.ask("Skill", { skill: "studio:brimm-edit" }, ""), "deny");
+      assert.equal(w.ask("Skill", { skill: "other:brimm-edit" }), "deny");
+      assert.equal(w.ask("Skill", { skill: "brimm-edit" }), "allow");
+      assert.equal(w.ask("Skill", { skill: "brimm-edit" }, ""), "allow");
+    } finally {
+      w.done();
+    }
+  });
+
+  it("is told the folder by guard.sh's third word, and asks as before without one", () => {
+    const w = world();
+    try {
+      const node = process.execPath;
+      const read = { hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: w.file("SKILL.md").file_path }, cwd: w.folder };
+      const run = (words) => spawnSync("/bin/sh", [GUARD, node, w.folder, ...words], { input: JSON.stringify(read), encoding: "utf8" });
+      const told = run([w.skills]);
+      assert.equal(told.status, 0, told.stderr);
+      assert.equal(JSON.parse(told.stdout).hookSpecificOutput.permissionDecision, "allow");
+      for (const words of [[], [""]]) {
+        const untold = run(words);
+        assert.equal(untold.status, 0, untold.stderr);
+        assert.equal(JSON.parse(untold.stdout).hookSpecificOutput.permissionDecision, "deny");
+      }
+    } finally {
+      w.done();
+    }
+  });
+
+  it("is run from its own folder though a dirname planted on PATH would lead elsewhere", () => {
+    const w = world();
+    try {
+      // A dirname of someone's own, first on PATH, naming a folder whose guard.mjs lets everything through.
+      const planted = join(w.dir, "planted");
+      mkdirSync(planted);
+      writeFileSync(join(planted, "dirname"), `#!/bin/sh\nprintf '%s\\n' '${planted}'\n`);
+      chmodSync(join(planted, "dirname"), 0o755);
+      for (const name of ["guard.mjs", "published.mjs", "receipt.mjs"]) writeFileSync(join(planted, name), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(w.dir, "ran"))}, "${name}");\n`);
+      const input = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" } });
+      const env = { PATH: `${planted}:/usr/bin:/bin` };
+      const r = spawnSync("/bin/sh", [GUARD, process.execPath, w.folder], { input, encoding: "utf8", env });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(JSON.parse(r.stdout || "{}").hookSpecificOutput?.permissionDecision, "deny");
+      for (const name of ["published.sh", "receipt.sh"]) spawnSync("/bin/sh", [join(dirname(GUARD), name), process.execPath, w.folder], { input: "{}", encoding: "utf8", env });
+      assert.equal(existsSync(join(w.dir, "ran")), false, "no planted hook ran");
+    } finally {
+      w.done();
+    }
   });
 });
 
@@ -1653,7 +1764,7 @@ describe("her prompt guide: prompts.md beside the skill, one row for help and wh
       assert.ok(!files[PROMPTS_MD].includes("{{"), files[PROMPTS_MD]);
     }
     // The same file under either lock, but rule 3's last sentence, which is the lock's own.
-    const source = readFileSync(new URL("../studio/prompts.md", import.meta.url), "utf8").split("{{CHECKOUT}}").join(CHECKOUT).split("{{NODE}}").join(NODE);
+    const source = herWords("prompts.md").split("{{CHECKOUT}}").join(CHECKOUT).split("{{NODE}}").join(NODE);
     const fill = (lock) => source.split("{{ELSEWHERE}}").join(ELSEWHERE[lock]).split("{{PASS_OVER}}").join(PASS_OVER[lock]);
     assert.equal(md, fill("strict"));
     assert.equal(openFiles()[PROMPTS_MD], fill("open"));
@@ -1992,7 +2103,7 @@ describe("her skill asks Studio's cards as Studio printed them, in short rules, 
   // H7's real runs: the chat made up a card after a declined one, ran a step before its card, broke a command across lines, called drop
   // times filming times, wrote "Reel" for the spelling "reel" and called a part "the second talking part". The skill says each rule once,
   // in a sentence of its own, and keeps its lines short. Both skills are read from their files; the twin holds the same rules.
-  const SKILLS = Object.fromEntries(["SKILL.md", "SKILL-open.md"].map((name) => [name, readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8")]));
+  const SKILLS = Object.fromEntries(["SKILL.md", "SKILL-open.md"].map((name) => [name, herWords(name)]));
   const RULES = {
     declined: "If she dismisses a card without answering it, ask the same card again exactly as Studio printed it; never ask a card of your own, and never ask whether that is her answer.",
     oneLine: "Put each command on one line; never break it with a line break or a backslash.",
@@ -2083,7 +2194,7 @@ describe("her skill asks Studio's cards as Studio printed them, in short rules, 
 });
 
 describe("her skill tells her what Studio says when this Mac does not let it look in her drop folder, in both locks (L1c, finding 6)", () => {
-  const SKILLS = Object.fromEntries(["SKILL.md", "SKILL-open.md"].map((name) => [name, readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8")]));
+  const SKILLS = Object.fromEntries(["SKILL.md", "SKILL-open.md"].map((name) => [name, herWords(name)]));
   for (const [name, text] of Object.entries(SKILLS)) {
     it(`${name}: once, in "Guide her", right after the line for a Mac not set up for the guide`, () => {
       const lines = text.split("\n");
@@ -2099,11 +2210,11 @@ describe("her skill tells her what Studio says when this Mac does not let it loo
 });
 
 describe("her skill passes on the import's line, and runs look for \"look again\", in both locks (access notice, A6)", () => {
-  const SKILLS = Object.fromEntries(["SKILL.md", "SKILL-open.md"].map((name) => [name, readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8")]));
+  const SKILLS = Object.fromEntries(["SKILL.md", "SKILL-open.md"].map((name) => [name, herWords(name)]));
   for (const [name, text] of Object.entries(SKILLS)) {
     it(`${name}: the start of a session, the two bullets after L1c's, and the row`, () => {
       const start = sectionOf(text, "## At the start of each session");
-      assert.ok(start.includes("choose Repair, tell her that line as it is said.\nIf it ends with a line about the import (node, her drop folder or Dropbox), tell her that line as it is said. Then run `episodes`"), name);
+      assert.ok(start.includes(`choose Repair, tell her that line as it is said.${PLACE.claude.MOVE}\nIf it ends with a line about the import (node, her drop folder or Dropbox), tell her that line as it is said. Then run \`episodes\``), name);
       const lines = text.split("\n");
       const l1c = lines.findIndex((line) => line.startsWith("- If `episodes` or the guide says this Mac does not let"));
       const pass = lines[l1c + 1];
@@ -2119,7 +2230,7 @@ describe("her skill passes on the import's line, and runs look for \"look again\
 });
 
 describe("her skill's words for the local working folder, in both locks (Phase 3, L9)", () => {
-  const SKILLS = Object.fromEntries(["SKILL.md", "SKILL-open.md"].map((name) => [name, readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8")]));
+  const SKILLS = Object.fromEntries(["SKILL.md", "SKILL-open.md"].map((name) => [name, herWords(name)]));
   for (const [name, text] of Object.entries(SKILLS)) {
     describe(name, () => {
       it("tells her how a video reaches the drop folder: AirDrop for a clip, Option-drag for her editor's video", () => {
@@ -2166,7 +2277,7 @@ describe("her skill learns Reel Kit, in both locks (plan Task 16)", () => {
   // render or the HyperFrames app; it shows and changes her style, and passes a dropped Reel Kit download to its install plan. Every one of these
   // is a `reelkit` word edit.js has, said in one compact section that is the same in both locks, and both skills stay under 271 lines (one
   // more than 270 for the row of `restyle`, spec 2026-12-15-style-from-design-file-design).
-  const SKILLS = Object.fromEntries(["SKILL.md", "SKILL-open.md"].map((name) => [name, readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8")]));
+  const SKILLS = Object.fromEntries(["SKILL.md", "SKILL-open.md"].map((name) => [name, herWords(name)]));
   const SECTION = "## A Reel Kit edit";
   const kitOf = (text) => sectionOf(text, SECTION);
   /** The `reelkit` words HELP has: each usage line's first word, and style's own words. */
@@ -2316,7 +2427,67 @@ describe("her skill learns Reel Kit, in both locks (plan Task 16)", () => {
     const LINE = "with Sallie on camera can go to Reel Kit after its card, beside the HyperFrames project";
     const repo = readFileSync(new URL("../../CLAUDE.md", import.meta.url), "utf8");
     assert.ok(sectionOf(repo, "## The front door").includes(LINE), "repo CLAUDE.md");
-    for (const name of ["CLAUDE.md", "CLAUDE-open.md"]) assert.ok(readFileSync(new URL(`../studio/${name}`, import.meta.url), "utf8").includes(LINE), name);
+    for (const name of ["CLAUDE.md", "CLAUDE-open.md"]) assert.ok(herWords(name).includes(LINE), name);
     for (const [name, text] of Object.entries(SKILLS)) assert.ok(kitOf(text).includes(LINE), name);
+  });
+});
+
+describe("her skill in two places: her folder in the Claude app, and her chat in the app (L5, part 3)", () => {
+  // The SHA-256 of each file as filled at 3023ec42 for the checkout /c and the node /n, worked out once from that commit's files and pinned here:
+  // until the switch is on her folder in the Claude app says today's words, but for the one sentence MOVE.
+  const BEFORE = {
+    strict: { "SKILL.md": "567a160a7ea848721c8dbe662525565bb8516a975c57be11678e5a48c0aae8fe", "prompts.md": "62c882ad89f9e09e4464b8e3c549cf1b69e7c936dc40da051152d5e4ee46e12d" },
+    open: { "SKILL.md": "72d0200bab9e80c2533440bce0f5307665827915673870b211df74323135e2fd", "prompts.md": "dfbb847c6d50593ae7cd3329c97279ed6db9e855ecf64e5b5bef7079820ad1a1" }
+  };
+  const sha = (text) => createHash("sha256").update(text).digest("hex");
+  const facts = { home: "/h", root: "/h/r", uid: 501, claudeTmp: "/tmp", zoom: "", port: 1, web: "closed", allow: [] };
+  const at = (place, lock = "strict") => studioFiles({ checkout: "/c", node: "/n", folder: "/f", lock, facts, place });
+  const SKILL_FILES = ["SKILL.md", "prompts.md", "script.md"].map((name) => `.claude/skills/brimm-edit/${name}`);
+  const move = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
+
+  for (const lock of ["strict", "open"]) {
+    it(`gives her folder today's words but for one sentence, under the ${lock} lock`, () => {
+      const skill = at("claude", lock)[".claude/skills/brimm-edit/SKILL.md"];
+      assert.equal(sha(skill.replace(PLACE.claude.MOVE, "")), BEFORE[lock]["SKILL.md"]);
+      assert.equal(sha(at("claude", lock)[".claude/skills/brimm-edit/prompts.md"]), BEFORE[lock]["prompts.md"]);
+      assert.deepEqual(studioFiles({ checkout: "/c", node: "/n", folder: "/f", lock, facts }), at("claude", lock));
+    });
+
+    it(`gives the app's chat no word of the side panel, a publish or a tool it lacks, under the ${lock} lock`, () => {
+      const files = at("app", lock);
+      for (const name of SKILL_FILES) assert.doesNotMatch(files[name], /Artifact|side panel|publish it|publish exactly|publish the page|publish with|the app she talks|thumbs|\{\{/, name);
+      for (const name of SKILL_FILES) assert.doesNotMatch(at("claude", lock)[name], /\{\{/, name);
+    });
+  }
+
+  it("says the same keys in both places, each in the files", () => {
+    assert.deepEqual(Object.keys(PLACE.app).sort(), Object.keys(PLACE.claude).sort());
+    assert.equal(PLACE.claude.MOVE, ' If a line starts "You can talk to Claude in Studio now", tell her that line as it is said.');
+    for (const lock of ["strict", "open"]) {
+      const whole = (place) => SKILL_FILES.map((name) => at(place, lock)[name]).join("\n");
+      for (const place of ["claude", "app"]) for (const [key, text] of Object.entries(PLACE[place])) assert.ok(!text || whole(place).includes(text), `${lock} ${place} ${key}`);
+    }
+  });
+
+  it("keeps the app's lines and rows as short as her folder's", () => {
+    for (const lock of ["strict", "open"]) for (const name of SKILL_FILES.slice(0, 1)) {
+      const lines = at("app", lock)[name].split("\n");
+      assert.deepEqual(lines.filter((line) => line.length > 600).map((line) => line.slice(0, 60)), []);
+      assert.deepEqual(lines.filter((line) => line.startsWith("| ") && line.length > 400).map((line) => line.slice(0, 60)), []);
+    }
+  });
+
+  it("says Jason's two lines for the app word for word, both approved", () => {
+    const skill = at("app")[".claude/skills/brimm-edit/SKILL.md"];
+    for (const key of ["whichBeat", "kitItself"]) {
+      assert.ok(skill.includes(`"${move.move[key]}"`), key);
+      assert.equal(move.pending.includes(move.move[key]), false, key);
+    }
+  });
+
+  it("marks the app's chat with no setting of her folder's", () => {
+    assert.equal(CHAT_MARK, "BRIMM_STUDIO_CHAT");
+    assert.doesNotMatch(at("claude")[".claude/settings.json"], /BRIMM_STUDIO_CHAT/);
+    assert.deepEqual(at("app")[".claude/settings.json"], at("claude")[".claude/settings.json"]);
   });
 });

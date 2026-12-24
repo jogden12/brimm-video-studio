@@ -57,8 +57,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var updateLine = ""
     /// Whether the status or refused screen now shown was reached from the library by Studio Status…, so it offers Back to the library.
     @Published private(set) var fromLibrary = false
-    /// What the library's search field holds.
-    @Published var search = ""
+    /// What the library's search field holds. Words in it are found in the library, so the library is shown.
+    @Published var search = "" {
+        didSet { if !search.isEmpty { show(.library) } }
+    }
     /// What the library's lines have given: the last list, the screen of the last line and the foot's notices.
     @Published private(set) var libraryState = LibraryState()
     /// The sidebar's chosen view, and the chosen row's key, or nil for none.
@@ -137,6 +139,11 @@ final class AppModel: ObservableObject {
     /// The longest one of the window's own runs may take, in seconds: a row's command or a `library fetch`. Longer than a look, since
     /// `app` may make a project and copy its video in; it is only there so that a run that hangs frees the window.
     private let runLimit = 600.0
+
+    /// Her chat in the app (plan L5 part 2). Its own model: a reply does not redraw the library.
+    let chat = ChatModel()
+    /// Which half of the library window's middle is shown.
+    @Published private(set) var pane: ChatPane = .library
 
     /// Called when a quit that waits for a check for updates may go on. The delegate sets it to its reply to AppKit.
     var quitMayGo: (() -> Void)?
@@ -541,10 +548,30 @@ final class AppModel: ObservableObject {
         screen = .library
     }
 
-    /// New idea: copies its sentence and opens the Claude app (library window design 5.4).
+    /// Whether the app has a chat: in a real build and a stand-in one.
+    var chatOn: Bool { chatOffered(shipped: chatShipped, fake: fake) }
+
+    /// Shows the library or the chat in the window's middle; the chat only where the app has one.
+    func show(_ pane: ChatPane) {
+        guard self.pane != pane, pane == .library || chatOn else { return }
+        self.pane = pane
+    }
+
+    /// Talk to Claude: with the chat, opens `video`'s chat, or a new one, with `sentence` in its box, which she sends or not. Without
+    /// the chat, copies it and opens the Claude app.
+    func talk(_ sentence: String, video: String?) {
+        guard chatOn else {
+            say(sentence)
+            return
+        }
+        show(.chat)
+        chat.choose(video.map(ChatTarget.video) ?? .new, words: sentence)
+    }
+
+    /// New idea: talks of a new video (library window design 5.4).
     func newIdea() {
         guard screen == .library else { return }
-        say(LibraryWords.newIdeaSay)
+        talk(LibraryWords.newIdeaSay, video: nil)
     }
 
     /// Copies `sentence` and opens the Claude app, where she pastes it into her Studio chat, and the foot says so.
@@ -614,7 +641,7 @@ final class AppModel: ObservableObject {
         chosenKey = row.key
         switch action.kind {
         case .say(let sentence):
-            say(sentence)
+            talk(sentence, video: row.id)
         case .files(let job, let id) where job.looksFirst:
             startLook(job, on: id)
         case .files(let job, let id):
@@ -628,7 +655,13 @@ final class AppModel: ObservableObject {
                 // What follows is said while its row is still chosen; once she has chosen another, only a failure is (followOf), so that
                 // a run that failed never ends without a word.
                 switch followOf(action, row: row, reply: reply, chosen: self.chosenKey == row.key) {
-                case .say(let sentence): self.say(sentence)
+                case .say(let sentence):
+                    // This ends late. While she is in Chat it only leaves the sentence in that video's box: she is not moved.
+                    if self.pane == .chat {
+                        self.chat.suggest(sentence, video: row.id)
+                    } else {
+                        self.talk(sentence, video: row.id)
+                    }
                 case .foot(let words): self.libraryState.said(words)
                 case nil: break
                 }
@@ -924,6 +957,7 @@ final class AppModel: ObservableObject {
     func showIt(_ key: String) {
         guard addSheet != nil else { return }
         addSheet = nil
+        show(.library)
         choose(view: viewShowing(key, in: libraryState.list))
         search = ""
         chosenKey = key
@@ -944,6 +978,7 @@ final class AppModel: ObservableObject {
             addCommand(app: app, dev: onDevMac, checkout: checkout, verb: .add) != nil
         else { return }
         addSheet = nil
+        show(.library)
         if let begun = adds.chose(sheet, request: request) {
             startAdd(begun.request)
         }
@@ -1043,6 +1078,14 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    /// The chat couldn't start, or ended with nothing said (Chat.swift noteChatStartFailed): the failure is noted, and her folder's
+    /// skill is put back by the host's own script, off the main queue. A practice run notes nothing.
+    private func noteChatFailure() {
+        guard !fake, noteChatStartFailed(home: home, now: Date()), let command = chatFailedCommand(app: app, dev: onDevMac, checkout: checkout) else { return }
+        let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
+        DispatchQueue.global(qos: .utility).async { _ = runToEnd(command, environment: environment, limit: 30) }
+    }
+
     /// The library's half-second tick: a look when the clock says one is due, only on the library and never once the app is quitting.
     /// The 60 s look waits while the window cannot be seen; a look asked for, by FSEvents or the app coming to the front, does not. Then
     /// the open place's listing, when one is due (LibraryPlaces).
@@ -1050,6 +1093,12 @@ final class AppModel: ObservableObject {
         guard screen == .library, !quitting else { return }
         // An added row goes once the library lists it, or after a minute: the list is drawn again then.
         if addingShown(adding, list: libraryState.list, now: clock) != adding { adds.keepShown(list: libraryState.list, now: clock) }
+        // The chat's host starts when the library is first shown, on the Mac Studio once its checkout is known, and once only. A
+        // stand-in build starts its own stand-in wherever it is, never a checkout's host.
+        if chatOn, let command = chatCommand(app: app, dev: onDevMac && !fake, checkout: checkout) {
+            chat.onFailed = { [weak self] in self?.noteChatFailure() }
+            chat.begin(command: command, environment: childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app))
+        }
         if refresh.due(now: clock, visible: libraryVisible) { libraryLook() }
         placeLook()
     }

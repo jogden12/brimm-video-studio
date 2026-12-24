@@ -177,6 +177,13 @@ describe("linesOf", () => {
     assert.equal(lineOf(SALLIE, { status: sallie({ app: { version: "0.9.0", build: 4, commit: "ddddddd" }, setUp: 4, checks: advised("fail:unread", "skipped:unknown") }) }), "Sallie's laptop: behind, build 4; its channel has had build 5 since 2026-12-03T09. Note: design unread.");
     assert.equal(lineOf(JASON, { status: status({ checks: advised("ok", "skipped:unknown") }) }), "Jason's MacBook: healthy, build 6.");
     assert.equal(lineOf(JASON, { status: status({ checks: advised("ok", "ok") }) }), "Jason's MacBook: healthy, build 6.");
+    // The seat of the Mac's Claude plan is a note like the others, and holds nothing back.
+    const seat = status({ written: "2026-12-07T13", checks: advised("ok", "ok", { seat: "fail:other" }) });
+    assert.equal(statusFault(seat), "");
+    assert.equal(proves(seat, SHIPPED[1]), "");
+    assert.equal(lineOf(JASON, { status: { ...seat, written: "2026-12-08T11" } }), "Jason's MacBook: healthy, build 6. Note: seat other.");
+    assert.equal(lineOf(JASON, { status: status({ checks: advised("ok", "ok", { seat: "skipped:unknown" }) }) }), "Jason's MacBook: healthy, build 6.");
+    assert.equal(promoteOf({ list: LIST, statuses: { "Jason's MacBook": { status: seat } }, items: ITEMS, shipped: SHIPPED, now: NOW + 2 * 3600000, lowest: 1 }).ready, true);
     assert.equal(lineOf(JASON, { status: status({ written: "2026-12-04T11", checks: advised("ok", "fail:behind") }) }), "Jason's MacBook: quiet since 2026-12-04T11.");
   });
   it("says what promotion waits for, then that it is ready, and the feed's line first when the feed was not read", () => {

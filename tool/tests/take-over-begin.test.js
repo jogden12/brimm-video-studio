@@ -224,7 +224,7 @@ describe("take-over.js may and begin", () => {
       waiting: "Waiting for this Mac to be free: something is at work on it.",
       putting: "Putting the new copy in place.",
       finishing: "Finishing the install on this Mac. This can take a few minutes.",
-      installed: "BRIMM Video Studio 1.0.5, build 5, is installed and set up. Start a new chat in Claude so it reads this version.",
+      installed: "BRIMM Video Studio 1.0.5, build 5, is installed and set up. Start a new chat so it reads this version.",
       window: "BRIMM Video Studio 1.0.5, build 5, is in Applications, and its window is open to set this Mac up.",
       windowShut: "BRIMM Video Studio 1.0.5, build 5, is in Applications. Open it to set this Mac up.",
       unfinished: "BRIMM Video Studio 1.0.5, build 5, is in Applications, but finishing it on this Mac stopped. Open BRIMM Video Studio once, and it finishes.",

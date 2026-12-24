@@ -80,7 +80,7 @@ const DONE_BODY = { installed: "BRIMM Video Studio is set up on this Mac.", repa
 const NOTE = {
   claude: "Claude did not answer from the background job. Open BRIMM Video Studio and choose Repair.",
   missing: (names) => `Still to install: ${names.join(", ")}.`,
-  update: "Start a new chat in Claude so it reads this version.",
+  update: "Start a new chat so it reads this version.",
   takeover: "The older copy of BRIMM Video Studio on this Mac is no longer used, and was left as it is.",
   oldChats: "Close every chat in Claude that was open before this, and start a new one so it reads this version.",
   refused: (words) => `BRIMM Video Studio is not yet allowed to look in ${words}. Allow it in System Settings, under Privacy & Security, then Files and Folders.`,

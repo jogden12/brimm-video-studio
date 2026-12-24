@@ -6,6 +6,7 @@ import AppKit
 import Combine
 import CoreServices
 import SwiftUI
+import WebKit
 import os
 
 // MARK: The window on each screen
@@ -48,13 +49,16 @@ func shape(_ window: NSWindow, as size: WindowSize, toolbar: NSToolbar) {
 // MARK: The library's title bar
 
 /// The library's title bar (library window design, 5.1): the window's title on the left; and on the right the search field,
-/// "+ Add videos", which opens the Open panel (design 5.9), and "New idea". The centre is left empty, with no item, until L5 puts its
-/// Library | Chat switch there: on macOS 26 and later even an empty item draws a bar of glass.
+/// "+ Add videos", which opens the Open panel (design 5.9), and "New idea". In the middle, where the app has a chat, the Library | Chat
+/// switch (plan L5 part 2); else nothing, with no item: on macOS 26 and later even an empty item draws a bar of glass.
 final class LibraryToolbar: NSObject, NSToolbarDelegate {
+    private static let pane = NSToolbarItem.Identifier("library.pane")
     private static let search = NSToolbarItem.Identifier("library.search")
     private static let add = NSToolbarItem.Identifier("library.add")
     private static let newIdea = NSToolbarItem.Identifier("library.newIdea")
-    private static let items: [NSToolbarItem.Identifier] = [.flexibleSpace, search, add, newIdea]
+    static func items(chat: Bool) -> [NSToolbarItem.Identifier] {
+        chat ? [.flexibleSpace, pane, .flexibleSpace, search, add, newIdea] : [.flexibleSpace, search, add, newIdea]
+    }
 
     private let model: AppModel
     let toolbar: NSToolbar
@@ -69,11 +73,14 @@ final class LibraryToolbar: NSObject, NSToolbarDelegate {
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
         toolbar.autosavesConfiguration = false
+        if model.chatOn {
+            toolbar.centeredItemIdentifiers = [LibraryToolbar.pane]
+        }
     }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { LibraryToolbar.items }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { LibraryToolbar.items(chat: model.chatOn) }
 
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { LibraryToolbar.items }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { LibraryToolbar.items(chat: model.chatOn) }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool)
         -> NSToolbarItem?
@@ -85,6 +92,9 @@ final class LibraryToolbar: NSObject, NSToolbarDelegate {
             item.isBordered = false
         }
         switch itemIdentifier {
+        case LibraryToolbar.pane:
+            item.label = LibraryWords.view
+            item.view = NSHostingView(rootView: PaneSwitch(model: model))
         case LibraryToolbar.search:
             item.label = LibraryWords.find
             let view = NSHostingView(rootView: LibrarySearchField(model: model))
@@ -126,7 +136,8 @@ struct LibrarySearchField: View {
         TextField(LibraryWords.find, text: $model.search)
             .font(LibraryFont.ui)
             .brandField()
-            .frame(width: 240)
+            // Narrower beside the switch, so that at the window's smallest width all fit and the switch stays in the middle.
+            .frame(width: model.chatOn ? 150 : 240)
             .foregroundColor(Brand.text)
             .tint(Brand.primary)
             .accessibilityLabel(LibraryWords.find)
@@ -167,6 +178,12 @@ enum LibraryLog {
     /// read and node's exit status.
     static func listed(verb: String, seconds: Double, rows: Int, status: Int) {
         libraryLogger.log("list \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, \(rows, privacy: .public) rows, exit \(status, privacy: .public)")
+    }
+
+    /// The chat's host (plan L5 part 2): "started", "ended" with its exit status (-1 when it could not be started) or "late" when it
+    /// never answered. Never a chat's id, its title, her words or a path.
+    static func chat(_ code: String, status: Int) {
+        libraryLogger.log("chat \(code, privacy: .public), exit \(status, privacy: .public)")
     }
 
     /// A `settings.js show` on the development Mac that did not give the checkout (design 5.5): its exit status (-1 when it could not be
@@ -250,7 +267,7 @@ final class LibraryKeys {
 
     init(model: AppModel, window: NSWindow) {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak model, weak window] event in
-            guard let model, let window, event.window === window, model.screen == .library else { return event }
+            guard let model, let window, event.window === window, model.screen == .library, model.pane == .library else { return event }
             guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
             if window.firstResponder is NSText { return event }
             switch event.keyCode {
@@ -299,7 +316,11 @@ final class LibraryKeys {
 /// that asks no folder), that job is started on the row, and the window is drawn into library-pictures/<job>-<light|dark>.png once it
 /// has said a step, or at once for one that says none, or once it has ended without either. The stand-in cloud.js answers it by the
 /// scenario files/scenario. With library/job trash or dropdelete, the look is started on the row as its button starts it, and once the
-/// sheet is up it is drawn alone into library-pictures/<files scenario>-sheet-<light|dark>.png; its button is never chosen.
+/// sheet is up it is drawn alone into library-pictures/<files scenario>-sheet-<light|dark>.png; its button is never chosen. With
+/// chat/scenario, Chat is shown instead: the first chat listed is chosen (or Spring offer's video when none is), a made-up message is
+/// typed and sent to the stand-in host (twice for waiting), and the window is drawn into library-pictures/chat-<scenario>-<light|dark>.png;
+/// with chat/small, at 980 by 620, and the name ends -small; with chat/hidden, with the list of chats hidden, and it ends -hidden.
+/// No card's button is pressed.
 final class LibraryPictures {
     private let window: NSWindow
     private let model: AppModel
@@ -313,6 +334,10 @@ final class LibraryPictures {
     private let choose: String?
     private let job: FilesJob?
     private let filesScenario: String
+    /// chat/scenario, nil when the chat's picture is not asked for; whether it is drawn small, and with the list of chats hidden.
+    private let chatScenario: String?
+    private let small: Bool
+    private let hidden: Bool
     private var asked = false
     private var watching: [AnyCancellable] = []
 
@@ -322,6 +347,7 @@ final class LibraryPictures {
         let watched = (folder as NSString).appendingPathComponent("library")
         let added = (folder as NSString).appendingPathComponent("add")
         let files = (folder as NSString).appendingPathComponent("files")
+        let talked = (folder as NSString).appendingPathComponent("chat")
         let text = { (dir: String, name: String) in
             try? String(contentsOfFile: (dir as NSString).appendingPathComponent(name), encoding: .utf8)
         }
@@ -337,6 +363,9 @@ final class LibraryPictures {
         self.choose = Self.plain(word(watched, "choose"))
         self.job = word(watched, "job").flatMap(FilesJob.init(rawValue:)).flatMap { job in !job.needsFolder ? job : nil }
         self.filesScenario = Self.plain(word(files, "scenario")) ?? "trash"
+        self.chatScenario = Self.plain(word(talked, "scenario"))
+        self.small = text(talked, "small") != nil
+        self.hidden = text(talked, "hidden") != nil
         NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
     }
 
@@ -361,6 +390,10 @@ final class LibraryPictures {
     func looked() {
         guard !asked else { return }
         asked = true
+        if let chatScenario, model.chatOn {
+            drawChat(chatScenario)
+            return
+        }
         guard let drop else {
             if let choose, let row = model.libraryState.list?.videos.first(where: { $0.key == choose }) {
                 drawChosen(row)
@@ -377,6 +410,28 @@ final class LibraryPictures {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.drawSheet() }
         }.store(in: &watching)
         model.dropped(drop)
+    }
+
+    /// The chat's picture. The waits give the stand-in host its turn: to list its chats, to open one, and to answer.
+    private func drawChat(_ scenario: String) {
+        if small { window.setContentSize(NSSize(width: 980, height: 620)) }
+        model.show(.chat)
+        if hidden { model.chat.listHidden = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            let first = model.chat.state.entries.max { $0.last < $1.last }
+            model.chat.choose(first.map { ChatTarget.chat($0.id) } ?? .video("v20261210-0900-b2"), words: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self else { return }
+                if model.chat.state.boxOpen {
+                    for _ in 0..<(scenario == "waiting" ? 2 : 1) {
+                        model.chat.type("Make the second Reel shorter.")
+                        model.chat.send()
+                    }
+                }
+                drawSoon(as: "chat-\(scenario)-\(appearance)\(small ? "-small" : "")\(hidden ? "-hidden" : "").png", after: 2.5)
+            }
+        }
     }
 
     /// The whole window, `seconds` on.
@@ -491,6 +546,34 @@ final class LibraryPictures {
         let bounds = view.bounds
         guard let picture = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
         view.cacheDisplay(in: bounds, to: picture)
+        draw(pages: Self.pages(in: view), of: view, into: picture) { [weak self] in self?.save(picture, as: name) }
+    }
+
+    /// The web views in `view`, at any depth.
+    private static func pages(in view: NSView) -> [WKWebView] {
+        if let page = view as? WKWebView { return [page] }
+        return view.subviews.flatMap { pages(in: $0) }
+    }
+
+    /// A web view draws in a process of its own, so caching the display leaves its place empty: each is asked for its own picture,
+    /// drawn into `picture` where it sits, and then `done` is called.
+    private func draw(pages: [WKWebView], of view: NSView, into picture: NSBitmapImageRep, done: @escaping () -> Void) {
+        guard let page = pages.first else { return done() }
+        page.takeSnapshot(with: nil) { [weak self] shot, _ in
+            guard let self else { return }
+            if let shot, let context = NSGraphicsContext(bitmapImageRep: picture) {
+                var at = view.convert(page.bounds, from: page)
+                if view.isFlipped { at.origin.y = view.bounds.height - at.maxY }
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                shot.draw(in: at)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            draw(pages: Array(pages.dropFirst()), of: view, into: picture, done: done)
+        }
+    }
+
+    private func save(_ picture: NSBitmapImageRep, as name: String) {
         guard let png = picture.representation(using: .png, properties: [:]) else { return }
         let out = (folder as NSString).appendingPathComponent("library-pictures")
         try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)

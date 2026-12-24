@@ -2,6 +2,34 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-24: all of L4 merged; the 1.8.0 release stopped at notarizing
+
+- L4b-1 (#125), L4b-2 (#126) and L4c (#127) are merged, with brimm-operations #82 and #83, and the Mac Studio's live checkout was pulled to 66bcba06 on 23 Dec.
+- The early release of 1.8.0 (build 14) stopped at step 6 on 24 Dec: the login keychain no longer held the notary login "BRIMM notary". Nothing was published. Jason stores it again (`docs/setup/move-to-studio-app.md`, "The notary login"), then the same `ship.sh` command is run again. After it: the one real delete try, then the promotion.
+
+## 2026-12-23: her chat in the app, L5 part 3 (the move) built, on
+
+- Plan `docs/superpowers/plans/2026-12-23-chat-in-the-app-3-move.md`, Tasks 1-8, on `claude/library-l5-move` (local), with parts 1 and 2 under it. `chatShipped` is on. The guide's change is on `claude/l5-guide` in brimm-operations (local), to be published on the day of the promotion, not before.
+- Jason approved every word (parts 1 to 3), the guide's lines, the defaults J1 to J5 and the line in `CLAUDE.md` on 24 Dec 2026. Check 1, the self-test with the real `claude`, passed on the Mac Studio that day (at 301ff106, 2 seconds). Waiting on Jason: his yes to the merge, check 2 (one real chat in the built app, on his plan), the release and the promotion. The text for his one step at her laptop and for the two checks is in `.superpowers/sdd/2026-12-23-chat-in-the-app-3-move/`.
+- Not tried: the page's view inside the built app by hand (a dropped file, the menu, a cut's playing), a real Reel Kit storyboard, and macOS 13.
+
+## 2026-12-23: her chat in the app, L5 part 2 (the window) built, off
+
+- Plan `docs/superpowers/plans/2026-12-23-chat-in-the-app-2-window.md`, Tasks 1-9, on `claude/library-l5-window` (local). `chatShipped` is false: a real build shows no chat and starts no host.
+- Its new words are in `library-words.json` `window`, 33 of them new in `pending`, waiting for Jason with part 1's.
+- Looked at in pictures from a stand-in build, and the message box and the model run in scratch harnesses. Not tried: a person's pointer and keys in the built app (⌘1, ⌘2, ⌘., ⌘Q's two answers, a card by Tab and Space, a file really dragged onto the box), VoiceOver, and an input method's Return.
+- Part 1 as fixed after its review is merged in, and the window fitted to it: a job holds the open chat, a chat whose day is past leaves the page and the list (the host names it in `chats` until its sweep, so the window keeps it off), and only the refused message goes back to the box. The host's `wrong` names no message, so the window takes it to be the newest one the host has not said it took.
+- Next: an independent review, then part 3 (the move), which turns it on.
+
+## 2026-12-23: her chat in the app, L5 part 1 (the host) built
+
+- Plan `docs/superpowers/plans/2026-12-23-chat-in-the-app-1-host.md`, Tasks 1-9, on `claude/library-l5` (local). Nothing shows yet: no window starts `chat-host.js`.
+- Its new words are in `tool/tests/fixtures/library-words.json` (`chat`), waiting for Jason in `pending`, so `library.test.js`'s one "waiting for Jason's word" check fails until he approves them.
+- "For Jason" 1 of the plan (the self-test run once against the real `claude`) was **not** run: the host has only ever run against a stand-in. In particular, whether the lock's new denies and `enabledPlugins` come back from `get_settings` as given is unproved, and if they do not, every chat is shut.
+- `ship.js` `LOCK_FILES` gains the chat's nine files, so the next release needs the lock pass or `--lock-checked`.
+- The independent review of part 1 (at 78f9acb8) is fixed in one pass: the host refuses a tool with its own words and the self-test fails on any tool put to the host; the program is looked at again just before a start and at ready; a past-day chat takes no words and the open one is closed and deleted once no reply is under way (`heldDay` from the mark's own time); a wait that ran out is `time` and never kept, and a version fails only after two tries in a row; the app's closing is seen while a chat is being opened; Stop, an odd line, a throw, an unreadable start time, a running job and an ending chat are handled. `chat-selftest.js` run by hand now names which part of the settings differed, and the keys.
+- Next: parts 2 (window) and 3 (move), which reach Sallie together.
+
 ## 2026-12-23: the library window, L4c built, its words approved
 
 - Plan `docs/superpowers/plans/2026-12-23-library-window-l4c.md`, Tasks 1-7, on `claude/library-l4c` (local, cut from L4b-2 as built): Delete from Dropbox…, the mark and the note, nothing puts it back, the window's button and sheet, what is said after a delete, the release refusal, the chat line and these documents. The guide's sentence is a local commit on `claude/l4c-guide` in brimm-operations (worktree `.claude/worktrees/l4c`, cut from `claude/l4b-1-guide`), to be merged together.

@@ -1,10 +1,11 @@
 // The status file Studio Check writes for each installed Mac: its schema, the closed lists its checks' values come from, and where
 // this Mac keeps its own copy and the last run's code. The file holds codes only: no path, file name, episode, person's name,
 // email or log line. statusFault says why a status will not do, naming a key and never a value, since a value may be anything.
-// After the thirteen checks come the two advisory ones (ADVISORY): the design file Studio takes the style from, and whether
-// HyperFrames' brand kit holds it (spec 2026-12-15-style-from-design-file-design, "The status file"). A status holds both or neither,
-// since a Mac on a build before them writes neither, and fleet.js reads it either way. fleet.js tells Jason when one fails, as for any
-// check, but neither proves a build nor holds one back: the canary and promotion look at CHECKS only.
+// After the thirteen checks come the three advisory ones (ADVISORY): the design file Studio takes the style from, and whether
+// HyperFrames' brand kit holds it (spec 2026-12-15-style-from-design-file-design, "The status file"), and the seat: whether this
+// Mac's Claude is signed in on the Team plan, which her chat in the app is meant to use. A status holds all three, the first two or
+// none, as the builds that write it do, and fleet.js reads each. fleet.js tells Jason when one fails, as for any check, but none
+// proves a build or holds one back: the canary and promotion look at CHECKS only.
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { machineFault, settingsFile } from "./settings.js";
@@ -14,8 +15,9 @@ export const STATUS_SCHEMA = 1;
 export const CHECKS = ["copy", "notarized", "place", "job", "upkeep", "folder", "guard", "pipeline", "claude", "access", "root", "disk", "update"];
 /** The advisory checks, after CHECKS in a status that has them: design, whether the design file the settings name can be read
     ("unread" when not) and passes Studio's check ("bad" when not); kit, whether HyperFrames' brand kit is "behind" it, "skipped:unknown"
-    when that is not known. */
-export const ADVISORY = ["design", "kit"];
+    when that is not known; seat, "fail:other" when this Mac's Claude is signed in on another plan than Team, and "skipped:unknown"
+    when the plan is not known. The plan's name is never written. */
+export const ADVISORY = ["design", "kit", "seat"];
 export const CODES = {
   copy: ["damaged"],
   notarized: ["rejected", "unnotarized", "timeout", "could-not-run"],
@@ -25,13 +27,14 @@ export const CODES = {
   folder: ["missing", "settings", "skill", "claude-md", "script", "hooks", "guard", "bypass", "auto", "local", "user-hooks", "managed-hooks"],
   guard: ["wrong", "could-not-run"],
   pipeline: ["ffprobe", "ffmpeg", "whisper", "model", "timeout", "no-transcript", "could-not-run"],
-  claude: ["missing", "old", "signed-out"],
+  claude: ["missing", "old", "signed-out", "chat"],
   access: ["refused", "locked", "missing", "error"],
   root: ["gone"],
   disk: ["low"],
   update: [...new Set(["unfinished", "stopped", "older", ...ENGINE_CODES, "not-installed", "needs-person", "timeout"])],
   design: ["unread", "bad"],
-  kit: ["behind"]
+  kit: ["behind"],
+  seat: ["other"]
 };
 export const SKIPS = ["busy", "no-root", "no-folder", "not-due", "unknown"];
 
@@ -45,8 +48,9 @@ export const hourOf = (ms) => new Date(ms).toISOString().slice(0, 13);
 export const hourStart = (hour) => Date.parse(`${hour}:00:00.000Z`);
 
 const KEYS = ["schema", "machine", "written", "macos", "app", "setUp", "updates", "claudeCode", "claudeApp", "checks"];
-/** The checks a status may hold, each list whole: CHECKS then ADVISORY, or CHECKS alone, as a Mac on a build before ADVISORY writes. */
-const CHECK_SETS = [[...CHECKS, ...ADVISORY], CHECKS];
+/** The checks a status may hold, each list whole: CHECKS then ADVISORY; CHECKS then design and kit, as a Mac on a build before the
+    seat writes; or CHECKS alone, as one before all three does. */
+const CHECK_SETS = [[...CHECKS, ...ADVISORY], [...CHECKS, "design", "kit"], CHECKS];
 const APP_KEYS = ["version", "build", "commit"];
 const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
 const sameKeys = (x, keys) => {
@@ -68,7 +72,7 @@ const checkWhole = (name, value) => {
 };
 
 /** Why a status will not do, or "": a sentence that names a key and never a value. The checks are made in the order given. Its checks
-    are CHECKS and ADVISORY, or CHECKS alone: never one advisory check without the other, nor a check of neither list. */
+    are one of CHECK_SETS whole: never design without kit, the seat without them, nor a check of neither list. */
 export function statusFault(status) {
   if (!isObject(status)) return "The status is not an object.";
   if (!sameKeys(status, KEYS)) return "The status's keys are not the schema's.";

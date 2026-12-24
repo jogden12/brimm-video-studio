@@ -92,6 +92,60 @@ enum LibraryWords {
     static let quitText = "Stop now and the copy that isn't finished is removed, or quit once adding is done."
     static let quitStop = "Stop and quit"
     static let quitWait = "Quit when done"
+
+    /// Her chat in the app (L5, part 2). The first five are the host's own words (chat-host.js CHAT_WORDS), copied, and a test holds
+    /// the two to each other.
+    static let chatChecking = "Getting Claude ready…"
+    static let chatAnswering = "Claude is answering…"
+    static let chatBefore = "Studio was updated since this chat. You can read it here. Start a new chat to go on."
+    static let chatTooLong = "That message is too long. Send it in parts."
+    static let chatNext = "Claude will read this next."
+    /// The two halves of the title bar's switch, the View menu's name and its items.
+    static let library = "Library"
+    static let chat = "Chat"
+    static let view = "View"
+    static let newChat = "New chat"
+    static let hideChats = "Hide chats"
+    static let showChats = "Show chats"
+    /// The title of a chat about no one video: when it began, as "14 Dec 10:05".
+    static func chatAt(_ time: String) -> String { "Chat, \(time)" }
+    /// Under the title of a chat that goes on but is deleted tomorrow.
+    static let chatHeld = "Deleted after today"
+    /// The list of chats, as VoiceOver names it.
+    static let chats = "Chats"
+    /// Who said a run of messages.
+    static let you = "You"
+    static let claude = "Claude"
+    static let chooseChat = "Choose a chat, or start a new one."
+    static let chatOlder = "Older messages aren't shown."
+    /// The box, empty and as VoiceOver names it, and its button.
+    static let message = "Message"
+    static let send = "Send"
+    /// A card's way to answer in her own words, and its button when one click can't answer it.
+    static let somethingElse = "Something else…"
+    static let sendAnswer = "Send answer"
+    /// What VoiceOver says when a card comes.
+    static func asks(_ question: String) -> String { "Claude asks: \(question)" }
+    static let jobRunning = "A background job is running."
+    static func jobsRunning(_ count: Int) -> String { "\(count) background jobs are running." }
+    static let stopJob = "Stop the job"
+    static let stopJobs = "Stop the jobs"
+    static let openAgain = "Open again"
+    static let chatFailed = "Chat couldn't start. Ask Jason. Until it works, use your Studio chat in the Claude app."
+    /// The page beside the chat (L5, part 3).
+    static let close = "Close"
+    static let pageFault = "This page couldn't be shown. Say \"open it in my browser\"."
+    static let stylePageFault = "This page couldn't be shown. Say \"show my style\" to try again, or ask Jason."
+    static let tryAgain = "Try again"
+    /// What a quit, or a choice of another chat, asks while Claude is answering.
+    static let stillAnswering = "Claude is still answering."
+    static let quitChatText = "If you quit now, this reply stops here. The chat is kept."
+    static let leaveChatText = "If you open another chat, this reply stops here. The chat is kept."
+    static let stopAndOpen = "Stop and open"
+    static let deleteChat = "Delete chat…"
+    static let deleteChatTitle = "Delete this chat?"
+    static let delete = "Delete"
+    static let deleteChatText = "Its words are deleted from this Mac. Your videos and what Studio keeps of them stay."
 }
 
 // MARK: The window's size

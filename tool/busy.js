@@ -5,6 +5,7 @@
 // `updating.json` in Studio's support folder, beside settings.json. The app writes it again every thirty seconds while it updates
 // Studio, and it is live for two minutes after it was last written, by the file's own time and never by its text: while it is live
 // no new work starts. idleWhy never looks at it: the marker stops work from starting, and idleWhy says whether work is still going.
+// A reply under way in her chat in the app is at work too (chatReplyWhy): the plain command and quietWhy ask it, and idleWhy does not.
 // It keeps the note of a chat's last command too, `chat-used.json` beside the marker, which edit.js writes at the start of every
 // command a chat runs. quietWhy says whether the Mac is quiet, which upkeep asks before it takes an update: nothing is at work
 // (idleWhy), no Reel Kit storyboard page of Studio's is up on this Mac and none was shown in the last hour (seam-7: an update would
@@ -17,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { readChatRun, sameProcess } from "./chat-run.js";
 import { processStart, runningRun, lockOf, reelKitInstallLockOf, reelKitWorkerLockOf, whenReadyLockOf, workCopyLockOf } from "./detached.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
@@ -31,6 +33,9 @@ export const AGENT_LABEL = "com.thebrimm.unedited";
 
 /** What is said when the check itself fails: that it could not be told counts as busy. The same words as install.sh's. */
 export const CANNOT_TELL = "Whether anything is at work on this Mac could not be told.";
+
+/** What is said while Claude is answering in her chat in the app. */
+export const CHAT_ANSWERING = "Claude is answering in Studio's chat.";
 
 /** What is said while an update is under way. */
 export const UPDATING = "BRIMM Video Studio is being updated on this Mac. Try again once it has finished.";
@@ -351,7 +356,8 @@ export function localPageNow(options = {}) {
   return now === left.start ? { state: "it", pid: left.pid, start: left.start } : { state: "none" };
 }
 
-/** Why the Mac is not quiet, in one line, or "" when it is: idleWhy's line when something is at work; else PAGE_OPEN while a Reel Kit
+/** Why the Mac is not quiet, in one line, or "" when it is: idleWhy's line when something is at work; else chatReplyWhy's while her
+    chat in the app is answering; else PAGE_OPEN while a Reel Kit
     storyboard page of Studio's is up (localPageNow), PAGE_UNTOLD when that can't be told; else SHOWN_RECENT for an hour from the last
     showing of a storyboard (noteShown); else CHAT_RECENT when a chat's note is less than CHAT_QUIET_MS before `now` and not more
     than CHAT_QUIET_MS after it. A note that is there and cannot be read, is not JSON, or holds no time that parses says SHOWN_UNTOLD
@@ -363,6 +369,8 @@ export function quietWhy(options = {}) {
     const idle = idleWhy(options);
     if (idle) return idle;
     const { home = studioHome(), now = Date.now() } = options;
+    const replying = chatReplyWhy({ home, alive: options.alive, startOf: options.startOf });
+    if (replying) return replying;
     // Her local page runs until her go, a revise or the next page closes it, however long since the chat's last command (seam-7).
     let page;
     try {
@@ -395,6 +403,22 @@ export const RUN_LOCK_HELD = "A setup, repair, update or Studio Check of BRIMM V
     idleWhy, and install.sh asks idle-why --launchd -, from inside a run that holds the lock itself. */
 export function runLockWhy(options = {}) {
   return runLockHolder(options) !== 0 ? RUN_LOCK_HELD : "";
+}
+
+/** CHAT_ANSWERING while her chat's record (chat-run.js) says a reply is under way and the host that wrote it is that process still,
+    CANNOT_TELL when the record is there and can't be read, else "". A chat that only stands open holds nothing back, since quitting
+    the app ends it. Only the command idle-why with no other word and quietWhy ask it: install.sh asks idle-why --launchd - from
+    inside a run, and a reply touches nothing that run guards. `alive` and `startOf` are a test's. Never throws. */
+export function chatReplyWhy(options = {}) {
+  try {
+    const { home = studioHome(), alive = isRunning, startOf = processStart } = options;
+    const run = readChatRun(home);
+    if (run === null) return "";
+    if (run === "unread") return CANNOT_TELL;
+    return run.answering && alive(run.host.pid) && sameProcess(run.host, { startOf }) ? CHAT_ANSWERING : "";
+  } catch (e) {
+    return CANNOT_TELL;
+  }
 }
 
 /** How old an import's lock may be and still count: run.js's STALE_LOCK_MS (half a day), which run.js does not export. */
@@ -548,6 +572,11 @@ if (isMain(import.meta.url)) {
     const held = runLockWhy();
     if (held) {
       process.stdout.write(`${held}\n`);
+      process.exit(1);
+    }
+    const replying = chatReplyWhy();
+    if (replying) {
+      process.stdout.write(`${replying}\n`);
       process.exit(1);
     }
     agentPid = launchdPid();

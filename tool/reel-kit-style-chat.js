@@ -35,6 +35,7 @@
 import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { chatOf } from "./app.js";
+import { PAGE_WORDS, askStaged, inAppChat, shownBeside } from "./chat-page.js";
 import { releaseEpisodeLock, startDetached, takeEpisodeLock } from "./detached.js";
 import { HELD_NARROWED } from "./held.js";
 import { lockFor } from "./loosened.js";
@@ -276,8 +277,8 @@ function chatHolds(ctx) {
   }
 }
 
-/** Stage a style board in her folder (storyboard-opening.js stagePage, kind "style-board") and say the publish for her chat: true, or false
-    having said nothing. */
+/** Stage a style board in her folder (storyboard-opening.js stagePage, kind "style-board") and say the publish for her chat: true, or, in
+    her chat in the app, when the asking to show it was made (shownBeside waits for the window); false having said nothing. */
 function stageBoard(ctx, h, { from, holder, slug, title }) {
   try {
     stagePage(ctx.home, studioFolder(ctx.home), { from, holder, slug, kind: "style-board", title });
@@ -286,8 +287,20 @@ function stageBoard(ctx, h, { from, holder, slug, title }) {
   }
   const page = pageOf(ctx.home, slug);
   if (!page) return false;
+  // In her chat in the app the board is shown beside the chat (chat-page.js): nothing is published.
+  const env = ctx.deps.env || process.env;
+  if (inAppChat(env)) {
+    const asked = askStaged(ctx.home, page.id, { env, now: ctx.now() });
+    return asked === null ? false : { asked };
+  }
   ctx.say(h.publishLine(page));
   return true;
+}
+
+/** Whether a board stageBoard staged is on its way to her: published by her chat, or, in the app, shown by the window. */
+async function seen(ctx, staged) {
+  if (!staged || staged === true) return staged === true;
+  return shownBeside(ctx.home, staged.asked, { env: ctx.deps.env || process.env, limit: ctx.deps.pageLimit });
 }
 
 /** `show`: a change under way, or its board once made; otherwise her pack's main lines and its board. */
@@ -318,8 +331,8 @@ async function show(ctx, more, h) {
       const here = statSync(".");
       return stageBoard(ctx, h, { from: join(realpathSync.native("."), "board"), holder: `${here.dev}:${here.ino}`, slug: pending.state.slug, title: "Your Reel Kit style, changed" });
     });
-    if (staged !== true) return refuse(ctx, STYLE_SAY.notStaged);
-    ctx.say(STYLE_SAY.ready);
+    if (!(await seen(ctx, staged))) return refuse(ctx, STYLE_SAY.notStaged);
+    ctx.say(inAppChat(ctx.deps.env || process.env) ? PAGE_WORDS.styleNew : STYLE_SAY.ready);
     return 0;
   }
   const o = packOpts(ctx);
@@ -334,8 +347,8 @@ async function show(ctx, more, h) {
   } catch (e) {
     return refuse(ctx, e.message);
   }
-  if (!staged) return refuse(ctx, STYLE_SAY.notStaged);
-  ctx.say(STYLE_SAY.current);
+  if (!(await seen(ctx, staged))) return refuse(ctx, STYLE_SAY.notStaged);
+  ctx.say(inAppChat(ctx.deps.env || process.env) ? PAGE_WORDS.styleNow : STYLE_SAY.current);
   if (shippedMoved(o)) ctx.say(STYLE_SAY.newBase);
   return 0;
 }

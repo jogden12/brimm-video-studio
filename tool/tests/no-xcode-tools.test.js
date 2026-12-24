@@ -20,6 +20,7 @@ const ALLOWED = [
   ["dropbox.js", 'program: "/usr/bin/python3"', "The read-through's fallback, used only when hasXcodeTools() is true."],
   ["filing.js", '"git", ["-C", checkout, "rev-parse"', "commitOf, only where isGitCheckout is true."],
   ["edit.js", '"/usr/bin/git", ["-C", ctx.settings.checkout', "behind, only where isGitCheckout is true."],
+  ["chat-lock.js", 'const GIT = "/usr/bin/git";', "Which build the chat's copy is, started only where the copy has a .git (its git helper)."],
   ["unedited.js", 'join(dir, "swift")', "findPrograms looking for swift; it starts nothing."],
   ["progress.js", 'once("swift", ', "The key of a log line."],
   ["build-helpers.js", '"swiftc"', "The build's own compile, which Studio never runs."],

@@ -239,7 +239,7 @@ describe("a repair and an update", () => {
         assert.equal(done.guide.html, join(m.home, "BRIMM Video Work", `${GUIDE_NAME}.html`));
         assert.equal(done.guide.pdf, join(m.home, "BRIMM Video Work", `${GUIDE_NAME}.pdf`));
         assert.equal(existsSync(done.guide.html), true);
-        assert.deepEqual(done.notes, run === "update" ? ["Start a new chat in Claude so it reads this version."] : []);
+        assert.deepEqual(done.notes, run === "update" ? ["Start a new chat so it reads this version."] : []);
         // The one line for a developer is Reel Kit's update hook's state (the harness's stand-in gives fresh).
         assert.deepEqual(errors, ["Reel Kit's programs: fresh"]);
       });
@@ -263,7 +263,7 @@ describe("a repair and an update", () => {
     });
   });
   it("a takeover ends by saying to close the old chats, and a fresh setup does not", async () => {
-    const UPDATE = "Start a new chat in Claude so it reads this version.";
+    const UPDATE = "Start a new chat so it reads this version.";
     const OLD_CHATS = "Close every chat in Claude that was open before this, and start a new one so it reads this version.";
     await withMac({ settings: "none", apps: EVERY_APP }, async (m) => {
       answering(m);
@@ -423,7 +423,7 @@ describe("the record of the build that set this Mac up, and the marker of an upd
       assert.equal(code, 0, JSON.stringify(lastOf(events)));
       const done = lastOf(events);
       assert.equal(done.outcome, "updated");
-      assert.deepEqual(done.notes, ["Start a new chat in Claude so it reads this version."]);
+      assert.deepEqual(done.notes, ["Start a new chat so it reads this version."]);
       const lines = m.ran().split("\n");
       assert.ok(lines.includes("marker gone"), m.ran());
       assert.equal(lines.includes("marker there"), false, m.ran());

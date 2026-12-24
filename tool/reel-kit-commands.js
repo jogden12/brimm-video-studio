@@ -88,6 +88,7 @@ import { PAGE_URL, pageStart } from "./reel-kit-page.js";
 import { clearAnswers, processesNow, stopCall } from "./reel-kit-hf.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
 import { localPageFile, localPageNow, macStarted, noteShown } from "./busy.js";
+import { PAGE_WORDS, askStaged, inAppChat, shownBeside } from "./chat-page.js";
 import { CUTOUT_LEFT_OUT } from "./reel-kit-worker-tools.js";
 import { MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, renderMinutes, secondsOf, timeSaid, timed } from "./reel-kit-estimate.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedAll, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
@@ -1371,7 +1372,8 @@ export { FOR_CLAUDE };
 const pageTitle = (state) => (typeof state?.title === "string" && state.title.trim() && state.title.length <= 120 ? `${state.title.trim()}: storyboard` : "Reel Kit storyboard");
 
 /** `reelkit storyboard "<episode>" <slug> [local]`: the edit's newest storyboard staged in her folder (storyboard-opening.js stagePage), and,
-    for her chat, the exact publish to make (publishInput); or, with `local`, Reel Kit's own local page started. Only for a storyboard that
+    for her chat, the exact publish to make (publishInput), or in her chat in the app the page shown beside the chat (chat-page.js); or, with
+    `local`, Reel Kit's own local page started. Only for a storyboard that
     waits for her (or an edit built and ready): never while it is being made. */
 async function storyboardCommand(ctx, words, h) {
   const local = words.length === 3 && words[2] === "local";
@@ -1405,6 +1407,15 @@ async function storyboardCommand(ctx, words, h) {
   // Shown: the Mac is not quiet for the hour after (seam-7), as Studio can't see the side panel. A note that can't be written leaves
   // the chat's ten minutes alone to hold it.
   noteShown({ home: ctx.home, now: ctx.now() });
+  // In her chat in the app the storyboard is shown beside the chat (chat-page.js): nothing is published.
+  const env = ctx.deps.env || process.env;
+  if (inAppChat(env)) {
+    const asked = askStaged(ctx.home, page.id, { env, now: ctx.now() });
+    if (asked === null) return refuse(ctx, STORYBOARD_SAY.unread);
+    if (!(await shownBeside(ctx.home, asked, { env, limit: ctx.deps.pageLimit }))) return refuse(ctx, PAGE_WORDS.pageFault);
+    ctx.say(PAGE_WORDS.boardOpen.replace("<edit>", editSaid(edit.key, edit.mode, edit.version)));
+    return 0;
+  }
   ctx.say(publishLine(page));
   ctx.say((page.url ? STORYBOARD_SAY.again : STORYBOARD_SAY.first)(editSaid(edit.key, edit.mode, edit.version)));
   return 0;
