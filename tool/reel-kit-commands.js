@@ -88,7 +88,7 @@ import { PAGE_URL, pageStart } from "./reel-kit-page.js";
 import { clearAnswers, processesNow, stopCall } from "./reel-kit-hf.js";
 import { pinned, unpinned } from "./reel-kit-state.js";
 import { localPageFile, localPageNow, macStarted, noteShown } from "./busy.js";
-import { PAGE_WORDS, inAppChat, showStaged } from "./chat-page.js";
+import { PAGE_WORDS, askStaged, inAppChat, shownBeside } from "./chat-page.js";
 import { CUTOUT_LEFT_OUT } from "./reel-kit-worker-tools.js";
 import { MODEL, aboutMinutes, editMinutes, lengthSaid, leftSaid, progressOf, renderMinutes, secondsOf, timeSaid, timed } from "./reel-kit-estimate.js";
 import { JOBS, dequeue, enqueue, macLock, markOpened, noteOwnFile, processStart, queuedAll, queuedOf, runJob, statusOf, stopLeftOver, stoppedLine, sweepProject, wasOpened } from "./reel-kit-worker.js";
@@ -1410,7 +1410,9 @@ async function storyboardCommand(ctx, words, h) {
   // In her chat in the app the storyboard is shown beside the chat (chat-page.js): nothing is published.
   const env = ctx.deps.env || process.env;
   if (inAppChat(env)) {
-    if (!showStaged(ctx.home, page.id, { env, now: ctx.now() })) return refuse(ctx, STORYBOARD_SAY.unread);
+    const asked = askStaged(ctx.home, page.id, { env, now: ctx.now() });
+    if (asked === null) return refuse(ctx, STORYBOARD_SAY.unread);
+    if (!(await shownBeside(ctx.home, asked, { env, limit: ctx.deps.pageLimit }))) return refuse(ctx, PAGE_WORDS.pageFault);
     ctx.say(PAGE_WORDS.boardOpen.replace("<edit>", editSaid(edit.key, edit.mode, edit.version)));
     return 0;
   }

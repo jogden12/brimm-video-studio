@@ -18,7 +18,7 @@ import { CHAT_SHIPPED, MOVE_WORDS, noteChatFailed, noteGoodChat, oldChat } from 
 import { CHAT_PATH, buildFault, buildId, chatArgs, chatEnv, chatSettings, skillFault, writeSkill } from "./chat-lock.js";
 import { clearChatRun, readChatRun, sameProcess, writeChatRun } from "./chat-run.js";
 import { lastTried, noteTried, selfTest } from "./chat-selftest.js";
-import { readShow } from "./chat-page.js";
+import { answerPage, readShow } from "./chat-page.js";
 import { chatFor, deleteChat, goesOn, historyOf, lookHeld, noteChatSaid, readChats, sweepChats, transcriptOf, dayOf } from "./chat-store.js";
 import { claudeIn, programKey, programOf, runShort, signInOf } from "./claude-at.js";
 import { CLAUDE_TMP_MOST, freshClaudeTmp } from "./claude-tmp.js";
@@ -76,7 +76,7 @@ const WRONG_WORDS = { "day-over": "dayOver", job: "jobRunning" };
 
 /** The word of each code that shuts a chat; any other is `shut`. */
 const SHUT_WORDS = { "no-claude": "noClaude", old: "old", "self-test": "newVersion", "signed-out": "signedOut", elsewhere: "elsewhere", ended: "ended", changed: "changed" };
-const REQUESTS = ["list", "open", "say", "answer", "dismiss", "stop", "stop-job", "read", "delete", "end"];
+const REQUESTS = ["list", "open", "say", "answer", "dismiss", "stop", "stop-job", "read", "delete", "end", "page-shown"];
 const VIDEO = /^[A-Za-z0-9._-]{1,128}$/;
 const MOST_WORDS = 100000;
 /** A run's private folder, as freshClaudeTmp names it for her chat. */
@@ -429,9 +429,23 @@ class Host {
     chat.shown = show.at;
     if (show.chat !== chat.id) return;
     const page = stagedPage(this.home, studioFolder(this.home), show.page);
-    if (!page) return this.log("page-refused", { chat: chat.id });
+    if (!page) {
+      answerPage(this.home, { chat: chat.id, at: show.at, shown: false });
+      return this.log("page-refused", { chat: chat.id });
+    }
     this.log("page", { chat: chat.id });
-    this.say("page", { id: chat.id, kind: page.kind, title: page.title, folder: page.stage, file: join(page.stage, "index.html") });
+    this.say("page", { id: chat.id, at: show.at, kind: page.kind, title: page.title, folder: page.stage, file: join(page.stage, "index.html") });
+  }
+
+  /** The window's word on the page it was last given, written for the command that waits for it (chat-page.js). One on a chat since
+      closed, or on an asking a later one replaced, says nothing. */
+  pageShown({ id, at, shown }) {
+    if (!Number.isInteger(at) || typeof shown !== "boolean") return this.wrong("page-shown", id, "request");
+    const chat = this.open;
+    if (!chat || chat.id !== id || chat.shown !== at) return undefined;
+    this.log(shown ? "page-shown" : "page-failed", { chat: chat.id });
+    answerPage(this.home, { chat: chat.id, at, shown });
+    return undefined;
   }
 
   // --- one running chat ---
@@ -773,6 +787,8 @@ class Host {
         return this.history(line);
       case "delete":
         return this.deleted(line);
+      case "page-shown":
+        return this.pageShown(line);
       default:
         return undefined;
     }

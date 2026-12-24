@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { PAGE_WORDS, chatOf, inAppChat, pageFile, readShow, showPage, showStaged } from "../chat-page.js";
+import { PAGE_WAIT_MS, PAGE_WORDS, answerFile, answerPage, askStaged, chatOf, inAppChat, pageFile, readAnswer, readShow, showPage, shownBeside } from "../chat-page.js";
 import { stagePage, stagedPage } from "../storyboard-opening.js";
 import { studioFolder } from "../studio.js";
 import { PROMPTS } from "../prompts.js";
@@ -122,14 +122,61 @@ describe("a staged page, checked before it is shown", () => {
     assert.equal(stagedPage(home, join(home, "not there"), "guide"), null);
   });
 
-  it("is shown by its id, for the app's chat alone", (t) => {
+  it("is asked for by its id, for the app's chat alone, with any answer given before taken away", (t) => {
     const { home, stage } = world(t);
     stage();
-    assert.equal(showStaged(home, "guide", { env: {}, now: NOW }), false);
-    assert.equal(showStaged(home, "style", { env: APP, now: NOW }), false);
+    assert.equal(askStaged(home, "guide", { env: {}, now: NOW }), null);
+    assert.equal(askStaged(home, "style", { env: APP, now: NOW }), null);
     assert.equal(readShow(home), null);
-    assert.equal(showStaged(home, "guide", { env: APP, now: NOW }), true);
+    assert.equal(answerPage(home, { chat: CHAT, at: NOW, shown: true }), true);
+    assert.equal(askStaged(home, "guide", { env: APP, now: NOW }), NOW);
     assert.deepEqual(readShow(home), { at: NOW, chat: CHAT, page: "guide" });
+    assert.equal(readAnswer(home), null, "an answer to an earlier asking says nothing of this one");
+  });
+});
+
+describe("the window's word on a page", () => {
+  it("is written whole as a file only she can read, and read only as it was written", (t) => {
+    const { home } = world(t);
+    assert.equal(readAnswer(home), null);
+    assert.equal(answerPage(home, { chat: CHAT, at: NOW, shown: false }), true);
+    assert.equal(readFileSync(answerFile(home), "utf8"), `${JSON.stringify({ version: 1, at: NOW, chat: CHAT, shown: false })}\n`);
+    assert.equal(dirname(answerFile(home)), dirname(pageFile(home)));
+    assert.equal(statSync(answerFile(home)).mode & 0o777, 0o600);
+    assert.deepEqual(readAnswer(home), { at: NOW, chat: CHAT, shown: false });
+    for (const given of [{ chat: "abc" }, { at: -1 }, { at: 1.5 }, { shown: "yes" }, { shown: undefined }]) {
+      assert.equal(answerPage(home, { chat: CHAT, at: NOW, shown: true, ...given }), false, JSON.stringify(given));
+    }
+    const good = { version: 1, at: NOW, chat: CHAT, shown: true };
+    for (const text of ["", "null", JSON.stringify({ ...good, version: 2 }), JSON.stringify({ ...good, shown: 1 }), `${JSON.stringify(good)}${" ".repeat(1024)}`]) {
+      writeFileSync(answerFile(home), text);
+      assert.equal(readAnswer(home), null, text.slice(0, 60));
+    }
+    const elsewhere = join(home, "elsewhere.json");
+    writeFileSync(elsewhere, JSON.stringify(good));
+    rmSync(answerFile(home));
+    symlinkSync(elsewhere, answerFile(home));
+    assert.equal(readAnswer(home), null);
+  });
+
+  it("is waited for: shown only when the window says so of this very asking", async (t) => {
+    const { home } = world(t);
+    const wait = (limit = 2000) => shownBeside(home, NOW, { env: APP, limit, every: 5 });
+    const later = (answer) => setTimeout(() => answerPage(home, { chat: CHAT, at: NOW, shown: true, ...answer }), 30);
+    later({});
+    assert.equal(await wait(), true);
+    answerPage(home, { chat: CHAT, at: NOW, shown: false });
+    const began = Date.now();
+    assert.equal(await wait(), false);
+    assert.ok(Date.now() - began < 1000, "a no is taken at once");
+    for (const other of [{ at: NOW - 1 }, { chat: OTHER }]) {
+      answerPage(home, { chat: CHAT, at: NOW, shown: true, ...other });
+      assert.equal(await wait(60), false, JSON.stringify(other));
+    }
+    rmSync(answerFile(home));
+    assert.equal(await wait(60), false, "no window, no word");
+    assert.equal(await shownBeside(home, NOW, { env: {}, limit: 60 }), false);
+    assert.equal(PAGE_WAIT_MS, 8000);
   });
 });
 
@@ -138,7 +185,7 @@ describe("the words", () => {
     for (const [key, words] of Object.entries(PAGE_WORDS)) {
       assert.equal(APPROVAL.move[key], words, key);
     }
-    assert.deepEqual(Object.keys(PAGE_WORDS), ["guideOpen", "boardOpen", "styleNew", "styleNow"]);
+    assert.deepEqual(Object.keys(PAGE_WORDS), ["guideOpen", "boardOpen", "styleNew", "styleNow", "pageFault"]);
   });
 });
 

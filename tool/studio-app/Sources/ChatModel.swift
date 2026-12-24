@@ -103,6 +103,15 @@ final class ChatModel: ObservableObject {
 
     func openAgain() { act { $0.openAgain() } }
 
+    func closePage() {
+        act {
+            $0.closePage()
+            return []
+        }
+    }
+
+    func pageShown(at: Int, shown: Bool) { act { $0.pageShown(at: at, shown: shown) } }
+
     /// A sentence for a chat's box that nothing asked her for just now: the keyboard stays where it is.
     func suggest(_ words: String, video: String?) {
         act {

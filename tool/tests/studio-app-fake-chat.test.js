@@ -22,7 +22,7 @@ import { check, noChecker } from "./studio-app-check.js";
 
 const FAKE_CHAT = fileURLToPath(new URL("../studio-app/dev/fake-chat.mjs", import.meta.url));
 const APPROVAL = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
-const SCENARIOS = ["reply", "format", "card", "cards", "waiting", "quiet", "limit", "job", "testing", "signed-out", "elsewhere", "before", "second", "day-over", "updating"];
+const SCENARIOS = ["reply", "format", "card", "cards", "waiting", "quiet", "limit", "job", "testing", "signed-out", "elsewhere", "before", "second", "day-over", "updating", "page"];
 /** A chat that isn't the open one. */
 const A = "99999999-9999-4999-8999-999999999999";
 const OPEN = { do: "open", video: CHAT_VIDEO };
@@ -222,6 +222,36 @@ describe("the stand-in chat host", () => {
     assert.deepEqual([lines[from + 1].code, lines.at(-2).code], ["day-over", "not-open"]);
     assert.equal(lines[from + 3].chats.some((chat) => chat.id === id), false);
     assert.ok(lines.some((l) => l.event === "chats" && l.chats.some((chat) => chat.id === id && chat.held)));
+  });
+
+  it("asks the window to show a page, and says it is open only once the window says so", { skip: noChecker }, async () => {
+    for (const shown of [true, false]) {
+      const temp = mkdtempSync(join(tmpdir(), "brimm-fake-chat-test-"));
+      folders.push(temp);
+      mkdirSync(join(temp, "brimm-fake-engine", "chat"), { recursive: true });
+      writeFileSync(join(temp, "brimm-fake-engine", "chat", "scenario"), "page\n");
+      const child = spawn(process.execPath, [FAKE_CHAT], { env: { ...process.env, TMPDIR: temp }, stdio: ["pipe", "pipe", "inherit"] });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      const send = (line) => child.stdin.write(`${JSON.stringify({ chat: 1, ...line })}\n`);
+      const next = (event) => until(() => out.split("\n").slice(0, -1).map((line) => JSON.parse(line)).find((line) => line.event === event), `the ${event} line`, 5000);
+      await next("ready");
+      send(OPEN);
+      const { id } = await next("opened");
+      send({ ...SAY, id, message: randomUUID() });
+      const page = await next("page");
+      assert.deepEqual(keysOf(page), shapeOf(page));
+      assert.equal(check("chat-lines", [], { input: `${JSON.stringify(page)}\n` }).json.read[0], true);
+      assert.equal(readFileSync(page.file, "utf8").match(/<section/g).length, 6, "a made-up storyboard of six beats");
+      assert.ok(page.folder.startsWith(realpathSync(temp)), "in its own temp folder");
+      send({ do: "page-shown", id, at: page.at, shown });
+      const said = await next("text-whole");
+      assert.equal(said.text.includes("open beside this chat"), shown);
+      assert.equal(said.text === APPROVAL.move.pageFault, !shown);
+      const closed = new Promise((done) => child.on("close", done));
+      child.stdin.end();
+      await closed;
+    }
   });
 
   it("refuses a message while Studio is being updated, the chat staying open", async () => {

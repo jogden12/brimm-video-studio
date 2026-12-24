@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHAT_WORDS } from "../chat-host.js";
 import { CHAT_ID, CHAT_VIDEO, EVENTS } from "./chat-events.js";
+import { PAGE_WORDS } from "../chat-page.js";
 import { check, noChecker } from "./studio-app-check.js";
 
 const APPROVAL = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
@@ -113,6 +114,8 @@ describe("the words the host and the window both say", () => {
       assert.ok(library.includes(`static let ${name} = ${JSON.stringify(CHAT_WORDS[key])}`), name);
       assert.ok(APPROVAL.window.includes(CHAT_WORDS[key]), key);
     }
+    assert.ok(library.includes(`static let pageFault = ${JSON.stringify(PAGE_WORDS.pageFault)}`), "the page's words");
+    assert.ok(library.includes(`static let close = ${JSON.stringify(APPROVAL.move.close)}`), "Close");
   });
 });
 
@@ -728,6 +731,53 @@ describe("Talk to Claude's sentence that comes late, while she is in Chat", () =
     assert.equal(suggest.includes("focus"), false);
     const run = member(code("AppModel.swift"), "func run(");
     assert.match(run, /case \.say\(let sentence\):\s*if self\.pane == \.chat \{\s*self\.chat\.suggest\(sentence, video: row\.id\)\s*\} else \{\s*self\.talk\(sentence, video: row\.id\)/);
+  });
+});
+
+describe("the chat's state: the page beside the chat", { skip: noChecker }, () => {
+  const page = (id, at = 1, more = {}) => ev("page", { id, at, kind: "storyboard", title: `Page ${at}`, folder: "/made-up/v1", file: "/made-up/v1/index.html", ...more });
+  const shownPage = (at = 1) => ({ at, kind: "storyboard", title: `Page ${at}`, folder: "/made-up/v1", file: "/made-up/v1/index.html" });
+  const open = [up([entry(A, { video: V }), entry(B)]), ["choose", { chat: A }, null], history(A), ...opened(A, V)];
+
+  it("shows the page of the chat shown, the newest asking, until she closes it", () => {
+    assert.equal(run(...open).state.page, null);
+    assert.deepEqual(run(...open, page(A)).state.page, shownPage(1));
+    assert.deepEqual(run(...open, page(A), page(A, 2)).state.page, shownPage(2));
+    assert.equal(run(...open, page(A), ["closePage"]).state.page, null);
+    assert.deepEqual(run(...open, page(A), ["closePage"], page(A, 2)).state.page, shownPage(2));
+  });
+
+  it("takes a page only for the chat that is open, and keeps it with that chat", () => {
+    assert.equal(run(...open, page(B)).state.page, null);
+    assert.equal(run(...open, page(B), ["choose", { chat: B }, null]).state.page, null);
+    const away = run(...open, page(A), ["choose", { chat: B }, null], history(B), ...opened(B, null));
+    assert.equal(away.state.page, null);
+    assert.deepEqual(run(...open, page(A), ["choose", { chat: B }, null], history(B), ...opened(B, null), ["choose", { chat: A }, null], ...opened(A, V, true)).state.page, shownPage(1));
+    assert.equal(run(...open, page(A), ev("deleted", { id: A })).state.page, null);
+  });
+
+  it("leaves with a chat whose day is past", () => {
+    const r = run(...open, page(A), ev("shut", { id: A, code: "day-over", words: CHAT_WORDS.dayOver }), ev("deleted", { id: A }));
+    assert.equal(r.state.page, null);
+  });
+
+  it("tells the host that the window shows it, or could not, for the page on screen alone", () => {
+    const answers = (...steps) => run(...steps).sent.filter((s) => s.do === "page-shown");
+    assert.deepEqual(answers(...open, page(A, 7), ["pageShown", 7, true]), [{ do: "page-shown", id: A, at: 7, shown: true }]);
+    assert.deepEqual(answers(...open, page(A, 7), ["pageShown", 7, false]), [{ do: "page-shown", id: A, at: 7, shown: false }]);
+    assert.deepEqual(answers(...open, page(A, 7), ["pageShown", 6, true]), [], "an asking a later one replaced");
+    assert.deepEqual(answers(...open, page(A, 7), ["closePage"], ["pageShown", 7, true]), []);
+    assert.deepEqual(answers(...open, page(A, 7), ["choose", { chat: B }, null], ["pageShown", 7, true]), [], "another chat is shown");
+  });
+
+  it("takes a page only from a whole folder and its own index page", () => {
+    const read = (more) => check("chat-lines", [], { input: `${JSON.stringify(page(A, 1, more)[1])}\n` }).json.read[0];
+    assert.equal(read({}), true);
+    for (const more of [
+      { folder: "made-up/v1", file: "made-up/v1/index.html" }, { folder: "/made-up/../v1", file: "/made-up/../v1/index.html" },
+      { folder: "/made-up/./v1", file: "/made-up/./v1/index.html" }, { folder: "/made-up/v1/", file: "/made-up/v1//index.html" },
+      { folder: "/", file: "//index.html" }, { file: "/made-up/v1/other.html" }, { file: "/etc/passwd" }, { at: "1" }, { title: 5 }, { kind: undefined }
+    ]) assert.equal(read(more), false, JSON.stringify(more));
   });
 });
 

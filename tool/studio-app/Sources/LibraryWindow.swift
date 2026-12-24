@@ -6,6 +6,7 @@ import AppKit
 import Combine
 import CoreServices
 import SwiftUI
+import WebKit
 import os
 
 // MARK: The window on each screen
@@ -545,6 +546,34 @@ final class LibraryPictures {
         let bounds = view.bounds
         guard let picture = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
         view.cacheDisplay(in: bounds, to: picture)
+        draw(pages: Self.pages(in: view), of: view, into: picture) { [weak self] in self?.save(picture, as: name) }
+    }
+
+    /// The web views in `view`, at any depth.
+    private static func pages(in view: NSView) -> [WKWebView] {
+        if let page = view as? WKWebView { return [page] }
+        return view.subviews.flatMap { pages(in: $0) }
+    }
+
+    /// A web view draws in a process of its own, so caching the display leaves its place empty: each is asked for its own picture,
+    /// drawn into `picture` where it sits, and then `done` is called.
+    private func draw(pages: [WKWebView], of view: NSView, into picture: NSBitmapImageRep, done: @escaping () -> Void) {
+        guard let page = pages.first else { return done() }
+        page.takeSnapshot(with: nil) { [weak self] shot, _ in
+            guard let self else { return }
+            if let shot, let context = NSGraphicsContext(bitmapImageRep: picture) {
+                var at = view.convert(page.bounds, from: page)
+                if view.isFlipped { at.origin.y = view.bounds.height - at.maxY }
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                shot.draw(in: at)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            draw(pages: Array(pages.dropFirst()), of: view, into: picture, done: done)
+        }
+    }
+
+    private func save(_ picture: NSBitmapImageRep, as name: String) {
         guard let png = picture.representation(using: .png, properties: [:]) else { return }
         let out = (folder as NSString).appendingPathComponent("library-pictures")
         try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)

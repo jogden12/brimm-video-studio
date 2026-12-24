@@ -15,7 +15,7 @@ import { CHAT_WORDS, chatLog, chatLogFile, chatMain } from "../chat-host.js";
 import { chatRunFile } from "../chat-run.js";
 import { noteTried } from "../chat-selftest.js";
 import { MOVE_WORDS, moveFile, noteGoodChat } from "../chat-move.js";
-import { pageFile, showPage } from "../chat-page.js";
+import { pageFile, showPage, readAnswer } from "../chat-page.js";
 import { stagePage } from "../storyboard-opening.js";
 import { chatsFile, markHeld, noteChatSaid, transcriptOf } from "../chat-store.js";
 import { runShort } from "../claude-at.js";
@@ -1156,7 +1156,7 @@ describe("the page beside the chat", () => {
     const { w, h, id } = await opened(t);
     const { stage } = staged(w);
     assert.equal(showPage(w.home, { chat: id, page: "guide", now: NOW_AT }), true);
-    assert.deepEqual(await h.next("page"), { chat: 1, event: "page", id, kind: "guide", title: "Your Studio guide", folder: stage, file: join(stage, "index.html") });
+    assert.deepEqual(await h.next("page"), { chat: 1, event: "page", id, at: NOW_AT, kind: "guide", title: "Your Studio guide", folder: stage, file: join(stage, "index.html") });
     assert.equal(stage, realpathSync.native(stage), "the folder by its real path");
     await looked();
     assert.equal(pages(h).length, 1, "the same asking is not shown again");
@@ -1182,6 +1182,26 @@ describe("the page beside the chat", () => {
     await until(() => logged(w).length === 2, "the second refusal's line");
     await looked();
     assert.deepEqual([pages(h), logged(w)], [[], [`page-refused chat=${id}`, `page-refused chat=${id}`]]);
+    assert.deepEqual(readAnswer(w.home), { at: NOW_AT + 2, chat: id, shown: false }, "the command hears at once that it is not shown");
+    assert.equal(await h.end(), 0);
+  });
+
+  it("writes the window's word for the page it last gave, and for no other", async (t) => {
+    const { w, h, id } = await opened(t);
+    staged(w);
+    assert.equal(showPage(w.home, { chat: id, page: "guide", now: NOW_AT }), true);
+    await h.next("page");
+    h.send({ do: "page-shown", id, at: NOW_AT - 1, shown: true });
+    h.send({ do: "page-shown", id: randomUUID(), at: NOW_AT, shown: true });
+    for (const bad of [{ at: String(NOW_AT), shown: true }, { at: NOW_AT, shown: "yes" }, { shown: true }]) h.send({ do: "page-shown", id, ...bad });
+    for (let n = 0; n < 3; n++) assert.deepEqual(await h.next("wrong"), { chat: 1, event: "wrong", do: "page-shown", id, code: "request", words: "" });
+    assert.equal(readAnswer(w.home), null);
+    h.send({ do: "page-shown", id, at: NOW_AT, shown: true });
+    await until(() => readAnswer(w.home), "the answer");
+    assert.deepEqual(readAnswer(w.home), { at: NOW_AT, chat: id, shown: true });
+    h.send({ do: "page-shown", id, at: NOW_AT, shown: false });
+    await until(() => readAnswer(w.home)?.shown === false, "the later answer");
+    assert.deepEqual(logged(w), [`page chat=${id}`, `page-shown chat=${id}`, `page-failed chat=${id}`]);
     assert.equal(await h.end(), 0);
   });
 

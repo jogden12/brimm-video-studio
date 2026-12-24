@@ -86,7 +86,7 @@ import { stamp, localDay } from "./shared/text.js";
 import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind, namedByFile } from "./episode.js";
 import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName, keepsClaudeApp } from "./settings.js";
 import { MOVE_WORDS, isOldChat, oldChat } from "./chat-move.js";
-import { PAGE_WORDS, inAppChat, showStaged } from "./chat-page.js";
+import { PAGE_WORDS, askStaged, inAppChat, shownBeside } from "./chat-page.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
 import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, archiveAction, freeAction, filesAction, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
@@ -8761,7 +8761,9 @@ async function promptsPage(ctx, { first = null, local = false } = {}) {
   // In her chat in the app the page is shown beside the chat (chat-page.js): nothing is published.
   const env = ctx.deps.env || process.env;
   if (inAppChat(env)) {
-    if (!showStaged(ctx.home, page.id, { env, now: ctx.now() })) return refuse(ctx, PAGE_NOT_MADE);
+    const asked = askStaged(ctx.home, page.id, { env, now: ctx.now() });
+    if (asked === null) return refuse(ctx, PAGE_NOT_MADE);
+    if (!(await shownBeside(ctx.home, asked, { env, limit: ctx.deps.pageLimit }))) return refuse(ctx, PAGE_WORDS.pageFault);
     ctx.say(PAGE_WORDS.guideOpen);
     return 0;
   }

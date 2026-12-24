@@ -51,6 +51,7 @@ enum ChatRequest: Equatable {
     case say(id: String, message: String, words: String)
     case answer(id: String, card: String, answers: [ChatAnswer])
     case stopJob(id: String, job: String)
+    case pageShown(id: String, at: Int, shown: Bool)
 
     /// The one line that asks it, with no line feed; nil only when it can't be made.
     var line: String? {
@@ -88,6 +89,11 @@ enum ChatRequest: Equatable {
             object["do"] = "stop-job"
             object["id"] = id
             object["job"] = job
+        case .pageShown(let id, let at, let shown):
+            object["do"] = "page-shown"
+            object["id"] = id
+            object["at"] = at
+            object["shown"] = shown
         }
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else { return nil }
         return String(decoding: data, as: UTF8.self)
@@ -119,6 +125,12 @@ struct ChatSaid: Equatable {
     let by, text: String
 }
 
+/// The page a chat shows beside it: the asking's time, and what the host read of the staged page (PageRule.swift says which it takes).
+struct ChatPageShown: Equatable {
+    let at: Int
+    let kind, title, folder, file: String
+}
+
 /// One line of the host's.
 enum ChatEvent: Equatable {
     case ready([ChatEntry])
@@ -140,6 +152,7 @@ enum ChatEvent: Equatable {
     case deleted(id: String)
     case wrong(asked: String, id: String, code: String, words: String, message: String?)
     case ended(code: String, words: String)
+    case page(id: String, ChatPageShown)
 }
 
 /// A time of the protocol's, ISO 8601, with or without the fraction of a second.
@@ -246,6 +259,10 @@ func readChatLine(_ line: String) -> ChatEvent? {
     case "ended":
         guard let code = f.string("code"), let words else { return nil }
         return .ended(code: code, words: words)
+    case "page":
+        guard let id, let at = f.int("at"), let kind = f.string("kind"), let title = f.string("title"), let folder = f.string("folder"),
+              let file = f.string("file"), pageWhole(folder: folder, file: file) else { return nil }
+        return .page(id: id, ChatPageShown(at: at, kind: kind, title: title, folder: folder, file: file))
     default:
         return nil
     }
@@ -509,6 +526,8 @@ struct ChatState: Equatable {
     /// What she has picked or typed on each card not yet put away, by chat and item (`cardKey`), so that it lasts while she looks
     /// elsewhere.
     private var cardDrafts: [String: CardDraft] = [:]
+    /// The page each chat shows beside it, until she closes it.
+    private var pages: [String: ChatPageShown] = [:]
     private var reading: Set<String> = []
     private var listAsked: Set<String> = []
     private var count = 0
@@ -521,6 +540,8 @@ struct ChatState: Equatable {
     }
 
     var items: [ChatItem] { shownID.flatMap { threads[$0]?.items } ?? [] }
+    /// The page of the chat shown.
+    var page: ChatPageShown? { shownID.flatMap { pages[$0] } }
     var older: Bool { shownID.flatMap { threads[$0]?.older } ?? false }
     var draft: String { shown.flatMap { drafts[$0]?.text } ?? "" }
     var jobs: [String] { shownID != nil && shownID == openID ? openJobs : [] }
@@ -786,6 +807,7 @@ struct ChatState: Equatable {
             threads[id] = nil
             drafts[.chat(id)] = nil
             forgetCards(id)
+            pages[id] = nil
             if shown == .chat(id) {
                 shown = nil
                 phase = .none
@@ -795,6 +817,9 @@ struct ChatState: Equatable {
         case .ended(_, let words):
             forgetHost()
             if !quitting { host = .ended(words.isEmpty ? LibraryWords.chatFailed : words) }
+        case .page(let id, let page):
+            // Only the chat the host has open asks for one.
+            if id == openID { pages[id] = page }
         }
         return []
     }
@@ -1019,6 +1044,16 @@ struct ChatState: Equatable {
         return jobs.map { .stopJob(id: id, job: $0) }
     }
 
+    mutating func closePage() {
+        if let id = shownID { pages[id] = nil }
+    }
+
+    /// The window's word on the page on screen, for the command that waits for it; nothing for a page no longer the one asked for.
+    mutating func pageShown(at: Int, shown: Bool) -> [ChatRequest] {
+        guard host == .up, let id = openID, id == shownID, pages[id]?.at == at else { return [] }
+        return [.pageShown(id: id, at: at, shown: shown)]
+    }
+
     mutating func askDelete(_ id: String) {
         guard entry(id) != nil, !(id == openID && answering) else { return }
         notice = nil
@@ -1050,6 +1085,7 @@ struct ChatState: Equatable {
         entries.removeAll { $0.id == id }
         threads[id] = nil
         forgetCards(id)
+        pages[id] = nil
         move(.chat(id), to: kind)
         if wanted == .chat(id) { wanted = nil }
         guard shown == .chat(id) else { return }

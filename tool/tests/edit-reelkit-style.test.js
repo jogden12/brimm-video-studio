@@ -5,6 +5,7 @@
 // written down; a detached half is run here, in this process, and runs the worker's own runJob with the stand-in
 // tests/stand-ins/claude-worker.mjs for `claude`, its "style" scenario doing a style job's steps.
 import { describe, it, after } from "node:test";
+import { standInWindow } from "./chat-window.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -561,8 +562,9 @@ describe("her style in her chat in the Mac app: the board opens beside the chat 
   const CHAT = "0b0f4a3e-6c55-4d3a-9a4e-0c3f6d1a2b4c";
   const APP = { BRIMM_STUDIO_CHAT: "1", CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: CHAT };
 
-  it("shows her style's main lines and says its board is open, with nothing to publish", async () => {
+  it("shows her style's main lines and says its board is open, with nothing to publish", async (t) => {
     const w = world();
+    standInWindow(t, w.t.home);
     const r = await style(w, ["show"], { env: APP });
     assert.equal(r.code, 0, r.said.join("\n"));
     assert.equal(r.said.at(-1), "Your Reel Kit style is open beside this chat.");
@@ -572,8 +574,9 @@ describe("her style in her chat in the Mac app: the board opens beside the chat 
     assert.ok(stagedPage(w.t.home, studioFolder(w.t.home), "style"));
   });
 
-  it("asks whether a changed board looks like her once it is open", async () => {
+  it("asks whether a changed board looks like her once it is open", async (t) => {
     const w = world();
+    standInWindow(t, w.t.home);
     assert.equal((await style(w, ["change", "Make the captions a little bigger."])).code, 0);
     const ran = await runChange(w, { captions: { hifi: { size: 60 } } });
     assert.equal(ran.code, 0, ran.said.join("\n"));
@@ -592,6 +595,16 @@ describe("her style in her chat in the Mac app: the board opens beside the chat 
     assert.ok(herLines(r.said).includes(STYLE_SAY.current));
     assert.equal(publishOf(r.said).file_path, pageOf(w.t.home, "style").file);
     assert.equal(readShow(w.t.home), null);
+  });
+
+  it("says it is open only when the window says it shows it", async (t) => {
+    for (const shown of [false, null]) {
+      const w = world();
+      if (shown !== null) standInWindow(t, w.t.home, { shown });
+      const r = await style(w, ["show"], { env: APP, more: { pageLimit: 100 } });
+      assert.deepEqual([r.code, r.said.at(-1)], [1, STYLE_SAY.notStaged], String(shown));
+      assert.ok(!r.said.includes("Your Reel Kit style is open beside this chat."));
+    }
   });
 
   it("says the board can't be shown where the chat's id can't be told", async () => {

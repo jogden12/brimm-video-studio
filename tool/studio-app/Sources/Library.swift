@@ -132,6 +132,9 @@ enum LibraryWords {
     static let stopJobs = "Stop the jobs"
     static let openAgain = "Open again"
     static let chatFailed = "Chat couldn't start. Ask Jason."
+    /// The page beside the chat (L5, part 3).
+    static let close = "Close"
+    static let pageFault = "This page couldn't be shown. Say \"open it in my browser\"."
     static let tryAgain = "Try again"
     /// What a quit, or a choice of another chat, asks while Claude is answering.
     static let stillAnswering = "Claude is still answering."

@@ -22,6 +22,7 @@ export const EVENTS = [
   { chat: 1, event: "card", id, card: "c1", questions: [{ question: "Which?", header: "Kind", options: [{ label: "A", description: "" }], many: false }] },
   { chat: 1, event: "card-gone", id, card: "c1" },
   { chat: 1, event: "jobs", id, jobs: ["j1"] },
+  { chat: 1, event: "page", id, at: 1767000000000, kind: "guide", title: "Made-up words", folder: "/made-up/v1", file: "/made-up/v1/index.html" },
   { chat: 1, event: "turn-end", id, code: "done", words: "" },
   { chat: 1, event: "history", id, messages: [{ by: "her", at: "2026-12-14T15:05:00.000Z", text: "Made-up words" }], more: false },
   { chat: 1, event: "deleted", id },

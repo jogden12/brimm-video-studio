@@ -5,6 +5,7 @@ import AppKit
 import CoreText
 import Foundation
 import PDFKit
+import WebKit
 
 /// Prints `value` as JSON and ends with 0. A nil prints as null, a Bool as true or false and a String as a JSON string.
 func emit(_ value: Any?) -> Never {
@@ -454,6 +455,90 @@ func checkPDF(_ args: [String]) -> Never {
         }
         let box = page.bounds(for: .mediaBox)
         emit(["pages": document.pageCount, "width": Double(box.width), "height": Double(box.height)])
+    }
+    app.run()
+    exit(1)
+}
+
+// MARK: PageRule.swift and PageView.swift
+
+/// page-rules <folder>: the content rules of a page in that folder.
+func checkPageRules(_ args: [String]) -> Never {
+    let words = exactly(1, args, "page-rules")
+    let rules = pageRules(folder: URL(fileURLWithPath: words[0], isDirectory: true))
+    emit(try? JSONSerialization.jsonObject(with: Data(rules.utf8)))
+}
+
+/// page-move <folder> <url> <clicked> <new window>: show, cut or refuse.
+func checkPageMove(_ args: [String]) -> Never {
+    let words = exactly(4, args, "page-move")
+    guard let url = URL(string: words[1]) else { fail("\(words[1]) is no URL.") }
+    emit(pageMove(to: url, folder: URL(fileURLWithPath: words[0], isDirectory: true), clicked: trueOrFalse(words[2]), newWindow: trueOrFalse(words[3])).rawValue)
+}
+
+/// How many pixels of the picture are plainly red, and how many plainly blue.
+private func redAndBlue(_ picture: NSImage) -> (Int, Int) {
+    guard let data = picture.tiffRepresentation, let map = NSBitmapImageRep(data: data) else { return (0, 0) }
+    var red = 0
+    var blue = 0
+    for y in 0..<map.pixelsHigh {
+        for x in 0..<map.pixelsWide {
+            guard let colour = map.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+            if colour.redComponent > 0.8 && colour.greenComponent < 0.3 && colour.blueComponent < 0.3 { red += 1 }
+            if colour.blueComponent > 0.8 && colour.redComponent < 0.3 && colour.greenComponent < 0.3 { blue += 1 }
+        }
+    }
+    return (red, blue)
+}
+
+private var pageHeld: [Any] = []
+
+/// page-load <folder> <seconds> [plain|click]: the folder's index page held by PageHolder, as the window holds it, in a window never shown,
+/// and looked at after that many seconds: { loaded, title, url, opened, drags, red, blue }. With `plain`, a web view with no rule, no
+/// guard and scripts on, to show what the listener and the picture would catch. With `click`, halfway the link with the id "it" is
+/// clicked by the app's own script. It ends with 3 when there is no window server.
+func checkPageLoad(_ args: [String]) -> Never {
+    let words = atLeast(2, args, "page-load")
+    guard CGSessionCopyCurrentDictionary() != nil else {
+        FileHandle.standardError.write(Data("no window server\n".utf8))
+        exit(3)
+    }
+    guard let seconds = Double(words[1]) else { fail("page-load takes a number of seconds.") }
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+    let folder = URL(fileURLWithPath: words[0], isDirectory: true)
+    let file = folder.appendingPathComponent("index.html")
+    let frame = NSRect(x: 0, y: 0, width: 800, height: 900)
+    let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    var loaded = false
+    var opened: [String] = []
+    var web: () -> WKWebView? = { nil }
+    let clicks = words.count > 2 && words[2] == "click"
+    if words.count > 2 && !clicks {
+        let view = WKWebView(frame: frame)
+        window.contentView = view
+        view.loadFileURL(file, allowingReadAccessTo: folder.deletingLastPathComponent())
+        web = { view }
+        pageHeld = [view]
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds - 0.5) { loaded = !view.isLoading }
+    } else {
+        let holder = PageHolder(folder: folder, file: file, open: { opened.append($0.absoluteString) }, said: { loaded = $0 })
+        holder.frame = frame
+        window.contentView = holder
+        web = { holder.web }
+        pageHeld = [holder]
+    }
+    if clicks {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds / 2) { web()?.evaluateJavaScript("document.getElementById('it').click()") }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+        guard let view = web() else { emit(["loaded": false, "title": NSNull(), "url": NSNull(), "opened": opened, "drags": 0, "red": 0, "blue": 0]) }
+        view.takeSnapshot(with: nil) { picture, _ in
+            let (red, blue) = picture.map(redAndBlue) ?? (0, 0)
+            emit(["loaded": loaded, "title": view.title ?? "", "url": view.url?.absoluteString ?? "", "opened": opened,
+                  "drags": view.registeredDraggedTypes.count, "red": red, "blue": blue])
+        }
     }
     app.run()
     exit(1)
@@ -1776,6 +1861,7 @@ func chatStateValue(_ state: ChatState) -> [String: Any] {
             "boxOpen": state.boxOpen, "canSend": state.canSend, "canStop": state.canStop, "canDelete": state.canDelete,
             "answering": state.answering, "openID": state.openID as Any? ?? null, "waitsForOpen": state.waitsForOpen, "shownVideo": state.shownVideo as Any? ?? null,
             "startsAnew": state.startsAnew,
+            "page": state.page.map { ["at": $0.at, "kind": $0.kind, "title": $0.title, "folder": $0.folder, "file": $0.file] as [String: Any] } as Any? ?? null,
             "cards": state.items.compactMap { item -> [Any]? in
                 guard case .card(let card) = item.kind else { return nil }
                 let draft = state.cardDraft(item.id, card.questions)
@@ -1825,6 +1911,8 @@ func checkChatRun(_ args: [String]) -> Never {
         case "pickCard": state.pickCard(word(1), step[2] as? Int ?? -1, step[3] as? Int ?? -1)
         case "typeCard": state.typeCard(word(1), step[2] as? Int ?? -1, step[3] as? String ?? "")
         case "suggest": state.suggest(word(1), video: step[2] as? String)
+        case "closePage": state.closePage()
+        case "pageShown": out = state.pageShown(at: step[1] as? Int ?? -1, shown: step[2] as? Bool ?? false)
         default: fail("chat-run knows no act \"\(act)\".")
         }
         for request in out {
@@ -2039,5 +2127,8 @@ case "box-key": checkBoxKey(rest)
 case "follows-end": checkFollowsEnd(rest)
 case "chat-link": checkChatLink(rest)
 case "chat-client": checkChatClient(rest)
+case "page-rules": checkPageRules(rest)
+case "page-move": checkPageMove(rest)
+case "page-load": checkPageLoad(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

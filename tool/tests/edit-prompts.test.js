@@ -5,6 +5,7 @@
 // `guide` reads it, in a made-up home (exports-world.js). Nothing touches the real home, Dropbox or a program: `open` is a stand-in that writes
 // down its asks, and no Artifact tool is run.
 import { after, describe, it } from "node:test";
+import { standInWindow } from "./chat-window.js";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -515,9 +516,10 @@ describe("prompts page and how, in her chat in the Mac app: the guide opens besi
   const APP = { BRIMM_STUDIO_CHAT: "1", CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: CHAT };
   const OPEN_BESIDE = "The guide is open beside this chat.";
 
-  it("opens the guide beside the app's chat and prints nothing to publish", async () => {
+  it("opens the guide beside the app's chat and prints nothing to publish", async (t) => {
     const w = made();
     herFolder(w);
+    standInWindow(t, w.t.home);
     const { deps, asked } = depsFor(w, { build: INSTALLED, env: APP });
     const r = await on(deps, "prompts", "page");
     assert.deepEqual([r.said, r.code], [[OPEN_BESIDE], 0]);
@@ -527,9 +529,10 @@ describe("prompts page and how, in her chat in the Mac app: the guide opens besi
     assert.equal(stagedPage(w.t.home, studioFolder(w.t.home), "guide").file, stagedFile(w, 1));
   });
 
-  it("says a how-to's line, that the guide is open beside the chat, and its card", async () => {
+  it("says a how-to's line, that the guide is open beside the chat, and its card", async (t) => {
     const w = made();
     herFolder(w);
+    standInWindow(t, w.t.home);
     const { deps } = depsFor(w, { build: INSTALLED, env: APP });
     const r = await on(deps, "prompts", "how", "drop");
     assert.equal(r.code, 0, r.text);
@@ -537,6 +540,22 @@ describe("prompts page and how, in her chat in the Mac app: the guide opens besi
     assert.equal(r.said.length, 3, r.text);
     assert.deepEqual(cardIn(r.said[2]), stepCard("drop"));
     assert.equal(readShow(w.t.home).page, "guide");
+  });
+
+  it("says the guide is open only when the window says it shows it", async (t) => {
+    const fault = `This page couldn't be shown. Say "open it in my browser".`;
+    for (const shown of [false, null]) {
+      const w = made();
+      herFolder(w);
+      if (shown !== null) standInWindow(t, w.t.home, { shown });
+      const { deps } = depsFor(w, { build: INSTALLED, env: APP });
+      deps.pageLimit = 100;
+      const page = await on(deps, "prompts", "page");
+      assert.deepEqual([page.code, page.said], [1, [fault]], String(shown));
+      const how = await on(deps, "prompts", "how", "drop");
+      assert.ok(how.said.includes(fault), how.text);
+      assert.ok(!how.said.includes(OPEN_BESIDE), how.text);
+    }
   });
 
   it("does today's in the old chat", async () => {

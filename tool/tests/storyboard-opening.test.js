@@ -5,6 +5,7 @@
 // URL a publish's own result gives, recorded by the PostToolUse hook (studio/published.sh), are run on the made-up episode of phase4.js, with Reel Kit's serve.py stood in for (tests/stand-ins/reel-kit.mjs):
 // no test runs the real Artifact tools, Reel Kit's Python or a browser.
 import { after, describe, it } from "node:test";
+import { standInWindow } from "./chat-window.js";
 import assert from "node:assert/strict";
 import { chmodSync, cpSync, utimesSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs";
@@ -37,7 +38,8 @@ import { processStart } from "../reel-kit-worker.js";
 import { episodeWork } from "../settings.js";
 import { FOLDER, ID } from "./episodes.js";
 import { episode } from "./phase4.js";
-import { ANSWERED, RAW } from "./workcopy-world.js";
+import { ANSWERED, CLEARED, RAW, SESSION_MARK } from "./workcopy-world.js";
+import { NOT_FOR_SESSION } from "../gate.js";
 import { SESSION, openWorld } from "./open-world.js";
 
 const SLUG = "3fa9c1-reel-2-v1";
@@ -634,9 +636,9 @@ const FOR_CLAUDE = "For Claude: ";
 
 /** The made-up episode with a Reel Kit edit of Reel 2 at its storyboard, and Reel Kit's kit and Python on this Mac: Python a small script
     that runs the stand-in of Reel Kit's scripts, `scenario` baked in. */
-function edited({ state = "storyboard", scenario = "" } = {}) {
+function edited({ state = "storyboard", scenario = "", record = {} } = {}) {
   const project = entryOf({ key: "reel 2", name: NAME_2, mode: "lofi", version: 1, at: "2026-11-23T10:00:00-06:00", machine: "Mac Studio", fromSuggestion: 2, from: { file: "Pricing talk.mp4", bytes: 13, modified: "2026-10-14T09:00:00-05:00" }, workingCopy: { bytes: 11, seconds: 7.907, fps: 30 } });
-  const { t, found } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" }, version: 4, app: { toolchain: "0.8.208", projects: [project] } });
+  const { t, found } = episode({ ...RAW, answer: { ...ANSWERED, seen: "wide, 0:23, no retakes" }, version: 4, app: { toolchain: "0.8.208", projects: [project] }, ...record });
   done.push(t);
   mkdirSync(join(kitDir(t.home), "pipeline"), { recursive: true });
   writeFileSync(join(kitDir(t.home), "pipeline", "new.py"), "# made up\n");
@@ -671,15 +673,16 @@ const publishOf = (said) => JSON.parse(said.find((line) => line.startsWith(`${FO
 describe("reelkit storyboard in her chat in the Mac app: it opens beside the chat (L5, part 3)", () => {
   const CHAT = "0b0f4a3e-6c55-4d3a-9a4e-0c3f6d1a2b4c";
   const APP = { BRIMM_STUDIO_CHAT: "1", CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: CHAT };
-  const ask = async (w, env) => {
+  const ask = async (w, env, more = {}) => {
     const said = [];
-    const code = await editMain(["reelkit", "storyboard", FOLDER, SLUG], { ...w.t.ctx.deps, env, reelKit: w.reelKit, say: (line) => said.push(line) });
+    const code = await editMain(["reelkit", "storyboard", FOLDER, SLUG], { ...w.t.ctx.deps, env, reelKit: w.reelKit, say: (line) => said.push(line), ...more });
     return { code, said };
   };
 
-  it("says it is open, prints nothing to publish, and holds the Mac from being quiet as before", async () => {
+  it("says it is open, prints nothing to publish, and holds the Mac from being quiet as before", async (t) => {
     const { shownNoteFile } = await import("../busy.js");
     const w = edited();
+    standInWindow(t, w.t.home);
     const r = await ask(w, APP);
     assert.deepEqual([r.said, r.code], [[`The storyboard of Reel 2 (lo-fi, version 1) is open beside this chat. Tell me the beat and what to change, or say "go" when it's right.`], 0]);
     assert.deepEqual(readShow(w.t.home), { at: w.t.now(), chat: CHAT, page: SLUG });
@@ -693,6 +696,28 @@ describe("reelkit storyboard in her chat in the Mac app: it opens beside the cha
     assert.deepEqual(hers(r.said), [STORYBOARD_SAY.first("Reel 2 (lo-fi, version 1)")]);
     assert.equal(publishOf(r.said).file_path, pageOf(w.t.home, SLUG).file);
     assert.equal(readShow(w.t.home), null);
+  });
+
+  it("says it is open only when the window says it shows it", async (t) => {
+    for (const shown of [false, null]) {
+      const w = edited();
+      if (shown !== null) standInWindow(t, w.t.home, { shown });
+      const r = await ask(w, APP, { pageLimit: 100 });
+      assert.deepEqual([r.code, r.said], [1, [`This page couldn't be shown. Say "open it in my browser".`]], String(shown));
+    }
+  });
+
+  // A page of a session's video would show its words: none is ever asked for, so the pane's title names no more than a session's
+  // label could. The gate refuses every reelkit command of a session, cleared or not.
+  it("shows no page of a session's video: its storyboard is refused and nothing is asked of the window", async (t) => {
+    for (const cleared of [null, CLEARED]) {
+      const w = edited({ record: { kind: "session", answer: { ...ANSWERED, private: "yes" }, label: "Session, 2026-10-20", session: { ...SESSION_MARK, cleared } } });
+      standInWindow(t, w.t.home);
+      const r = await ask(w, APP, { pageLimit: 100 });
+      assert.deepEqual([r.code, r.said], [1, [NOT_FOR_SESSION]], String(cleared));
+      assert.equal(readShow(w.t.home), null);
+      assert.equal(existsSync(join(studioFolder(w.t.home), STORYBOARDS)), false, "nothing staged");
+    }
   });
 
   it("says the storyboard can't be shown where the chat's id can't be told", async () => {

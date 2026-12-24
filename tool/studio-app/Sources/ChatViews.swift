@@ -52,7 +52,8 @@ private struct PanePart: View {
 
 // MARK: The page
 
-/// The Chat half of the window's middle: the list about 210 wide, a line, and the thread.
+/// The Chat half of the window's middle: the list about 210 wide, a line, and the thread; and, when the chat shows a page, a line and
+/// the page, the thread then 380 to 520 wide and the page the rest, at least 380.
 struct ChatPage: View {
     @ObservedObject var model: AppModel
     @ObservedObject var chat: ChatModel
@@ -64,7 +65,12 @@ struct ChatPage: View {
                 ChatList(chat: chat, names: names).frame(width: 210)
                 PaneLine()
             }
-            ChatThread(chat: chat, names: names)
+            let page = chat.state.page
+            ChatThread(chat: chat, names: names).frame(minWidth: page == nil ? nil : 380, maxWidth: page == nil ? .infinity : 520)
+            if let page {
+                PaneLine()
+                PagePane(chat: chat, page: page).id(page.at).frame(minWidth: 380, maxWidth: .infinity)
+            }
         }
     }
 }

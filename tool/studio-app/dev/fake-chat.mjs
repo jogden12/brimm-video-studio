@@ -1,16 +1,18 @@
 // A stand-in for chat-host.js, for looking at the chat in the app by hand (plan L5 part 2, Task 4). A --fake-engine build copies it to
 // tool/chat-host.js of an app that holds nothing else of Studio, so it imports only node's own modules. It reads one word, its
 // scenario, from <TMPDIR>/brimm-fake-engine/chat/scenario:
-//   reply, format, card, cards, waiting, quiet, limit, job, testing, signed-out, elsewhere, before, second, day-over or updating
+//   reply, format, card, cards, waiting, quiet, limit, job, testing, signed-out, elsewhere, before, second, day-over, updating or page
 // (reply when the file is not there or holds another word). It speaks the line protocol of plan part 1 by the real host's rules: one
 // request at a time, one chat open, `wrong busy` to an open during a reply, `wrong not-open` for a chat that isn't open, no `chats`
 // after a say, a card gone at its turn's end, `wrong job` to an open of another chat while a job runs, and `ended` `asked` with exit 0
 // as soon as stdin closes, an opening under way included. `day-over` ends the chat once its reply is done, as for a session's words
-// whose day is past; `updating` refuses every message, as during an update.
+// whose day is past; `updating` refuses every message, as during an update. `page` shows a page beside the chat, as a command of the
+// real chat does, and says it is open only once the window says it shows it: the page is <TMPDIR>/brimm-fake-engine/chat/page, a
+// made-up storyboard of six beats written there when that folder holds none, its title the line in chat/page-title.
 // It runs no Claude Code and reads nothing of anyone's. It appends each request's `do` to <TMPDIR>/brimm-fake-engine/library-ran/
-// ran.jsonl, never her words, and that is all it writes. Its `words` are the host's own (chat-host.js CHAT_WORDS, and busy.js's
+// ran.jsonl, never her words; besides the made-up storyboard of `page`, that is all it writes. Its `words` are the host's own (chat-host.js CHAT_WORDS, and busy.js's
 // updating line), copied, and a test holds them to the approval list; Claude's words, the cards and the history are made up.
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -18,7 +20,7 @@ import { createInterface } from "node:readline";
 
 const ROOT = join(tmpdir(), "brimm-fake-engine");
 const RAN_FOLDER = join(ROOT, "library-ran");
-const SCENARIOS = ["reply", "format", "card", "cards", "waiting", "quiet", "limit", "job", "testing", "signed-out", "elsewhere", "before", "second", "day-over", "updating"];
+const SCENARIOS = ["reply", "format", "card", "cards", "waiting", "quiet", "limit", "job", "testing", "signed-out", "elsewhere", "before", "second", "day-over", "updating", "page"];
 /** How far apart a reply's pieces come. */
 const STEP = 200;
 
@@ -40,7 +42,9 @@ const WORDS = {
   long: "That message is too long. Send it in parts.",
   dayOver: "This chat touched a client session, so it was kept only for that day. Start a new chat to go on.",
   jobRunning: "A job is still running in this chat. Stop it first, or wait.",
-  updating: "BRIMM Video Studio is being updated on this Mac. Try again once it has finished."
+  updating: "BRIMM Video Studio is being updated on this Mac. Try again once it has finished.",
+  boardOpen: `The storyboard of <edit> is open beside this chat. Tell me the beat and what to change, or say "go" when it's right.`,
+  pageFault: `This page couldn't be shown. Say "open it in my browser".`
 };
 
 function scenarioOf() {
@@ -162,6 +166,51 @@ const TWO = [
   { question: "Which Reels do you want?", header: "Reels", options: [{ label: "Three spots left", description: "45 seconds." }, { label: "Book by Friday", description: "58 seconds." }], many: true }
 ];
 
+/** The asking for a page not yet answered: { at, then }. */
+let asking = null;
+
+const BEATS = ["The offer, said in your first line.", "Why the price is what it is.", "Three spots left, on screen.", "What a client gets.", "Book by Friday.", "The close, to camera."];
+
+/** The folder of the page shown, by its real path, with a made-up storyboard written there when it holds no page. */
+function pageFolder() {
+  const folder = join(ROOT, "chat", "page");
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, "index.html");
+  if (!existsSync(file)) {
+    const beats = BEATS.map((words, at) => `<section id="beat-${at + 1}"><h2>Beat ${at + 1}</h2><p>${words}</p></section>`).join("\n");
+    writeFileSync(file, `<!doctype html><html><head><meta charset="utf-8"><title>Storyboard</title>
+<style>body { font: 15px/1.5 Georgia, serif; margin: 0; padding: 20px; background: #fff; color: #222; }
+section { border: 1px solid #ccc; padding: 12px 16px; margin: 0 0 12px; } h2 { font-size: 14px; margin: 0 0 4px; }</style></head>
+<body><h1>Spring offer</h1>
+${beats}
+</body></html>
+`);
+  }
+  return realpathSync.native(folder);
+}
+
+function pageTitle() {
+  try {
+    return readFileSync(join(ROOT, "chat", "page-title"), "utf8").trim() || "Spring offer main: storyboard";
+  } catch {
+    return "Spring offer main: storyboard";
+  }
+}
+
+/** Ask the window to show the page, and give whether it said it does, false too once 8 s have passed. */
+function showPage(id) {
+  const folder = pageFolder();
+  const at = Date.now();
+  say("page", { id, at, kind: "storyboard", title: pageTitle(), folder, file: join(folder, "index.html") });
+  return new Promise((done) => {
+    asking = { at, then: done };
+    later(8000, () => {
+      asking = null;
+      done(false);
+    });
+  });
+}
+
 /** What Claude does with a message, by the scenario. */
 function turn() {
   const id = open.id;
@@ -211,6 +260,11 @@ function turn() {
       reply(PIECES, () => {
         turnEnd("done");
         later(STEP, () => dayOver(id));
+      });
+      break;
+    case "page":
+      void showPage(id).then((shown) => {
+        reply([shown ? WORDS.boardOpen.replace("<edit>", "Spring offer (lo-fi, version 1)") : WORDS.pageFault], () => turnEnd("done"));
       });
       break;
     default:
@@ -342,6 +396,14 @@ async function handle(line) {
       return stop(line);
     case "answer":
       return answered(line);
+    case "page-shown":
+      if (typeof line.shown !== "boolean") return wrong("page-shown", id, "request");
+      if (isOpen(id) && asking?.at === line.at) {
+        const { then } = asking;
+        asking = null;
+        then(line.shown);
+      }
+      return undefined;
     case "dismiss":
       if (!isOpen(id)) return notOpen("dismiss", id);
       return closeCard();

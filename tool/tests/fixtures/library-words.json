@@ -604,7 +604,9 @@
     "styleNow": "Your Reel Kit style is open beside this chat.",
     "boardStep": "<its> Reel Kit storyboard is ready. Say \"show me the storyboard\" to see it and give your notes, then \"make the changes\", or \"looks good, render it\" if it is right.",
     "boardDoes": "The edit's storyboard, for your notes.",
-    "notesDoes": "Pass on your notes on the storyboard."
+    "notesDoes": "Pass on your notes on the storyboard.",
+    "pageFault": "This page couldn't be shown. Say \"open it in my browser\".",
+    "close": "Close"
   },
   "pending": [
     "Getting Claude ready…",
@@ -680,6 +682,8 @@
     "Your Reel Kit style is open beside this chat.",
     "<its> Reel Kit storyboard is ready. Say \"show me the storyboard\" to see it and give your notes, then \"make the changes\", or \"looks good, render it\" if it is right.",
     "The edit's storyboard, for your notes.",
-    "Pass on your notes on the storyboard."
+    "Pass on your notes on the storyboard.",
+    "This page couldn't be shown. Say \"open it in my browser\".",
+    "Close"
   ]
 }
