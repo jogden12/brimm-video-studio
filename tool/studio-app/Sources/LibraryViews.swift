@@ -30,9 +30,9 @@ struct LibraryPage: View {
             }
             Rectangle().fill(Brand.line).frame(height: 1)
             LibraryFoot(model: model)
-                // Move to Trash…'s sheet (design 5.11), on the foot since the window's own sheet is the Add sheet's.
-                .sheet(isPresented: Binding(get: { model.trashSheet != nil }, set: { if !$0 { model.cancelTrash() } })) {
-                    TrashSheetView(model: model)
+                // The sheet of Move to Trash… and Delete from Dropbox… (design 5.11), on the foot since the window's own sheet is the Add sheet's.
+                .sheet(isPresented: Binding(get: { model.filesSheet != nil }, set: { if !$0 { model.cancelFilesSheet() } })) {
+                    FilesSheetView(model: model)
                 }
         }
         .font(LibraryFont.ui)
@@ -735,7 +735,7 @@ struct LibraryFoot: View {
                             LibraryButton(model: model, words: LibraryWords.stop) { model.stopFiles() }
                         }
                     }
-                } else if model.trashLooking {
+                } else if model.filesLooking {
                     ProgressView().controlSize(.small)
                 }
                 if let notice = model.filesRun == nil ? state.footNotice : state.footNoticeWhileWorking {

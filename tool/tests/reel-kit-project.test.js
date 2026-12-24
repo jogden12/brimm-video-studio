@@ -5,10 +5,12 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { KEPT } from "../app.js";
+import { recordingDeletedWords } from "../deleted-note.js";
+import { shownName } from "../episode.js";
 import { HELD, NOT_FOR_SESSION } from "../gate.js";
 import { kitDir, reelKitHome, venvPython } from "../reel-kit.js";
 import { markReady } from "./reel-kit-ready.js";
@@ -90,6 +92,16 @@ const partOf = (client, consent = []) => ({
     partOf: { id: "e-20261104-ccccc1", as: "b-roll", shot: 2, client }
   },
   planned: { consent }
+});
+
+describe("a recording she deleted from Dropbox", () => {
+  it("is not copied for a Reel Kit edit again, with no copy on this Mac: nothing is made and Reel Kit is not run", async () => {
+    const w = world({ record: { originalDeleted: { at: "2026-10-20T12:00:00-05:00" } } });
+    rmSync(w.video);
+    const made = await w.make({ key: "reel 2", title: "Know your costs", mode: "lofi" });
+    assert.deepEqual(made, { why: recordingDeletedWords(shownName(w.found.record)) });
+    assert.deepEqual([w.guarded, w.runs()], [[], []]);
+  });
 });
 
 describe("the mode of a Reel Kit edit", () => {

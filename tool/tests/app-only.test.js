@@ -167,12 +167,12 @@ describe("how a script is kept from her chat", () => {
       const text = readFileSync(join(TOOL, file), "utf8");
       // A comment may name one, and starts none.
       const code = text.replace(/^\s*\/\*[\s\S]*?\*\//gm, "").replace(/(^|\s)\/\/.*$/gm, "$1");
-      if (/["'`](?:[^"'`\n]*\/)?(?:app-only|add|cloud|copyout|trash)\.js["'` ]/.test(code)) named.push(file);
+      if (/["'`](?:[^"'`\n]*\/)?(?:app-only|add|cloud|copyout|trash|dropdelete)\.js["'` ]/.test(code)) named.push(file);
       for (const [, path] of text.matchAll(/(?:from|import|import\()\s*"(\.{1,2}\/[^"]+\.m?js)"/g)) walk(join(dirname(file), path));
     };
     walk("edit.js");
     assert.ok(seen.size > 100, `${seen.size} modules were followed`);
-    assert.deepEqual(["app-only.js", "add.js", "cloud.js", "copyout.js", "trash.js"].filter((name) => seen.has(name)), []);
+    assert.deepEqual(["app-only.js", "add.js", "cloud.js", "copyout.js", "trash.js", "dropdelete.js"].filter((name) => seen.has(name)), []);
     assert.deepEqual(named, []);
   });
 
@@ -1033,15 +1033,20 @@ describe("what the scripts say", () => {
     "trash.these": (say) => [say],
     "trash.copy": (say) => [say("<size>")],
     "trash.recording": (say) => [say("<size>")],
+    "trash.recording-gone": (say) => [say("<size>")],
     "trash.rough": (say) => [say("<size>")],
     "trash.words": (say) => [say("<size>")],
     "trash.stays": (say) => [say],
     "trash.stays-final": (say) => [say],
     "trash.stays-handoff": (say) => [say],
+    "trash.stays-gone": (say) => [say],
+    "trash.stays-final-gone": (say) => [say],
+    "trash.stays-handoff-gone": (say) => [say],
     "trash.projects": (say) => [say],
     "trash.reel-kit": (say) => [say],
     "trash.captions": (say) => [say],
     "trash.warning": (say) => [say],
+    "trash.last-copy": (say) => [say],
     "trash.done": (say) => [say(N, "<size>")],
     "trash.nothing": (say) => [say(N)],
     "trash.only-copy": (say) => [say(N)],
@@ -1051,6 +1056,25 @@ describe("what the scripts say", () => {
     "trash.refused": (say) => [say(N)],
     "trash.partial": (say) => [say(N)],
     "trash.folder": (say) => [say(N), say(N, 2).replace(/ 2$/, " <n>")],
+    "dropdelete.title": (say) => [say(N)],
+    "dropdelete.button": (say) => [say],
+    "dropdelete.first": (say) => [say("<size>")],
+    "dropdelete.gone": (say) => [say("<size>")],
+    "dropdelete.here": (say) => [say],
+    "dropdelete.none": (say) => [say],
+    "dropdelete.cant-tell": (say) => [say],
+    "dropdelete.history": (say) => [say],
+    "dropdelete.rest": (say) => [say],
+    "dropdelete.to-post": (say) => [say],
+    "dropdelete.last": (say) => [say],
+    "dropdelete.deleted": (say) => [say(N)],
+    "dropdelete.uploading": (say) => [say(N)],
+    "dropdelete.not-uploaded": (say) => [say(N)],
+    "dropdelete.changed": (say) => [say(N)],
+    "dropdelete.failed": (say) => [say(N)],
+    "dropdelete.partial": (say) => [say(N)],
+    "dropdelete.unfinished": (say) => [say],
+    "dropdelete.nothing": (say) => [say(N)],
     "at-work": (say) => [say(N)],
     missing: (say) => [say(N)],
     "not-now": (say) => [say(N), say("")]
@@ -1071,7 +1095,7 @@ describe("what the scripts say", () => {
   });
 
   it("is frozen: no script changes a line", () => {
-    for (const table of [FILES_WORDS, FILES_WORDS.down, FILES_WORDS.online, FILES_WORDS.copy, FILES_WORDS.trash]) assert.ok(Object.isFrozen(table));
+    for (const table of [FILES_WORDS, FILES_WORDS.down, FILES_WORDS.online, FILES_WORDS.copy, FILES_WORDS.trash, FILES_WORDS.dropdelete]) assert.ok(Object.isFrozen(table));
   });
 });
 

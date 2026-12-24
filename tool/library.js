@@ -24,6 +24,7 @@ import { OPS, nextFor, noteKindOf, ordered } from "./guide.js";
 import { spokenMac, unlabelled } from "./kinds.js";
 import { isLibraryGated, isSessionRecord } from "./library-gate.js";
 import { statusFileName } from "./settings.js";
+import { recordingBackWords, recordingDeletedWords } from "./deleted-note.js";
 
 /** The sidebar's videos views, in its order (5.1; Archived from L4a). */
 export const VIEWS = Object.freeze([
@@ -353,7 +354,8 @@ export function lineDetail(stageId, files) {
 // --- Places and roles (5.1 FILES) ---
 
 /** The place words of a file, by its place: here, dropbox (the window draws the cloud mark for a file online only: `cloud` adds no word),
-    downloads, other (another Mac, as Studio speaks it: "On the Mac Studio"), missing, trash (she moved it to the Trash), arriving. */
+    downloads, other (another Mac, as Studio speaks it: "On the Mac Studio"), missing, trash (she moved it to the Trash), deleted (she deleted it from
+    Dropbox), arriving. */
 export function placeOf(place, { mac = "" } = {}) {
   switch (place) {
     case "here": return "This Mac";
@@ -362,6 +364,7 @@ export function placeOf(place, { mac = "" } = {}) {
     case "other": return `On ${mac ? spokenMac(mac) : "another Mac"}`;
     case "missing": return "Missing";
     case "trash": return "In the Trash";
+    case "deleted": return "Deleted";
     case "arriving": return "Arriving from Dropbox…";
     default: throw new Error(`The library has no place "${place}".`);
   }
@@ -518,15 +521,16 @@ export function revealAction(id, role, name) {
 }
 
 /** The jobs a row offers that only the app runs (5.11): on a FILES row, Download and Keep in the cloud only (cloud.js down and online), and Copy to… of the
-    original recording or of the main video of the hand-off (copyout.js copy); on the foot, Move to Trash… (trash.js). */
-export const FILES_JOBS = Object.freeze(["download", "online", "copy-original", "copy-final", "trash"]);
+    original recording or of the main video of the hand-off (copyout.js copy); on the foot, Move to Trash… (trash.js) and Delete from Dropbox…
+    (dropdelete.js). */
+export const FILES_JOBS = Object.freeze(["download", "online", "copy-original", "copy-final", "trash", "dropdelete"]);
 
 /** A FILES row's or the foot's button for the job `job`, one of FILES_JOBS (any other throws), of the video `id` named `name` (nameOf): { do: "files", label, job, id,
     name }. It holds no path and no command: the window starts the script for the job and sends it the id alone. An app from before it knows no "files",
-    and shows no button. Which rows get one is edit.js's to say (mayOfferFiles, mayTrash). */
+    and shows no button. Which rows get one is edit.js's to say (mayOfferFiles, mayTrash, mayDropDelete). */
 export function filesAction(job, id, name) {
   if (!FILES_JOBS.includes(job)) throw new Error(`The library has no job "${job}".`);
-  const label = job === "download" ? WORDS.download : job === "online" ? WORDS.keepCloud : job === "trash" ? WORDS.moveToTrash : WORDS.copyTo;
+  const label = job === "download" ? WORDS.download : job === "online" ? WORDS.keepCloud : job === "trash" ? WORDS.moveToTrash : job === "dropdelete" ? WORDS.deleteFromDropbox : WORDS.copyTo;
   return { do: "files", label, job, id, name };
 }
 
@@ -654,6 +658,10 @@ export const WORDS = Object.freeze({
   keepCloud: "Keep in the cloud only",
   copyTo: "Copy to…",
   moveToTrash: "Move to Trash…",
+  deleteFromDropbox: "Delete from Dropbox…",
+  // A recording she deleted from Dropbox is there again (plan L4c): the launch agent's notice.
+  recordingBack: recordingBackWords,
+  recordingDeleted: recordingDeletedWords,
   opsNote: (done, of) => `Steps done, as you told the guide: ${done} of ${of}`,
   askJason: "Ask Jason.",
   // What `library fetch` replies when it could not bring a record still arriving down from Dropbox (5.2 "Online-only"; plan L1 Task 13). The

@@ -13,10 +13,12 @@ import { dropboxTop } from "./add.js";
 import { FILES_WORDS, appMain, mayUse, pendingState, videoOf } from "./app-only.js";
 import { byReelKit, plainName } from "./app.js";
 import { dropboxHelpers, originalOf } from "./cloud.js";
+import { deletedOnPurpose } from "./deleted-note.js";
 import { lockOf, releaseEpisodeLock, runningRun, takeEpisodeLock, whenReadyLockOf } from "./detached.js";
+import { olderStays } from "./dropdelete.js";
 import { dropKey } from "./drop-key.js";
 import { atWorkOn, takeAnswerLock } from "./edit.js";
-import { lateCheckLockOf, logTo } from "./filing.js";
+import { askAgent, lateCheckLockOf, logTo } from "./filing.js";
 import { hyperFramesRunning } from "./free.js";
 import { isMain } from "./is-main.js";
 import { sizeText } from "./kinds.js";
@@ -25,7 +27,7 @@ import { KEEPING_COMMAND, nameIn, originalUploaded } from "./originals.js";
 import { pinned } from "./reel-kit-state.js";
 import { episodeWork } from "./settings.js";
 import { TRASH_STAGING, noteTrashed, takenByName } from "./trash-note.js";
-import { filePlace, keptOnAMac } from "./where.js";
+import { ORIGINALS_FOLDER, filePlace, keptOnAMac } from "./where.js";
 
 /** The folder in the video's own work folder that holds what is on its way to the Trash (trash-note.js). Its name has no process number: whoever holds the
     episode's lock owns it, so one found under that lock was left by a run that died. */
@@ -164,7 +166,8 @@ function judge(ctx, video, doors) {
   const list = itemsOf(ctx, video);
   if (list.code) return list;
   const recording = list.items.find((item) => item.role === "recording");
-  if (onlyCopy(ctx, video, { recording: recording ? join(list.work.at, recording.rel) : null, uploaded: doors.uploaded })) return { code: "only-copy" };
+  // A recording she deleted from Dropbox has no other copy to keep: she has said it goes, and the sheet says when it is the last one.
+  if (!deletedOnPurpose(ctx.home, record) && onlyCopy(ctx, video, { recording: recording ? join(list.work.at, recording.rel) : null, uploaded: doors.uploaded })) return { code: "only-copy" };
   return list.items.length ? { code: null, ...list } : { code: "nothing" };
 }
 
@@ -219,12 +222,25 @@ function putBackLeftover(ctx, video, { rename }) {
 }
 
 /** What stays of `video`, in one line, each sentence only when it is true of what is there. Its projects are not said of a gated video. */
+/** Whether the sheet may not say its original is in Dropbox: she deleted the recording from there, and Original files is not seen to hold it,
+    whether nothing is there or it can't be looked at. */
+function originalUnsaid(ctx, { found, record }) {
+  if (!deletedOnPurpose(ctx.home, record)) return false;
+  try {
+    lstatSync(join(found.folder, ORIGINALS_FOLDER, record.video.file));
+    return false;
+  } catch (e) {
+    return true;
+  }
+}
+
 function staysOf(ctx, video, { captions }) {
   const { found, record } = video;
   const main = record.finished?.parts?.main?.file;
   const handedOff = Number.isInteger(record.finished?.revision);
   const final = handedOff && typeof main === "string" && ctx.stat(join(found.folder, main))?.isFile();
-  const lines = [!handedOff ? W.stays : final ? W["stays-final"] : W["stays-handoff"]];
+  const stays = !handedOff ? "stays" : final ? "stays-final" : "stays-handoff";
+  const lines = [W[originalUnsaid(ctx, video) ? `${stays}-gone` : stays]];
   if (video.gated === false) {
     if (projectsOf(record).some((project) => !byReelKit(project))) lines.push(W.projects);
     if (projectsOf(record).some(byReelKit)) lines.push(W["reel-kit"]);
@@ -234,6 +250,19 @@ function staysOf(ctx, video, { captions }) {
 }
 
 const bytesOf = (items) => items.reduce((n, item) => n + item.bytes, 0);
+
+/** Whether taking `items` takes the last copy there is of a recording she deleted from Dropbox: it is taken, nothing is in Original files under its name, and
+    history/ holds none of it set aside. */
+function lastCopy(ctx, video, items) {
+  const { found, record } = video;
+  if (!deletedOnPurpose(ctx.home, record) || !items.some((item) => item.role === "recording")) return false;
+  try {
+    lstatSync(join(found.folder, ORIGINALS_FOLDER, record.video.file));
+    return false;
+  } catch (e) {
+    return e.code === "ENOENT" && !olderStays(video);
+  }
+}
 
 /** `node trash.js look`: what of the video `request.id` would go to the Trash, what stays and each file's key, or why nothing may. It changes nothing
     but to put back what a run that died left (putBackLeftover). */
@@ -248,9 +277,9 @@ async function look({ ctx, request, deps }) {
   const roles = ROLES.filter((role) => seen.items.some((item) => item.role === role));
   return {
     title: W.title(video.name),
-    list: [W.these, ...roles.map((role) => W[role](sizeText(bytesOf(seen.items.filter((item) => item.role === role)))))],
+    list: [W.these, ...roles.map((role) => W[role === "recording" && originalUnsaid(ctx, video) ? "recording-gone" : role](sizeText(bytesOf(seen.items.filter((item) => item.role === role)))))],
     stays: staysOf(ctx, video, seen),
-    warning: video.record.archived ? W.warning : null,
+    warning: [video.record.archived && W.warning, lastCopy(ctx, video, seen.items) && W["last-copy"]].filter(Boolean).join(" ") || null,
     button: W.button,
     keys: seen.items.map((item) => item.key)
   };
@@ -325,9 +354,12 @@ async function move(ctx, video, keys, { id, stop, doors }) {
   const held = videoOf(ctx, id);
   if (mayUse(ctx, held, { gated: true }) || held.found.name !== found.name) return undo("not-now", held.name);
   const recording = items.find((item) => item.role === "recording");
-  const why = onlyCopy(ctx, held, { recording: recording ? join(work.at, STAGING, recording.rel) : null, uploaded: doors.uploaded });
+  const why = !deletedOnPurpose(ctx.home, held.record) && onlyCopy(ctx, held, { recording: recording ? join(work.at, STAGING, recording.rel) : null, uploaded: doors.uploaded });
   if (why) return undo(why, held.name);
+  const last = lastCopy(ctx, held, items);
   if (!inWork(() => toTrash(doors.trash, held.name, doors.rename))) return undo("refused", held.name);
+  // The record still lists this Mac's copy, which is nowhere now: the launch agent unlists it at its next run, and nothing runs it by the clock.
+  if (last) askAgent(ctx, nameIn(held.record));
 
   // The rough cut has no row of its own, so it is not noted.
   try {

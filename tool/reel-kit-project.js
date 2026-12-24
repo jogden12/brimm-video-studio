@@ -28,6 +28,7 @@
 //     agent in its public/, and why an episode's edit may not be opened there (any record the gate holds, any session).
 //
 // What she reads holds no path, no flag and no name of a command.
+import { deletedRecordingWhy } from "./deleted-note.js";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -473,6 +474,9 @@ export async function scaffold(ctx, { found, record, key, mode, title, version: 
   if (titled) return { why: titled };
   const reel = part === "main" ? null : reelOf(record, part.reel);
   if (part !== "main" && !reel) return { why: noSuchReel(part.reel, (record.reels ?? []).map((r) => r.n)) };
+  // A recording she deleted from Dropbox is not copied again, from Original files or anywhere (plan L4c).
+  const deleted = deletedRecordingWhy(home, found, record, shownName(record));
+  if (deleted) return { why: deleted };
 
   // The folder's name is one every command of the worker's can spell (RK7-4); the title new.py is given stays word for word.
   const baseName = projectName({ name: spellableName(record.name?.text ?? ""), part, id: record.id });

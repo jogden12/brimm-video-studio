@@ -140,16 +140,21 @@ describe("the stand-in library", () => {
         const freed = Boolean(row.id) && row.here && !row.gated && row.stage.id !== "archived" && row.stage.view !== "planned" && row.files.some((f) => f.place === "here");
         assert.equal(row.actions.some((action) => action.label === WORDS.free), freed, at);
         if (freed) assert.deepEqual(row.actions.filter((action) => action.do !== "files").slice(-2).map((action) => action.label), [WORDS.free, WORDS.archive], at);
-        // Move to Trash…, last, for an archived or handed-off video with a file here the Trash could take (edit.js mayTrash).
+        // Move to Trash…, for an archived or handed-off video with a file here the Trash could take (edit.js mayTrash), and after it Delete from Dropbox…,
+        // last, for one kept here with its recording in Original files (mayDropDelete).
         const takes = (f) => f.place === "here" && (f.role === "recording" || f.role === "copy" || (f.role === "words" && row.stage.id === "archived"));
         const trashed = Boolean(row.id) && row.here && ["archived", "ops"].includes(row.stage.id) && row.files.some(takes);
         assert.equal(row.actions.some((action) => action.job === "trash"), trashed, at);
-        if (trashed) assert.equal(row.actions.at(-1).label, WORDS.moveToTrash, at);
+        const listed = row.files.some((f) => f.role === "original" && f.place !== "deleted");
+        const deletable = Boolean(row.id) && row.here && row.stage.view !== "planned" && listed;
+        assert.equal(row.actions.some((action) => action.job === "dropdelete"), deletable, at);
+        if (deletable) assert.equal(row.actions.at(-1).label, WORDS.deleteFromDropbox, at);
+        if (trashed) assert.equal(row.actions.filter((action) => action.job !== "dropdelete").at(-1).label, WORDS.moveToTrash, at);
         for (const run of runsOf(row)) assert.ok(mayRun(run), `${at}: ${JSON.stringify(run)}`);
         // Every run carries the sentence the window copies when its reply asks her something, as library.js builds it: Play and Show in
         // Finder Talk to Claude's, a project's Open its "Open … in HyperFrames".
         for (const action of row.actions) {
-          const own = action.do === "files" ? filesAction("trash", row.id, row.name) : action.label === WORDS.play ? playAction(row.id, row.name) : action.label === WORDS.archive ? archiveAction(row.id, row.name) : action.label === WORDS.free ? freeAction(row.id, row.name) : revealAction(row.id, action.run[2], row.name);
+          const own = action.do === "files" ? filesAction(action.job, row.id, row.name) : action.label === WORDS.play ? playAction(row.id, row.name) : action.label === WORDS.archive ? archiveAction(row.id, row.name) : action.label === WORDS.free ? freeAction(row.id, row.name) : revealAction(row.id, action.run[2], row.name);
           assert.deepEqual(action, own, at);
         }
         for (const project of row.projects.filter((p) => p.action?.do === "run")) assert.equal(project.action.say, WORDS.openIn(row.name), at);
@@ -167,8 +172,7 @@ describe("the stand-in library", () => {
           // Download, Keep in the cloud only and Copy to…, as edit.js offers them (mayOfferFiles), each as library.js builds it: on a video of this Mac
           // that is not gated, and never of a file that is missing.
           const macCopy = row.files.some((f) => f.role === "recording" && f.place === "here");
-          const listed = row.files.some((f) => f.role === "original");
-          const jobs = !row.id || !row.here || row.gated || ["missing", "trash"].includes(file.place) ? []
+          const jobs = !row.id || !row.here || row.gated || ["missing", "trash", "deleted"].includes(file.place) ? []
             : file.role === "original" ? [...(file.cloud ? ["download"] : macCopy ? [] : ["online"]), "copy-original"]
               : file.role === "recording" && !listed ? ["copy-original"]
                 : file.role === "final" ? ["copy-final"] : [];
@@ -182,6 +186,14 @@ describe("the stand-in library", () => {
     const put = libraryIn("layout-a").videos.find((video) => video.stage.id === "archived");
     const recording = put.files.find((file) => file.role === "recording");
     assert.deepEqual([recording.place, recording.where, recording.bytes, recording.actions], ["trash", "In the Trash", null, []]);
+  });
+
+  it("shows a recording she deleted from Dropbox on one of layout A's videos, and offers Delete from Dropbox… on a gated video too (plan L4c, Task 5)", () => {
+    const gone = libraryIn("layout-a").videos.find((video) => video.files.some((file) => file.place === "deleted"));
+    const original = gone.files.find((file) => file.role === "original");
+    assert.deepEqual([original.place, original.where, original.bytes, original.actions], ["deleted", "Deleted", null, []]);
+    assert.equal(gone.actions.some((action) => action.job === "dropdelete"), false);
+    assert.ok(libraryIn("gated").videos.some((video) => video.gated && video.actions.some((action) => action.job === "dropdelete")));
   });
 
   it("gives the window's sample scenarios what they are for", () => {

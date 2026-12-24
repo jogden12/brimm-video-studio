@@ -936,6 +936,11 @@ async function startCommand(ctx, words, h) {
   const got = h.episodeFor(ctx, [words[0]], { newerEnds: 1 });
   if (!got.found) return got.code;
   const { found, record } = got;
+  const deleted = h.deletedWhy(ctx, found, record);
+  if (deleted) {
+    ctx.say(deleted);
+    return 1;
+  }
   const mode = modeNamed(asked.mode);
   const title = typeof record.name?.text === "string" ? record.name.text : "";
   const whys = asked.keys.map((key) => startWhy({ record, key, mode, title, home: ctx.home, folder: found.name, held: Boolean(found.held), alive: ctx.alive, startOf: kitOf(ctx).startOf ?? processStart }));
@@ -2093,9 +2098,9 @@ async function jobNow(ctx, words, h) {
 /** `reelkit <words…>`: the subcommand its first word names. `help` is edit.js's HELP, said for words it doesn't know. `episodeFor` and
     `save` are edit.js's own (it gives them; this file never imports it): how a command finds the episode it names, through the gate, and
     how a record is written. */
-export async function reelkitCommand(ctx, rest = [], { help = "", episodeFor, save } = {}) {
+export async function reelkitCommand(ctx, rest = [], { help = "", episodeFor, save, deletedWhy } = {}) {
   const [word, ...more] = rest;
-  const h = { help, episodeFor, save };
+  const h = { help, episodeFor, save, deletedWhy };
   // Her style names no episode: what reel-kit-style-chat.js needs of this file is given to it.
   const style = { help, publishLine, notReady: () => notReady(ctx), jobDeps: () => jobDeps(ctx) };
   if (word === "style") return styleCommand(ctx, more, style);

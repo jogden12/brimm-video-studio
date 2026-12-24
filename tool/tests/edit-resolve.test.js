@@ -10,6 +10,7 @@ import { editMain } from "../edit.js";
 import { conflictedCopies, readEpisode, recordFile, recordText } from "../episode.js";
 import { setup, episodeFor, reread, otherMac, listAll, EDITED, FOLDER } from "./episodes.js";
 import { NEWER_SAY } from "../build.js";
+import { noteDeleted } from "../deleted-note.js";
 
 /** Run a command of edit.js by its deps: { code, text }, with what it said. */
 async function on(deps, ...argv) {
@@ -677,5 +678,59 @@ describe("resolve, as the P2 check found it", () => {
     assert.equal(r.code, 1);
     assert.match(r.text, /^That is not the version shown last/);
     t.done();
+  });
+});
+
+describe("resolve: a recording deleted from Dropbox (plan L4c)", () => {
+  const MARK = { at: "2026-10-20T15:00:00-05:00" };
+  /** Both Macs wrote record 2: one side, `marked` ("A" this Mac's record, "B" the copy), says the recording was deleted. */
+  function markConflict(t, marked) {
+    const found = episodeFor(t);
+    const first = readEpisode(found.folder).record;
+    const side = (name, on, over) => recordText({ ...first, rev: 2, name: { text: name, placeholder: false }, writer: { commit: "c709b57", on }, ...over });
+    writeFileSync(recordFile(found.folder, 2), side("Test A", "Mac Studio", marked === "A" ? { originalDeleted: MARK } : {}));
+    writeFileSync(join(found.folder, RECORD_COPY), side("Test B", "Sallie's laptop", marked === "B" ? { originalDeleted: MARK } : {}));
+    return found;
+  }
+
+  it("keeps the side that says the recording was deleted", async () => {
+    for (const marked of ["A", "B"]) {
+      const other = marked === "A" ? "B" : "A";
+      const t = setup();
+      const found = markConflict(t, marked);
+      const before = filesOf(found);
+      const refused = await keep(t.ctx.deps, other);
+      assert.deepEqual([refused.code, refused.text], [1, `One side says the recording of Test ${marked} was deleted from Dropbox: keep that side; a deleted recording is not put back.`], marked);
+      assert.deepEqual(filesOf(found), before, marked);
+      const r = await keep(t.ctx.deps, marked);
+      assert.equal(r.code, 0, r.text);
+      assert.deepEqual(readEpisode(found.folder).record.originalDeleted, MARK, marked);
+      t.done();
+    }
+  });
+
+  it("puts a second copy of a deleted recording nowhere", async () => {
+    const COPY = "Original files/Pricing talk (Sallie's laptop's conflicted copy 2026-10-20).mp4";
+    const words = (name) => `The recording of ${name} was deleted from Dropbox, and a second copy of it is there. Nothing was changed. A conflict needs Jason: tell him the episode's name.`;
+    for (const how of ["by the record", "by the note"]) {
+      const t = setup();
+      const found = episodeFor(t);
+      const first = readEpisode(found.folder).record;
+      writeFileSync(recordFile(found.folder, 2), recordText({ ...first, rev: 2, name: { text: "Test A", placeholder: false }, ...(how === "by the record" ? { originalDeleted: MARK } : {}) }));
+      if (how === "by the note") noteDeleted(t.home, first.id, { at: MARK.at, rev: 2 });
+      mkdirSync(join(found.folder, "Original files"), { recursive: true });
+      writeFileSync(join(found.folder, COPY), "a second copy");
+      const before = filesOf(found);
+      const shown = await on(t.ctx.deps, "resolve", FOLDER);
+      assert.ok(shown.text.includes(words("Test A")), shown.text);
+      for (const side of ["A", "B"]) {
+        const r = await on(t.ctx.deps, "resolve", FOLDER, "--keep", side);
+        assert.equal(r.code, 1, `${how}, ${side}: ${r.text}`);
+        assert.ok(r.text.includes(words("Test A")), r.text);
+      }
+      assert.deepEqual(filesOf(found), before, how);
+      assert.equal(existsSync(join(found.folder, "history")), false, how);
+      t.done();
+    }
   });
 });

@@ -1204,11 +1204,13 @@ describe("the window's code", () => {
     assert.match(pictures, /model\.choose\(key: /);
     assert.match(pictures, /!job\.needsFolder/);
     assert.match(pictures, /model\.startFiles\(/);
-    // Move to Trash… (plan L4b Task 12): the look is started as the button starts it, and the sheet drawn alone, by the files scenario.
-    assert.match(pictures, /model\.startTrashLook\(on: id\)/);
-    assert.match(pictures, /model\.\$trashSheet\.first\(where: /);
+    // Move to Trash… and Delete from Dropbox… (plan L4b Task 12, plan L4c Task 5): the look is started as the button starts it, and the sheet
+    // drawn alone, by the files scenario; its button is never chosen.
+    assert.match(pictures, /if job\.looksFirst \{\s*drawFilesSheet\(job, on: id\)/);
+    assert.match(pictures, /model\.startLook\(job, on: id\)/);
+    assert.match(pictures, /model\.\$filesSheet\.first\(where: /);
     assert.match(pictures, /\\\(filesScenario\)-sheet-\\\(appearance\)\.png/);
-    assert.doesNotMatch(pictures, /model\.moveToTrash/);
+    assert.doesNotMatch(pictures, /model\.takeFromSheet/);
     // A job that ends before it says a step is drawn too, with what it said.
     assert.match(pictures, /model\.\$filesRun\.dropFirst\(\)/);
     assert.match(pictures, /-rows-\\\(appearance\)\.png/);

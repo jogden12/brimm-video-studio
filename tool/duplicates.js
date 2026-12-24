@@ -110,8 +110,8 @@ export const matchingEpisode = ({ root, bytes, seconds, whole = isWhole }) => ep
 
 /** matchingEpisode for many videos at once, as the sheet asks it of every file dropped: Episodes in the root `root` listed once, the folders
     `whole` says are not whole set aside from that one listing, and each other folder read once; gives `(bytes, seconds) => answer`, each answer
-    matchingEpisode's. */
-export function episodeIndex({ root, whole = isWhole }) {
+    matchingEpisode's. A folder read that `except` says is left out (dropdelete.js asks whether another video is this recording). */
+export function episodeIndex({ root, whole = isWhole, except = () => false }) {
   const episodes = episodesFolder(root);
   let walk;
   let skip;
@@ -123,7 +123,7 @@ export function episodeIndex({ root, whole = isWhole }) {
     const answer = e.code === "ENOENT" ? null : { unknown: true };
     return () => answer;
   }
-  const read = [...walk].filter((one) => !one.skipped);
+  const read = [...walk].filter((one) => !one.skipped && !except(one));
   return (bytes, seconds) => matchIn(read, skip, bytes, seconds);
 }
 

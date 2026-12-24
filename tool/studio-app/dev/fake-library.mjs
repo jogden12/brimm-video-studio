@@ -92,7 +92,7 @@ const JOBS = { download: "Download", online: "Keep in the cloud only", "copy-ori
     only, Keep in the cloud only once this Mac's own copy of the recording is gone (`macCopy`), then Copy to…; Copy to… on the recording when there is no
     original (`listed`), and on the final video. None on a row whose file is missing. */
 function jobsOf(role, place, cloud, { macCopy, listed }) {
-  if (place === "missing" || place === "trash") return [];
+  if (place === "missing" || place === "trash" || place === "deleted") return [];
   if (role === "original") return [...(cloud ? ["download"] : macCopy ? [] : ["online"]), "copy-original"];
   if (role === "recording") return listed ? [] : ["copy-original"];
   return role === "final" ? ["copy-final"] : [];
@@ -106,7 +106,7 @@ const macView = (mac) => `mac:${mac.toLowerCase().replace(/[^a-z0-9]+/g, "-").re
 
 /** A file's place in words (placeOf). */
 function placeWords(place, mac) {
-  return { here: "This Mac", dropbox: "Dropbox", downloads: "Downloads", other: `On ${spoken(mac)}`, missing: "Missing", trash: "In the Trash", arriving: "Arriving from Dropbox…" }[place];
+  return { here: "This Mac", dropbox: "Dropbox", downloads: "Downloads", other: `On ${spoken(mac)}`, missing: "Missing", trash: "In the Trash", deleted: "Deleted", arriving: "Arriving from Dropbox…" }[place];
 }
 
 /** A length in seconds as the tile says it (lengthWords): "" for no length. */
@@ -161,8 +161,9 @@ function row(f, thisMac) {
     : { id: f.stage, words: known.words, view: known.view };
   const id = f.id ?? null;
   const tile = session ? { kind: "session", words: "S" } : gated ? { kind: "unanswered", words: "?" } : { kind: "length", words: lengthWords(f.seconds) };
-  // What the file rows' jobs go by (jobsOf): whether this Mac has its own copy of the recording, and whether there is an Original row.
-  const has = { macCopy: (f.files ?? []).some(([role, place]) => role === "recording" && place === "here"), listed: (f.files ?? []).some(([role]) => role === "original") };
+  // What the file rows' jobs go by (jobsOf): whether this Mac has its own copy of the recording, and whether Original files still has it (an Original
+  // row she did not delete).
+  const has = { macCopy: (f.files ?? []).some(([role, place]) => role === "recording" && place === "here"), listed: (f.files ?? []).some(([role, place]) => role === "original" && place !== "deleted") };
   const jobsFor = (role, place, cloud) => (id && here && !gated ? jobsOf(role, place, cloud, has).map((job) => ({ do: "files", label: JOBS[job], job, id, name: f.name })) : []);
   const actions = [];
   if (f.play && id) actions.push({ do: "run", label: "Play", run: ["which", id, "--copy-only", "--json"], say: talkSay(f.name) });
@@ -173,6 +174,8 @@ function row(f, thisMac) {
   // edit.js mayTrash: the last button, on an archived or handed-off video with a file here the Trash could take.
   const takes = ([role, place]) => place === "here" && (role === "recording" || role === "copy" || (role === "words" && f.stage === "archived"));
   if (id && here && (f.stage === "archived" || f.stage === "ops") && (f.files ?? []).some(takes)) actions.push({ do: "files", label: "Move to Trash…", job: "trash", id, name: f.name });
+  // edit.js mayDropDelete: after it, on a video of this Mac that is not a plan and whose recording is in Original files, a gated one's too.
+  if (id && here && known.view !== "planned" && has.listed) actions.push({ do: "files", label: "Delete from Dropbox…", job: "dropdelete", id, name: f.name });
   return {
     id,
     key: f.key ?? id,
@@ -287,6 +290,8 @@ function layoutA(otherMac) {
     { id: "p20261218-0000-g7", name: "Client stories", stage: "film", kind: "Planned video", line: ["2 shots"], next: "Film it, then drop the footage in." },
     { id: "v20261202-1610-h8", name: "Video of 2 Dec", stage: "left-alone", gated: true, seconds: 95, bytes: 140000000, recorded: "2026-12-02", line: ["2 min"], play: true, files: [["original", "dropbox", 140000000, true]] },
     { id: "v20261120-0900-a9", name: "Autumn promo", stage: "archived", kind: "Short video", seconds: 41, bytes: 160000000, recorded: "2026-11-20", line: ["short video"], play: true, files: [["original", "dropbox", 160000000, true], ["recording", "trash"], ["copy", "here", 210000000]] },
+    // A recording she deleted from Dropbox: the Original row reads Deleted, and this Mac still has the copy (plan L4c).
+    { id: "v20261110-0900-l1", name: "Summer recap", stage: "archived", kind: "Short video", seconds: 33, bytes: 120000000, recorded: "2026-11-10", line: ["short video"], play: true, files: [["original", "deleted"], ["recording", "here", 120000000]] },
     { id: "v20261211-1300-j9", name: "Studio tour", stage: "in-app", mac: otherMac, seconds: 400, bytes: 900000000, recorded: "2026-12-11", line: ["main video"], next: `It is on ${spoken(otherMac)}. Carry on there.`, files: [["original", "other", 900000000]] }
   ];
 }
@@ -300,7 +305,7 @@ function gatedRows() {
     { id: "v20261212-1105-k1", name: "Video of 12 Dec", stage: "held-session", session: true, seconds: 610, recorded: "2026-12-12", line: ["10 min"], play: true, files: [["recording", "here", 900000000]], hidden: hidden(2) },
     { id: "v20261215-0930-k2", name: "Video of 15 Dec", stage: "waiting", gated: true, seconds: 300, recorded: "2026-12-15", line: ["5 min"], next: "Tell Claude what this video is.", play: true, files: [["original", "dropbox", 500000000, true]], hidden: hidden(3) },
     { id: "v20261203-1400-k3", name: "Video of 3 Dec", stage: "left-alone", gated: true, seconds: 45, recorded: "2026-12-03", line: ["1 min"], hidden: hidden(4) },
-    { id: "s20261118-1000-k5", name: "Session, 2026-11-18", stage: "archived", session: true, seconds: 2700, recorded: "2026-11-18", line: ["45 min"], play: true, files: [["recording", "here", gb(3.2)]], hidden: hidden(6) },
+    { id: "s20261118-1000-k5", name: "Session, 2026-11-18", stage: "archived", session: true, seconds: 2700, recorded: "2026-11-18", line: ["45 min"], play: true, files: [["original", "dropbox", gb(3.2), true], ["recording", "here", gb(3.2)]], hidden: hidden(6) },
     { id: "s20261201-1000-k4", name: "Session, 2026-12-01", stage: "ops", session: true, seconds: 2900, recorded: "2026-12-01", line: ["48 min"], ops: { words: "Handed off 15 Dec · waiting in BRIMM Ops", note: null }, hidden: hidden(5) },
     {
       id: "v20261212-1530-c3", name: "Holiday hours", stage: "exported", kind: "Short video", seconds: 48, recorded: "2026-12-12", line: ["found in Downloads", "short video"], play: true, reveal: "recording",

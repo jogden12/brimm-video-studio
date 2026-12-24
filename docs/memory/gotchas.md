@@ -451,3 +451,16 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 
 - **`-mc 0` turns off the prompt too.** whisper.cpp builds the prompt only when the text context is above 0, so `-mc 0` drops `--prompt`, and with it the show's spellings. To carry nothing over but keep a prompt, give `-mc` just above the prompt's token count and `--carry-initial-prompt` (`cuts.js importWordArgs`).
 - **Clips of an edit must follow the edit's timeline.** A clip built from the recording either side of one cut plays what the next cut removed: the first listening page did, and its labels were wrong.
+
+## Delete from Dropbox… (L4c)
+
+- **Lesson:** Code from before a delete puts the recording back. Where the Mac's copy stayed, `originals.js` copies it into `Original files/` again at a run's start or hand-off, and then deletes the Mac's copy. So once L4c is out, no release from before it is released again (`ship.sh` refuses a commit with no `tool/deleted-note.js`), and `main` never goes back past it: undo a bad L4c with a revert that keeps the "nothing puts it back" code.
+  - **Why:** Nothing in the old code reads the mark or the note.
+  - **Source:** The L4c plan, 23 Dec. **Times:** 1.
+- **Lesson:** The mark is kept twice, in the record and in this Mac's `deleted.json`. Dropbox can take a record's change back (`undone`), an older `resolve` can keep the other side, and a stopped delete writes the note alone; each leaves a record that lists the file, and `oweMissing` would copy it back.
+  - **Why:** A record write is not durable until Dropbox has kept it.
+  - **Source:** The L4c plan and build, 23 Dec. **Times:** 1.
+- **Lesson:** A test that "nothing puts it back" can pass with no guard at all: moving the clock 200 days lapses Jason's 90-day Dropbox word, and then nothing is copied for another reason. Give the word again in the test world, and see each test fail without its guard.
+  - **Source:** The L4c build, 23 Dec. **Times:** 1.
+- **Lesson:** Git 2.54 starts a background repack once a repository holds enough loose objects, and a test's cleanup then fails with `ENOTEMPTY` on a test that passes alone. One more file in the ship tests' made-up repository was enough. Set `maintenance.auto false` and `gc.auto 0` in any made-up repository.
+  - **Source:** The L4c build, 23 Dec. **Times:** 1.
