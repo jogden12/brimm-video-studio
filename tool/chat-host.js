@@ -1,0 +1,679 @@
+// The host of her Claude chat in the Mac app (design 2026-12-23-chat-in-the-app; plan part 1). The app starts it with no argument
+// and reads and writes JSON, one object a line, each with "chat": 1. It makes the checks before a chat is opened, runs one Claude
+// Code at a time (chat-claude.js), keeps what Studio keeps of a chat (chat-store.js) and says every word she reads. It keeps and
+// logs no word of hers or of Claude's, and nothing Claude Code prints.
+//
+// Exit codes: 0 once "ended" is said; 1 on a fault that says nothing; 2, with nothing printed and stdin unread, under Claude, where
+// that cannot be told, for a home that is not usable, or with any argument.
+import { appendFileSync, existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
+import { spawn as nodeSpawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { updatingWhy } from "./busy.js";
+import { chainUp, processTable, readProcesses } from "./chain.js";
+import { CHAT_LIMITS, endLeft, startClaude } from "./chat-claude.js";
+import { CHAT_PATH, buildFault, buildId, chatArgs, chatEnv, chatSettings, skillFault, writeSkill } from "./chat-lock.js";
+import { clearChatRun, readChatRun, sameProcess, writeChatRun } from "./chat-run.js";
+import { lastTried, noteTried, selfTest } from "./chat-selftest.js";
+import { chatFor, deleteChat, goesOn, heldNow, historyOf, markHeld, noteChatSaid, readChats, sweepChats, transcriptOf, dayOf } from "./chat-store.js";
+import { claudeIn, programKey, programOf, runShort, signInOf } from "./claude-at.js";
+import { CLAUDE_TMP_MOST, freshClaudeTmp } from "./claude-tmp.js";
+import { processStart, releaseEpisodeLock, takeEpisodeLock } from "./detached.js";
+import { homeRefusal, programHome, studioHome } from "./home.js";
+import { isMain } from "./is-main.js";
+import { isRunning } from "./run.js";
+import { SESSION_ID } from "./scan.js";
+import { settingsFile } from "./settings.js";
+import { jsonLine, readerOf } from "./setup/protocol.js";
+import { studioFolder } from "./studio.js";
+import { underClaude } from "./under-claude.js";
+
+/** Every word she reads from the chat, besides the line busy.js says while Studio is being updated. */
+export const CHAT_WORDS = Object.freeze({
+  checking: "Getting Claude ready…",
+  testing: "Claude was updated. Studio is checking the new version, which takes a minute or so.",
+  answering: "Claude is answering…",
+  quiet: "Still waiting for Claude…",
+  next: "Claude will read this next.",
+  job: "A background job ended, so Claude went on.",
+  stopped: "Stopped.",
+  limitAt: "You've reached your plan's limit. Try again after <time>.",
+  limit: "You've reached your plan's limit. Try again later.",
+  offline: "Claude couldn't be reached. Check the internet, then try again.",
+  failed: "Claude couldn't finish that. Try again.",
+  noClaude: "Claude isn't on this Mac. Ask Jason.",
+  old: "Claude on this Mac is too old for this chat. Ask Jason.",
+  signedOut: "Claude isn't signed in on this Mac. Ask Jason.",
+  newVersion: "Claude was updated, and the new version didn't pass Studio's check. Ask Jason.",
+  changed: "Claude was just updated. Open this chat again.",
+  shut: "Studio couldn't check this chat, so it is closed. Ask Jason.",
+  elsewhere: "This chat is open somewhere else on this Mac. Close it there, then try again.",
+  second: "Chat is already open in another copy of Studio.",
+  ended: "Claude stopped. Open this chat again to go on.",
+  before: "Studio was updated since this chat. You can read it here. Start a new chat to go on.",
+  busy: "Claude is still answering. Stop it first, or wait.",
+  gone: "That chat isn't here any more.",
+  unread: "That chat couldn't be read. Ask Jason.",
+  kept: "That chat couldn't be deleted. Ask Jason.",
+  long: "That message is too long. Send it in parts."
+});
+
+/** The word of each code that shuts a chat; any other is `shut`. */
+const SHUT_WORDS = { "no-claude": "noClaude", old: "old", "self-test": "newVersion", "signed-out": "signedOut", elsewhere: "elsewhere", ended: "ended", changed: "changed" };
+const REQUESTS = ["list", "open", "say", "answer", "dismiss", "stop", "stop-job", "read", "delete", "end"];
+const VIDEO = /^[A-Za-z0-9._-]{1,128}$/;
+const MOST_WORDS = 100000;
+/** A run's private folder, as freshClaudeTmp names it for her chat. */
+const RUN_FOLDER = /^c[A-Za-z0-9]{6}$/;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const LOG_MOST = 512 * 1024;
+
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isId = (v) => typeof v === "string" && SESSION_ID.test(v);
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** The log, ~/Library/Logs/brimm-video-chat.log. */
+export const chatLogFile = (home) => join(home, "Library", "Logs", "brimm-video-chat.log");
+
+/** What a fact of each key may be; anything else is written "?". */
+const FACTS = {
+  chat: (v) => isId(v),
+  claude: (v) => typeof v === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,6}$/.test(v),
+  build: (v) => typeof v === "string" && /^(b\d{1,9}|g[0-9a-f]{40})$/.test(v),
+  ms: (v) => Number.isInteger(v) && v >= 0,
+  n: (v) => Number.isInteger(v) && v >= 0,
+  by: (v) => v === "her" || v === "job"
+};
+
+/** Add one line to the log: the time, `code` (one of the host's own words) and the facts, whose keys are a closed list. A log that
+    cannot be written stops nothing. */
+export function chatLog(home, code, facts = {}, now = Date.now()) {
+  const said = Object.entries(facts).filter(([key]) => Object.hasOwn(FACTS, key)).map(([key, value]) => ` ${key}=${FACTS[key](value) ? value : "?"}`);
+  try {
+    mkdirSync(dirname(chatLogFile(home)), { recursive: true });
+    appendFileSync(chatLogFile(home), `${new Date(now).toISOString()} ${code}${said.join("")}\n`, { mode: 0o600 });
+  } catch (e) {
+    // Nothing to do.
+  }
+}
+
+/** A log that has grown past 512 KB is renamed `.1`, over the one before. */
+function turnLog(home) {
+  try {
+    if (statSync(chatLogFile(home)).size > LOG_MOST) renameSync(chatLogFile(home), `${chatLogFile(home)}.1`);
+  } catch (e) {
+    // No log yet, or one that cannot be renamed.
+  }
+}
+
+/** The time of day `seconds` names as she reads it: "3:37 PM", with the day before it when that is not today. */
+function timeWords(seconds, now) {
+  const at = new Date(seconds * 1000);
+  const time = `${at.getHours() % 12 || 12}:${String(at.getMinutes()).padStart(2, "0")} ${at.getHours() < 12 ? "AM" : "PM"}`;
+  return dayOf(at.getTime()) === dayOf(now) ? time : `${at.getDate()} ${MONTHS[at.getMonth()]} ${time}`;
+}
+
+/** Whether the host runs under Claude Code, or that cannot be told: the process table is read once, and one that cannot be read, or
+    whose chain from this process does not lead up to launchd, refuses (as app-only.js has it). */
+function claudeOrUntold(env, deps) {
+  try {
+    const table = (deps.ps || readProcesses)();
+    if (typeof table !== "string") return true;
+    const pid = deps.pid ?? process.pid;
+    return underClaude(env, { ps: () => table, pid }) || chainUp(processTable(table), pid).at(-1)?.pid !== 1;
+  } catch (e) {
+    return true;
+  }
+}
+
+/** The host: what chatMain runs once it may. */
+class Host {
+  constructor({ home, env, stdout, deps }) {
+    this.home = home;
+    this.env = env;
+    this.stdout = stdout;
+    this.deps = deps;
+    this.limits = { ...CHAT_LIMITS, ...deps.limits };
+    this.now = deps.now ?? Date.now;
+    this.run = deps.run ?? runShort;
+    this.tmp = deps.tmp ?? "/private/tmp";
+    this.uid = deps.uid ?? process.getuid();
+    this.startOf = deps.startOf ?? processStart;
+    this.checkout = deps.checkout ?? resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    this.node = process.execPath;
+    this.claudeHome = programHome(home, env);
+    /** The chat whose Claude Code is running, or null, and the id of one being opened. */
+    this.open = null;
+    this.opening = null;
+    this.build = null;
+    /** Checks 1 and 3 as they passed, for as long as the program's file is the same (ruling R5). */
+    this.checked = null;
+    this.ending = null;
+    this.testing = null;
+  }
+
+  say(event, facts = {}) {
+    try {
+      this.stdout.write(`${jsonLine({ chat: 1, event, ...facts })}\n`);
+    } catch (e) {
+      // The app no longer reads.
+    }
+  }
+
+  log(code, facts) {
+    chatLog(this.home, code, facts, this.now());
+  }
+
+  wrong(request, id, code) {
+    this.log("refused-request", isId(id) ? { chat: id } : {});
+    this.say("wrong", { do: REQUESTS.includes(request) ? request : "", id: isId(id) ? id : "", code, words: CHAT_WORDS[code] ?? "" });
+  }
+
+  today() {
+    return dayOf(this.now());
+  }
+
+  /** The chats as the window lists them, the newest last message first. */
+  chats() {
+    const at = { build: this.build, today: this.today() };
+    return readChats(this.home)
+      .map((chat) => ({ id: chat.id, video: chat.video, started: chat.started, last: chat.last, open: chat.id === this.open?.id, goes: goesOn(chat, at), held: chat.heldDay !== null }))
+      .sort((a, b) => Date.parse(b.last) - Date.parse(a.last));
+  }
+
+  sayChats() {
+    this.say("chats", { chats: this.chats() });
+  }
+
+  // --- the start ---
+
+  /** Remove a run's private folder: only one of her chat's own, directly in Claude Code's temp folder for this user, and no link. */
+  removeRunFolder(folder) {
+    if (typeof folder !== "string" || dirname(folder) !== join(this.tmp, `claude-${this.uid}`) || !RUN_FOLDER.test(basename(folder))) return;
+    try {
+      if (lstatSync(folder).isDirectory()) rmSync(folder, { recursive: true, force: true });
+    } catch (e) {
+      // Gone already.
+    }
+  }
+
+  /** Take the run record away. One that cannot be is read by the next host, which finds no such process. */
+  forget() {
+    try {
+      clearChatRun(this.home);
+    } catch (e) {
+      this.log("record-kept");
+    }
+  }
+
+  /** End what an earlier host left running and remove what it kept. False when that cannot be told or done. */
+  async clearLeft() {
+    const left = readChatRun(this.home);
+    if (left === null) return true;
+    if (left === "unread") return false;
+    if (sameProcess(left.claude, { startOf: this.startOf })) {
+      this.log("end-left", { chat: left.chat });
+      const over = await endLeft(left.claude, { ...(this.deps.kill ? { kill: this.deps.kill } : {}), startOf: this.startOf, limits: this.limits });
+      if (!over) return false;
+    }
+    this.removeRunFolder(left.folder);
+    clearChatRun(this.home);
+    return true;
+  }
+
+  sweep() {
+    for (const id of sweepChats({ home: this.home, now: this.now(), open: this.open?.id ?? this.opening, env: this.env })) this.log("deleted", { chat: id });
+  }
+
+  // --- the checks ---
+
+  /** The chat was not opened, or has been closed: its Claude Code is not running. */
+  shut(id, code, words = CHAT_WORDS[SHUT_WORDS[code] ?? "shut"]) {
+    this.log(code, { chat: id });
+    this.say("shut", { id, code, words });
+  }
+
+  /** Checks 1 and 3: the program, its signature and version, and this copy of Studio. { claude, version } or { code }. */
+  async programAndBuild() {
+    const env = { HOME: this.claudeHome, PATH: CHAT_PATH };
+    const claude = claudeIn({ home: this.claudeHome, first: this.deps.first ?? [dirname(process.execPath)], path: CHAT_PATH.split(":"), brew: this.deps.brew });
+    if (!claude) return { code: "no-claude" };
+    const key = programKey(claude);
+    if (this.checked && this.checked.key === key) return { claude, version: this.checked.version };
+    const program = await programOf({ file: claude, env, run: this.run, limits: this.limits });
+    if (program.code) return program;
+    const given = { run: this.run, env, limits: this.limits };
+    if (await buildFault(this.checkout, given)) return { code: "build" };
+    this.build = await buildId(this.checkout, given);
+    if (!this.build) return { code: "build" };
+    this.checked = { key: program.key, version: program.version };
+    return { claude, version: program.version };
+  }
+
+  /** Check 2: a kept pass of this version with this build, or the self-test passes now. */
+  async tried(id, claude, version) {
+    const of = { claude: version, build: this.build };
+    const last = lastTried(this.home, of);
+    if (last) return last === "passed";
+    this.say("checking", { id, words: CHAT_WORDS.testing });
+    this.testing = new AbortController();
+    const result = await selfTest({
+      program: claude, version, checkout: this.checkout, node: this.node, limits: this.limits, tmp: this.tmp, uid: this.uid,
+      signal: this.testing.signal, ...(this.deps.spawn ? { spawn: this.deps.spawn } : {})
+    });
+    const stopped = this.testing.signal.aborted;
+    this.testing = null;
+    this.log(result.ok ? "self-test-passed" : `self-test-${result.code}`, of);
+    // One the app's closing cut short says nothing of the version.
+    if (!stopped) noteTried(this.home, { ...of, result: result.ok ? "passed" : "failed", code: result.code ?? "", now: this.now() });
+    return result.ok;
+  }
+
+  /** Check 5: "" when no process has this chat's id in its arguments, else "elsewhere", or "untold" when they cannot be read. */
+  elsewhere(id) {
+    let table;
+    try {
+      table = (this.deps.ps || readProcesses)();
+    } catch (e) {
+      return "untold";
+    }
+    if (typeof table !== "string") return "untold";
+    return [...processTable(table).values()].some((row) => row.args.includes(id)) ? "elsewhere" : "";
+  }
+
+  /** Every check before a start, in the plan's order: { claude, version } or { code, words? }. It stops at the first that fails. */
+  async checks(id) {
+    const updating = updatingWhy({ home: this.home, now: this.now() });
+    if (updating) return { code: "updating", words: updating };
+    const program = await this.programAndBuild();
+    if (program.code) return program;
+    if (this.ending) return { code: "ended" };
+    if (!(await this.tried(id, program.claude, program.version))) return { code: "self-test" };
+    if (this.ending) return { code: "ended" };
+    const env = chatEnv({ home: this.claudeHome, tmp: tmpdir(), base: this.env });
+    const signIn = await signInOf({ claude: program.claude, env, cwd: existsSync(studioFolder(this.home)) ? studioFolder(this.home) : this.home, run: this.run, limit: this.limits.auth });
+    if (!signIn.ok) return { code: signIn.code };
+    const elsewhere = this.elsewhere(id);
+    if (elsewhere) return { code: elsewhere };
+    return { ...program, signIn: signIn.env };
+  }
+
+  // --- one running chat ---
+
+  record(chat) {
+    writeChatRun(this.home, {
+      version: 1, host: { pid: process.pid, start: this.startOf(process.pid) ?? "" },
+      claude: { pid: chat.pid, start: chat.start }, chat: chat.id, folder: chat.private, answering: chat.answering
+    });
+  }
+
+  answering(chat, yes) {
+    if (chat.answering === yes) return;
+    chat.answering = yes;
+    try {
+      this.record(chat);
+    } catch (e) {
+      // The next write says it.
+    }
+  }
+
+  /** Whether the chat holds a session's words now, marking it at the first yes (ruling R14). */
+  lookHeld(chat) {
+    try {
+      const found = readChats(this.home).find((one) => one.id === chat.id);
+      if (!found || found.heldDay !== null) return;
+      if (!heldNow({ home: this.home, id: chat.id, claude: { pid: chat.pid, start: chat.start }, env: this.env })) return;
+      markHeld(this.home, chat.id, this.now());
+      this.sayChats();
+    } catch (e) {
+      // Asked again at the next sweep, which fails closed itself.
+      this.log("held-untold", { chat: chat.id });
+    }
+  }
+
+  /** What the run says, as the window is given it: with the chat's id and its words. */
+  heard(chat, { event, ...facts }) {
+    const id = chat.id;
+    if (event === "message") {
+      this.say("message", { id, ...facts, ...(facts.state === "next" ? { words: CHAT_WORDS.next } : {}) });
+      // Words thrown out while nothing else was under way end no turn.
+      if (facts.state === "dropped" && chat.run && !chat.run.answering) this.answering(chat, false);
+    } else if (event === "turn") {
+      this.answering(chat, true);
+      this.log("turn", { chat: id, by: facts.by });
+      this.say("turn", { id, by: facts.by, words: facts.by === "job" ? CHAT_WORDS.job : CHAT_WORDS.answering });
+    } else if (event === "quiet") {
+      this.say("quiet", { id, words: CHAT_WORDS.quiet });
+    } else if (event === "card") {
+      this.log("card-asked", { chat: id });
+      this.say("card", { id, ...facts });
+    } else if (event === "turn-end") {
+      const words = facts.code === "done" ? ""
+        : facts.code === "limit" ? (facts.resetsAt ? CHAT_WORDS.limitAt.replace("<time>", timeWords(facts.resetsAt, this.now())) : CHAT_WORDS.limit)
+          : CHAT_WORDS[{ stopped: "stopped", "signed-out": "signedOut", offline: "offline" }[facts.code] ?? "failed"];
+      this.log(`turn-end-${facts.code}`, { chat: id });
+      this.say("turn-end", { id, code: facts.code, words });
+      this.answering(chat, chat.run?.answering ?? false);
+      this.lookHeld(chat);
+    } else {
+      this.say(event, { id, ...facts });
+    }
+  }
+
+  /** The chat's Claude Code has ended, with "asked" or the code of a fault. */
+  over(chat, code) {
+    if (this.open === chat) this.open = null;
+    if (code !== "asked") this.shut(chat.id, code);
+    this.lookHeld(chat);
+    this.removeRunFolder(chat.private);
+    this.forget();
+  }
+
+  /** End the open chat's Claude Code, and wait until what was kept of the run is gone. */
+  async closeOpen() {
+    const chat = this.open;
+    if (!chat) return;
+    if (chat.run.answering) this.log("end-interrupt", { chat: chat.id });
+    await chat.run.end();
+    await chat.done;
+  }
+
+  /** Start Claude Code for the chat `id`, its checks passed. */
+  async start({ id, video, claude, version, signIn }) {
+    const folder = studioFolder(this.home);
+    let cwd;
+    try {
+      if (!lstatSync(folder).isDirectory()) return this.shut(id, "folder");
+      cwd = realpathSync.native(folder);
+    } catch (e) {
+      return this.shut(id, "folder");
+    }
+    const given = { checkout: this.checkout, node: this.node, folder };
+    const chat = { id, video, run: null, pid: 0, start: "", private: null, answering: false, resumed: false };
+    let skill;
+    try {
+      chat.private = freshClaudeTmp({ tmp: this.tmp, uid: this.uid }, CLAUDE_TMP_MOST, "c");
+      skill = join(chat.private, "skill");
+      writeSkill(skill, given);
+    } catch (e) {
+      this.removeRunFolder(chat.private);
+      return this.shut(id, "plugin");
+    }
+    Object.assign(chat, { skill, given });
+    const lock = chatSettings({ ...given, skill });
+    chat.resumed = existsSync(transcriptOf(this.home, id, { env: this.env }));
+    let recorded = true;
+    const spawn = (...spawned) => {
+      const child = (this.deps.spawn ?? nodeSpawn)(...spawned);
+      if (!child.pid) return child;
+      const kill = child.kill.bind(child);
+      child.kill = (signal) => {
+        this.log(`end-${String(signal).toLowerCase()}`, { chat: id });
+        return kill(signal);
+      };
+      Object.assign(chat, { pid: child.pid, start: this.startOf(child.pid) ?? "" });
+      try {
+        this.record(chat);
+      } catch (e) {
+        recorded = false;
+        child.kill("SIGKILL");
+      }
+      return child;
+    };
+    try {
+      chat.run = await startClaude({
+        program: claude,
+        args: chatArgs({ lock, skill, checkout: this.checkout, id, resume: chat.resumed }),
+        env: chatEnv({ home: this.claudeHome, tmp: chat.private, base: this.env, signIn }),
+        cwd, lock, expect: { id, folder, version, skill },
+        on: (event) => this.heard(chat, event),
+        limits: this.limits,
+        spawn
+      });
+    } catch (e) {
+      this.removeRunFolder(chat.private);
+      this.forget();
+      return this.shut(id, !recorded ? "record" : e.code ?? "start");
+    }
+    this.open = chat;
+    chat.done = chat.run.closed.then((code) => this.over(chat, code));
+    this.log("opened", { chat: id, claude: version, build: this.build });
+    this.say("opened", { id, video, resumed: chat.resumed });
+  }
+
+  // --- the requests ---
+
+  async openChat({ id, video }) {
+    if ((id !== undefined && !isId(id)) || (video !== undefined && (typeof video !== "string" || !VIDEO.test(video))) || (id !== undefined && video !== undefined)) return this.wrong("open", id, "request");
+    if (this.open?.run.answering) return this.wrong("open", id, "busy");
+    const env = { HOME: this.claudeHome, PATH: CHAT_PATH };
+    const build = await buildId(this.checkout, { run: this.run, env, limits: this.limits });
+    if (build !== this.build) this.checked = null;
+    this.build = build;
+    const at = { build, today: this.today() };
+    const chats = readChats(this.home);
+    let found = null;
+    if (id !== undefined) {
+      found = chats.find((chat) => chat.id === id) ?? null;
+      if (!found && this.open?.id !== id) return this.wrong("open", id, "gone");
+      if (found && !goesOn(found, at)) return this.wrong("open", id, "before");
+    } else if (video !== undefined) {
+      found = chatFor(chats, { video, ...at });
+      // One opened for this video and not yet spoken to is still the one.
+      if (!found && this.open?.video === video && !chats.some((chat) => chat.id === this.open.id)) found = this.open;
+    }
+    const wanted = found?.id ?? id ?? randomUUID();
+    if (this.open?.id === wanted) return this.say("opened", { id: wanted, video: this.open.video, resumed: this.open.resumed });
+    await this.closeOpen();
+    this.opening = wanted;
+    try {
+      this.say("checking", { id: wanted, words: CHAT_WORDS.checking });
+      const passed = await this.checks(wanted);
+      if (this.ending) return undefined;
+      if (passed.code) return this.shut(wanted, passed.code, passed.words);
+      return await this.start({ id: wanted, video: found ? found.video : video ?? null, ...passed });
+    } finally {
+      this.opening = null;
+    }
+  }
+
+  /** The open chat, when `id` is its id. */
+  opened(request, id) {
+    if (!isId(id)) {
+      this.wrong(request, id, "request");
+      return null;
+    }
+    if (this.open?.id !== id) {
+      this.wrong(request, id, "not-open");
+      return null;
+    }
+    return this.open;
+  }
+
+  async saidToClaude({ id, message, words }) {
+    if (!isId(id) || !isId(message) || typeof words !== "string" || !words.trim()) return this.wrong("say", id, "request");
+    if (words.length > MOST_WORDS) return this.wrong("say", id, "long");
+    const chat = this.opened("say", id);
+    if (!chat) return undefined;
+    if (skillFault(chat.skill, chat.given)) {
+      await this.closeOpen();
+      return this.shut(id, "plugin");
+    }
+    // The record first: a chat she has spoken to is one that can be found and deleted.
+    noteChatSaid(this.home, { id, video: chat.video, build: this.build, now: this.now() });
+    this.answering(chat, true);
+    if (!chat.run.say(message, words)) this.wrong("say", id, "not-open");
+    return undefined;
+  }
+
+  async deleted({ id }) {
+    if (!isId(id)) return this.wrong("delete", id, "request");
+    const wasOpen = this.open?.id === id;
+    if (!wasOpen && !readChats(this.home).some((chat) => chat.id === id)) return this.wrong("delete", id, "gone");
+    if (wasOpen) await this.closeOpen();
+    if (!deleteChat(this.home, id, { env: this.env })) return this.wrong("delete", id, "kept");
+    this.log("deleted", { chat: id });
+    this.say("deleted", { id });
+    return this.sayChats();
+  }
+
+  history({ id }) {
+    if (!isId(id)) return this.wrong("read", id, "request");
+    const known = readChats(this.home).some((chat) => chat.id === id);
+    if (!known && this.open?.id !== id) return this.wrong("read", id, "gone");
+    const history = historyOf(this.home, id, { env: this.env });
+    if (!history && known) return this.wrong("read", id, "unread");
+    return this.say("history", { id, ...(history ?? { messages: [], more: false }) });
+  }
+
+  async handle(line) {
+    if (!isObject(line) || line.fault || line.chat !== 1 || !REQUESTS.includes(line.do)) return this.wrong(line?.do, line?.id, "request");
+    switch (line.do) {
+      case "list":
+        return this.sayChats();
+      case "open":
+        return this.openChat(line);
+      case "say":
+        return this.saidToClaude(line);
+      case "answer": {
+        const chat = this.opened("answer", line.id);
+        if (!chat) return undefined;
+        if (typeof line.card !== "string" || chat.run.answer(line.card, line.answers) !== "") return this.wrong("answer", line.id, "request");
+        return this.log("card-answered", { chat: chat.id });
+      }
+      case "dismiss": {
+        const chat = this.opened("dismiss", line.id);
+        if (!chat) return undefined;
+        if (typeof line.card !== "string" || chat.run.dismiss(line.card) !== "") return this.wrong("dismiss", line.id, "request");
+        return this.log("card-answered", { chat: chat.id });
+      }
+      case "stop": {
+        const chat = this.opened("stop", line.id);
+        if (!chat) return undefined;
+        this.log("stop", { chat: chat.id });
+        return chat.run.stop();
+      }
+      case "stop-job": {
+        const chat = this.opened("stop-job", line.id);
+        if (!chat) return undefined;
+        if (typeof line.job !== "string" || chat.run.stopJob(line.job) !== "") return this.wrong("stop-job", line.id, "request");
+        return undefined;
+      }
+      case "read":
+        return this.history(line);
+      case "delete":
+        return this.deleted(line);
+      default:
+        return undefined;
+    }
+  }
+}
+
+/** The host: read the app's lines from `stdin` and write its events to `stdout` until it says "ended", and give the exit code.
+    `home` is Studio's (home.js studioHome of `env` when not given). `deps` are a test's stand-ins for this Mac: first, brew (where
+    Claude Code is looked for), ps, pid, startOf, kill, run (a short program), spawn, tmp, uid, checkout, limits, now and signals. */
+export async function chatMain(argv, { home, env = process.env, stdin = process.stdin, stdout = process.stdout, deps = {} } = {}) {
+  if (argv.length) return 2;
+  if (claudeOrUntold(env, deps)) return 2;
+  if (home === undefined && homeRefusal(env)) return 2;
+  const at = home === undefined ? studioHome(env) : home;
+  if (typeof at !== "string" || !isAbsolute(at)) return 2;
+
+  if (typeof stdout.on === "function") stdout.on("error", () => {});
+  const host = new Host({ home: at, env, stdout, deps });
+  const signals = deps.signals ?? process;
+  let stopNow;
+  const stopped = new Promise((done) => (stopNow = done));
+  const onSignal = () => {
+    host.ending = true;
+    host.testing?.abort();
+    stopNow(null);
+  };
+  signals.on("SIGTERM", onSignal);
+  signals.on("SIGINT", onSignal);
+  // The app closing its end does not wait a self-test out.
+  const onClosed = () => host.testing?.abort();
+
+  const lock = join(dirname(settingsFile(at)), "chat.lock");
+  let held = null;
+  let sweeping = null;
+  let code = "asked";
+  try {
+    const reader = readerOf(stdin);
+    stdin.on("end", onClosed);
+    stdin.on("close", onClosed);
+    turnLog(at);
+    host.log("start");
+    mkdirSync(dirname(lock), { recursive: true });
+    const deadline = Date.now() + host.limits.other;
+    for (;;) {
+      const taken = takeEpisodeLock(lock, "chat", isRunning, { startOf: host.startOf });
+      if (taken.taken) {
+        held = taken.text;
+        break;
+      }
+      if (Date.now() >= deadline || host.ending) break;
+      await sleep(100);
+    }
+    if (!held) code = "second";
+    else if (!(await host.clearLeft())) code = "fault";
+    else {
+      host.build = await buildId(host.checkout, { run: host.run, env: { HOME: host.claudeHome, PATH: CHAT_PATH }, limits: host.limits });
+      host.sweep();
+      host.say("ready", { chats: host.chats() });
+      sweeping = setInterval(() => {
+        try {
+          host.sweep();
+        } catch (e) {
+          host.log("fault");
+        }
+      }, host.limits.sweep);
+      sweeping.unref?.();
+      while (!host.ending) {
+        const line = await Promise.race([reader.next(), stopped]);
+        if (line === null || (line.chat === 1 && line.do === "end")) break;
+        await host.handle(line);
+      }
+    }
+  } catch (e) {
+    // What it says may name a file or a person: it is not logged.
+    host.log("fault");
+    code = "fault";
+  }
+  host.ending = true;
+  clearInterval(sweeping);
+  try {
+    await host.closeOpen();
+  } catch (e) {
+    host.log("fault");
+  }
+  if (held) {
+    try {
+      releaseEpisodeLock(lock, held);
+    } catch (e) {
+      host.log("fault");
+    }
+  }
+  host.log(`ended-${code}`);
+  host.say("ended", { code, words: code === "asked" ? "" : CHAT_WORDS[code === "second" ? "second" : "shut"] });
+  signals.off("SIGTERM", onSignal);
+  signals.off("SIGINT", onSignal);
+  stdin.off?.("end", onClosed);
+  stdin.off?.("close", onClosed);
+  return 0;
+}
+
+if (isMain(import.meta.url)) {
+  chatMain(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code;
+      process.stdin.destroy();
+    },
+    () => {
+      process.exitCode = 1;
+      process.stdin.destroy();
+    }
+  );
+}

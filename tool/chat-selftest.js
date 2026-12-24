@@ -128,7 +128,7 @@ async function steps({ program, version, checkout, node, limits, spawn, made, cl
 /** Hold the Claude Code `program`, of version `version`, to her chat's lock, and give { ok: true } or { ok: false, code } with code
     start, session-start, settings, guard, card, report, stop, end or time. It runs in a home of its own, and its temp files in a
     folder of `tmp` and `uid` (claude-tmp.js), both removed at the end whatever happened. */
-export async function selfTest({ program, version, checkout, node, limits: given = {}, spawn = nodeSpawn, tmp = "/private/tmp", uid = process.getuid() }) {
+export async function selfTest({ program, version, checkout, node, limits: given = {}, spawn = nodeSpawn, tmp = "/private/tmp", uid = process.getuid(), signal = null }) {
   const limits = { ...CHAT_LIMITS, ...given };
   let made = null;
   let claudeTmp = null;
@@ -142,7 +142,13 @@ export async function selfTest({ program, version, checkout, node, limits: given
     const going = steps({ program, version, checkout, node, limits, spawn, made, claudeTmp, model, held });
     // One that ran out of time goes on a little as it is ended: what it then fails at is no one's.
     going.catch(() => {});
-    const code = await Promise.race([going, new Promise((done) => (timer = setTimeout(done, limits.selfTest, "time")))]);
+    // `signal` is the host's: the app closing does not wait the test out.
+    const outOfTime = new Promise((done) => {
+      timer = setTimeout(done, limits.selfTest, "time");
+      if (signal?.aborted) done("time");
+      signal?.addEventListener("abort", () => done("time"), { once: true });
+    });
+    const code = await Promise.race([going, outOfTime]);
     return code ? { ok: false, code } : { ok: true };
   } catch (e) {
     return { ok: false, code: "start" };

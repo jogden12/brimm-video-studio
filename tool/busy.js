@@ -32,6 +32,9 @@ export const AGENT_LABEL = "com.thebrimm.unedited";
 /** What is said when the check itself fails: that it could not be told counts as busy. The same words as install.sh's. */
 export const CANNOT_TELL = "Whether anything is at work on this Mac could not be told.";
 
+/** What is said while Claude is answering in her chat in the app. */
+export const CHAT_ANSWERING = "Claude is answering in Studio's chat.";
+
 /** What is said while an update is under way. */
 export const UPDATING = "BRIMM Video Studio is being updated on this Mac. Try again once it has finished.";
 

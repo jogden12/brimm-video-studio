@@ -92,24 +92,31 @@ export function versionAtLeast(version, floor) {
   return true;
 }
 
+/** The very file the program at `file` is: its real path, inode, size and time as one text, or null when nothing is there. It
+    changes when Claude Code updates itself (ruling R5). */
+export function programKey(file) {
+  try {
+    const real = realpathSync.native(file);
+    const st = statSync(real);
+    return `${real}:${st.ino}:${st.size}:${st.mtimeMs}`;
+  } catch (e) {
+    return null;
+  }
+}
+
 /** Check 1 of her chat's start on the program `file`: its signature, asked of the file its links lead to, and then, only when that
     holds, its version, asked of `file` itself. Resolves { version, key }, `key` naming that very file (its real path, inode, size and
     time), or { code: "unsigned" | "old" }. A version that can't be read is "old". `env` is what the program is run with. */
 export async function programOf({ file, env, run = runShort, limits = {} }) {
-  let real;
-  let st;
-  try {
-    real = realpathSync.native(file);
-    st = statSync(real);
-  } catch (e) {
-    return { code: "unsigned" };
-  }
+  const key = programKey(file);
+  if (key === null) return { code: "unsigned" };
+  const real = realpathSync.native(file);
   const signed = await run(CODESIGN, ["--verify", "--strict", `-R=${SIGNED_BY}`, real], { env, limit: limits.sign ?? SIGN_MS });
   if (signed.code !== 0) return { code: "unsigned" };
   const said = await run(file, ["--version"], { env, limit: limits.version ?? VERSION_MS });
   const version = said.code === 0 ? /\d+\.\d+\.\d+/.exec(said.stdout)?.[0] : null;
   if (!version || !versionAtLeast(version, CHAT_CLAUDE)) return { code: "old" };
-  return { version, key: `${real}:${st.ino}:${st.size}:${st.mtimeMs}` };
+  return { version, key };
 }
 
 /** Check 4: how this Mac's Claude Code is signed in. Resolves { ok: true, env: {} } or { ok: false, code: "signed-out" | "sign-in" }.

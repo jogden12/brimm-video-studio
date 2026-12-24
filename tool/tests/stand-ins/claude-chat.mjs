@@ -9,11 +9,12 @@
 //
 // With `asks: true` it takes each turn from the model at ANTHROPIC_BASE_URL (the self-test's, chat-model.js) instead: a Bash call is
 // put to the lock's own PreToolUse hook (`guard: "lets-through"` puts it to none), and a card to the host, `source` being who is
-// said to have answered it. `silent: true` takes a message and does nothing more.
-import { appendFileSync, readFileSync } from "node:fs";
+// said to have answered it. `silent: true` takes a message and does nothing more, and `hold: true` keeps it waiting, never begun.
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { execFile } from "node:child_process";
 import { createInterface } from "node:readline";
+import { claudeDirName } from "../../places.js";
 import { randomUUID } from "node:crypto";
 
 const [planFile, ...args] = process.argv.slice(2);
@@ -50,6 +51,12 @@ function start() {
   const out = (line) => process.stdout.write(`${JSON.stringify({ session_id: sid, uuid: randomUUID(), ...line })}\n`);
   const lifecycle = (uuid, state) => out({ type: "command_lifecycle", command_uuid: uuid, state });
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  /** The transcript, where Claude Code keeps it: what was said, one line a message. */
+  const keep = (type, content, id) => {
+    const folder = join(process.env.HOME, ".claude", "projects", claudeDirName(process.cwd()));
+    mkdirSync(folder, { recursive: true });
+    appendFileSync(join(folder, `${sid}.jsonl`), `${JSON.stringify({ type, timestamp: new Date().toISOString(), uuid: randomUUID(), message: { role: type, content, ...(id ? { id } : {}) } })}\n`);
+  };
 
   if (plan.sessionStart !== "none") {
     const failed = plan.sessionStart === "failed";
@@ -201,7 +208,10 @@ function start() {
         event(messageId, { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: chunk } });
         if (gap) await wait(gap);
       }
-      if (!abandon) assistant(messageId, { type: "text", text: say.join("") });
+      if (!abandon) {
+        keep("assistant", [{ type: "text", text: say.join("") }], messageId);
+        assistant(messageId, { type: "text", text: say.join("") });
+      }
       event(messageId, { type: "content_block_stop", index: 0 });
       event(messageId, { type: "message_stop" }, abandon ? { abandoned_blocks: { api_message_id: messageId, from_block_index: 0 } } : {});
     },
@@ -245,7 +255,8 @@ function start() {
     if (uuid) lifecycle(uuid, "started");
     init();
     if (plan.dies === "in-turn") process.exit(1);
-    if (plan.asks) {
+    // Only where a model is named, as the self-test names one: her chat's own start names none.
+    if (plan.asks && process.env.ANTHROPIC_BASE_URL) {
       try {
         await asked(self, content);
       } catch (e) {
@@ -323,8 +334,9 @@ function start() {
       done?.(line.response);
     } else if (line.type === "user") {
       if (plan.silent) return;
+      keep("user", line.message.content);
       lifecycle(line.uuid, "queued");
-      if (running) queued.push(line.uuid);
+      if (running || plan.hold) queued.push(line.uuid);
       else void turn(line.uuid, undefined, line.message.content);
     }
   }).on("close", () => {
