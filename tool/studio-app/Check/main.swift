@@ -493,7 +493,7 @@ private func redAndBlue(_ picture: NSImage) -> (Int, Int) {
 
 private var pageHeld: [Any] = []
 
-/// page-load <folder> <seconds> [plain|click]: the folder's index page held by PageHolder, as the window holds it, in a window never shown,
+/// page-load <folder> <seconds> [plain|click]: the folder's index page held by PageHolder, as the window holds it, in a window that is wholly clear,
 /// and looked at after that many seconds: { loaded, title, url, opened, drags, red, blue }. With `plain`, a web view with no rule, no
 /// guard and scripts on, to show what the listener and the picture would catch. With `click`, once the page has loaded the link with
 /// the id "it" is clicked by the app's own script. It ends with 3 when there is no window server.
@@ -506,11 +506,17 @@ func checkPageLoad(_ args: [String]) -> Never {
     guard let seconds = Double(words[1]) else { fail("page-load takes a number of seconds.") }
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
+    // On a Mac at full load macOS starves a program with no window on screen, and WebKit then draws nothing for it: the run says it is
+    // at work for the person, and its window is put on screen wholly clear, where it takes no click and no focus.
+    pageHeld = [ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "page-load")]
     let folder = URL(fileURLWithPath: words[0], isDirectory: true)
     let file = folder.appendingPathComponent("index.html")
     let frame = NSRect(x: 0, y: 0, width: 800, height: 900)
     let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.orderFrontRegardless()
     var loaded = false
     var opened: [String] = []
     var web: () -> WKWebView? = { nil }
@@ -520,14 +526,14 @@ func checkPageLoad(_ args: [String]) -> Never {
         window.contentView = view
         view.loadFileURL(file, allowingReadAccessTo: folder.deletingLastPathComponent())
         web = { view }
-        pageHeld = [view]
+        pageHeld += [view]
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds - 0.5) { loaded = !view.isLoading }
     } else {
         let holder = PageHolder(folder: folder, file: file, open: { opened.append($0.absoluteString) }, said: { loaded = $0 })
         holder.frame = frame
         window.contentView = holder
         web = { holder.web }
-        pageHeld = [holder]
+        pageHeld += [holder]
     }
     var asked = 0
     // A picture that never comes is said, with how far the page got, so that a run does not only time out.
