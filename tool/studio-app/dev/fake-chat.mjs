@@ -1,13 +1,15 @@
 // A stand-in for chat-host.js, for looking at the chat in the app by hand (plan L5 part 2, Task 4). A --fake-engine build copies it to
 // tool/chat-host.js of an app that holds nothing else of Studio, so it imports only node's own modules. It reads one word, its
 // scenario, from <TMPDIR>/brimm-fake-engine/chat/scenario:
-//   reply, format, card, cards, waiting, quiet, limit, job, testing, signed-out, elsewhere, before or second
+//   reply, format, card, cards, waiting, quiet, limit, job, testing, signed-out, elsewhere, before, second, day-over or updating
 // (reply when the file is not there or holds another word). It speaks the line protocol of plan part 1 by the real host's rules: one
 // request at a time, one chat open, `wrong busy` to an open during a reply, `wrong not-open` for a chat that isn't open, no `chats`
-// after a say, a card gone at its turn's end, and `ended` `asked` with exit 0 as soon as stdin closes, an opening under way included.
+// after a say, a card gone at its turn's end, `wrong job` to an open of another chat while a job runs, and `ended` `asked` with exit 0
+// as soon as stdin closes, an opening under way included. `day-over` ends the chat once its reply is done, as for a session's words
+// whose day is past; `updating` refuses every message, as during an update.
 // It runs no Claude Code and reads nothing of anyone's. It appends each request's `do` to <TMPDIR>/brimm-fake-engine/library-ran/
-// ran.jsonl, never her words, and that is all it writes. Its `words` are the host's own (chat-host.js CHAT_WORDS), copied, and a test
-// holds them to the approval list; Claude's words, the cards and the history are made up.
+// ran.jsonl, never her words, and that is all it writes. Its `words` are the host's own (chat-host.js CHAT_WORDS, and busy.js's
+// updating line), copied, and a test holds them to the approval list; Claude's words, the cards and the history are made up.
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +18,7 @@ import { createInterface } from "node:readline";
 
 const ROOT = join(tmpdir(), "brimm-fake-engine");
 const RAN_FOLDER = join(ROOT, "library-ran");
-const SCENARIOS = ["reply", "format", "card", "cards", "waiting", "quiet", "limit", "job", "testing", "signed-out", "elsewhere", "before", "second"];
+const SCENARIOS = ["reply", "format", "card", "cards", "waiting", "quiet", "limit", "job", "testing", "signed-out", "elsewhere", "before", "second", "day-over", "updating"];
 /** How far apart a reply's pieces come. */
 const STEP = 200;
 
@@ -35,7 +37,10 @@ const WORDS = {
   before: "Studio was updated since this chat. You can read it here. Start a new chat to go on.",
   busy: "Claude is still answering. Stop it first, or wait.",
   gone: "That chat isn't here any more.",
-  long: "That message is too long. Send it in parts."
+  long: "That message is too long. Send it in parts.",
+  dayOver: "This chat touched a client session, so it was kept only for that day. Start a new chat to go on.",
+  jobRunning: "A job is still running in this chat. Stop it first, or wait.",
+  updating: "BRIMM Video Studio is being updated on this Mac. Try again once it has finished."
 };
 
 function scenarioOf() {
@@ -103,7 +108,7 @@ const isOpen = (id) => open !== null && open.id === id;
 /** The list as the host says it, the newest first. */
 const listing = () =>
   [...chats].sort((a, b) => b.last.localeCompare(a.last))
-    .map((chat) => ({ id: chat.id, video: chat.video, started: chat.started, last: chat.last, open: open?.id === chat.id, goes: chat.goes ?? goes, held: false }));
+    .map((chat) => ({ id: chat.id, video: chat.video, started: chat.started, last: chat.last, open: open?.id === chat.id, goes: chat.goes ?? goes, held: chat.held ?? false }));
 const sayChats = () => say("chats", { chats: listing() });
 /** As the host says it: an id that isn't one is "". */
 const wrong = (request, id, code, words = "") => say("wrong", { do: typeof request === "string" ? request : "", id: typeof id === "string" ? id : "", code, words });
@@ -199,9 +204,27 @@ function turn() {
         });
       });
       break;
+    case "day-over":
+      // The host marks the chat at the session's words and says the list, the reply going on.
+      listed(id).held = true;
+      sayChats();
+      reply(PIECES, () => {
+        turnEnd("done");
+        later(STEP, () => dayOver(id));
+      });
+      break;
     default:
       reply(PIECES, () => turnEnd("done"));
   }
+}
+
+/** The open chat's day is past: it is ended, said why, deleted, and off the list. */
+function dayOver(id) {
+  closeOpen();
+  say("shut", { id, code: "day-over", words: WORDS.dayOver });
+  chats = chats.filter((chat) => chat.id !== id);
+  say("deleted", { id });
+  sayChats();
 }
 
 function startTurn(message) {
@@ -243,6 +266,7 @@ async function openChat({ id, video }) {
   }
   const wanted = found?.id ?? id ?? randomUUID();
   if (open?.id === wanted) return say("opened", { id: wanted, video: open.video, resumed: open.resumed });
+  if (jobs.length) return wrong("open", id, "job", WORDS.jobRunning);
   closeOpen();
   say("checking", { id: wanted, words: WORDS.checking });
   if (scenario === "testing") {
@@ -259,6 +283,7 @@ async function openChat({ id, video }) {
 }
 
 function saidToClaude({ id, message, words }) {
+  if (scenario === "updating") return wrong("say", id, "updating", WORDS.updating);
   if (!isOpen(id)) return notOpen("say", id);
   if (typeof words !== "string" || !words.trim()) return wrong("say", id, "request");
   if (words.length > 100000) return wrong("say", id, "long", WORDS.long);

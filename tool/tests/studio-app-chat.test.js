@@ -334,6 +334,111 @@ describe("the chat's state: the list, deleting and jobs", { skip: noChecker }, (
   });
 });
 
+// MARK: What the host may refuse or shut (part 1 as fixed after its review)
+
+describe("a refusal or a shut the host may now give", { skip: noChecker }, () => {
+  const words = CHAT_WORDS;
+  const UPDATING = "BRIMM Video Studio is being updated on this Mac. Try again once it has finished.";
+  const turnEnd = ev("turn-end", { id: A, code: "done", words: "" });
+  const wrong = (act, code, said, id = A) => ev("wrong", { do: act, id, code, words: said });
+  const shut = (code, said, id = A) => ev("shut", { id, code, words: said });
+  const chats = (...entries) => ev("chats", { chats: entries });
+  const jobs = (...list) => ev("jobs", { id: A, jobs: list });
+  const onVideo = [...up(), ["choose", { video: V }, null], ...opened(A, V), ...say("m1", "One"), turnEnd, chats(entry(A, { video: V, open: true }))];
+  const where = (s) => [s.shown, s.phase, s.line, s.draft];
+
+  it("goes back to the chat with a job when another is refused, so that she can see and stop it", () => {
+    const busy = [...live(A), ...say("m1", "One"), turnEnd, chats(entry(A, { open: true })), jobs("j1")];
+    const refused = [...busy, ["choose", { video: W }, "Talk W"], wrong("open", "job", words.jobRunning, "")];
+    const r = run(...refused);
+    assert.deepEqual(where(r.state), [{ chat: A }, "ready", words.jobRunning, ""]);
+    assert.deepEqual([r.state.jobs, r.state.items], [["j1"], [["hers", "One", false]]]);
+    assert.deepEqual(run(...refused, ["stopJobs"]).sent.at(-1), { do: "stop-job", id: A, job: "j1" });
+    // What was put in the other's box waits there, and the line goes when the job does.
+    assert.equal(run(...refused, jobs()).state.line, null);
+    assert.equal(run(...refused, jobs(), ["choose", { video: W }, null]).state.draft, "Talk W");
+  });
+
+  it("takes a chat whose day is past off the page and the list, saying why, her refused words kept for a new one", () => {
+    const over = [...onVideo, ["type", "Two"], ["send", "m2"], wrong("say", "day-over", words.dayOver)];
+    const s = run(...over).state;
+    assert.deepEqual(where(s), [{ video: V }, "shut", words.dayOver, "Two"]);
+    assert.deepEqual([s.items, s.entries, s.boxOpen, s.canSend, s.canDelete, s.startsAnew], [[], [], false, false, false, true]);
+    // The host's sweep says the rest later, and lists it until then: nothing changes.
+    const later = run(...over, chats(entry(A, { video: V, held: true, goes: false })), shut("day-over", words.dayOver), ev("deleted", { id: A }), chats()).state;
+    assert.deepEqual([...where(later), later.entries], [{ video: V }, "shut", words.dayOver, "Two", []]);
+    // Before the host has closed it, New chat opens another and not that one.
+    const again = run(...over, ["openAgain"]);
+    assert.equal(sent(again).at(-1), `open ${V}`);
+    const next = run(...over, ["openAgain"], ...opened(B, V)).state;
+    assert.deepEqual([next.shown, next.draft, next.canSend], [{ chat: B }, "Two", true]);
+  });
+
+  it("lets a reply under way and a job finish before the chat leaves", () => {
+    const busy = [...onVideo, ...say("m2", "Two"), ["type", "Three"], ["send", "m3"], wrong("say", "day-over", words.dayOver)];
+    const during = run(...busy).state;
+    assert.deepEqual([during.shown, during.phase, during.line, during.draft, during.canStop], [{ chat: A }, "ready", words.dayOver, "Three", true]);
+    assert.equal(run(...busy, jobs("j1"), turnEnd).state.shown.chat, A);
+    const gone = run(...busy, jobs("j1"), turnEnd, jobs()).state;
+    assert.deepEqual([...where(gone), gone.items], [{ video: V }, "shut", words.dayOver, "Three", []]);
+  });
+
+  it("does the same when the host shuts it, and keeps what she had typed", () => {
+    const over = [...onVideo, ["type", "Half"], shut("day-over", words.dayOver), ev("deleted", { id: A }), chats()];
+    const s = run(...over).state;
+    assert.deepEqual([...where(s), s.items, s.entries], [{ video: V }, "shut", words.dayOver, "Half", [], []]);
+    // Where the deletion fails only the shut comes, and the list still names it: it stays off.
+    const kept = run(...onVideo, shut("day-over", words.dayOver), chats(entry(A, { video: V, held: true, goes: false }))).state;
+    assert.deepEqual([kept.items, kept.entries], [[], []]);
+  });
+
+  it("takes it away when the open of it is refused", () => {
+    const r = run(up([entry(B, { video: W, held: true })]), ["choose", { chat: B }, null], history(B), wrong("open", "day-over", words.dayOver, B));
+    assert.deepEqual([...where(r.state), r.state.items, r.state.entries], [{ video: W }, "shut", words.dayOver, "", [], []]);
+  });
+
+  it("asks to open a held chat that does not go on, and shows nothing of it until the host says why", () => {
+    const held = [up([entry(B, { video: W, held: true, goes: false })]), ["choose", { chat: B }, null]];
+    assert.deepEqual(sent(run(...held)), [`open ${B}`]);
+    const past = run(...held, wrong("open", "day-over", words.dayOver, B));
+    assert.deepEqual([past.state.shown, past.state.entries, past.state.items], [{ video: W }, [], []]);
+    assert.equal(sent(past).includes(`read ${B}`), false);
+    const older = run(...held, wrong("open", "before", words.before, B));
+    assert.deepEqual([sent(older).at(-1), older.state.shown, older.state.phase, older.state.line], [`read ${B}`, { chat: B }, "old", words.before]);
+  });
+
+  it("puts back only the words the host refused, the ones it took staying in the thread", () => {
+    const two = [...live(A), ["type", "One"], ["send", "m1"], ["type", "Two"], ["send", "m2"]];
+    const one = run(...two, wrong("say", "updating", UPDATING)).state;
+    assert.deepEqual([one.draft, one.items, one.line, one.phase], ["Two", [["hers", "One", false]], UPDATING, "ready"]);
+    const both = run(...two, wrong("say", "updating", UPDATING), wrong("say", "updating", UPDATING)).state;
+    assert.deepEqual([both.draft, both.items, both.canSend], ["One\nTwo", [], true]);
+    // One that waits its turn was taken.
+    const waits = run(...live(A), ...say("m1", "One", "next"), ["type", "Two"], ["send", "m2"], wrong("say", "before", words.before)).state;
+    assert.deepEqual([waits.draft, waits.line, waits.items], ["Two", words.before, [["hers", "One", true]]]);
+  });
+
+  it("leaves an opening alone when the chat's own ending run is shut before the host names it", () => {
+    const r = run(up([entry(A)]), ["choose", { chat: A }, null], history(A), shut("ended", words.ended), ...opened(A, null, true)).state;
+    assert.deepEqual([r.phase, r.openID, r.line], ["ready", A, null]);
+  });
+
+  it("shows each shut's own words with Open again, and the check's line again after a failed check", () => {
+    for (const [code, said] of [["time", words.shut], ["changed", words.changed], ["record", words.shut], ["ended", words.ended], ["self-test", words.newVersion]]) {
+      const failed = [...up(), ["choose", "new", null], ev("checking", { id: A, words: words.checking }), shut(code, said)];
+      const s = run(...failed).state;
+      assert.deepEqual([s.phase, s.line, s.startsAnew], ["shut", said, false], code);
+      const again = run(...failed, ["openAgain"], ev("checking", { id: A, words: words.testing }));
+      assert.deepEqual([sent(again).filter((x) => x.startsWith("open")).length, again.state.line], [2, words.testing], code);
+    }
+  });
+
+  it("keeps a reply going when the list says the chat is deleted tomorrow", () => {
+    const s = run(...live(A), ...say("m1", "One"), chats(entry(A, { open: true, held: true }))).state;
+    assert.deepEqual([s.line, s.canStop, s.items.length], [words.answering, true, 1]);
+  });
+});
+
 // MARK: Claude's words as plain shapes (ChatText.swift)
 
 const ran = (command, args, input) => check(command, args, { input });
@@ -496,6 +601,12 @@ describe("the chat in the window", () => {
 });
 
 // MARK: The thread, the cards and the box (ChatViews.swift)
+
+describe("going on after a chat has left", () => {
+  it("offers New chat in place of Open again", () => {
+    assert.ok(member(code("ChatViews.swift"), "private var again: some View {").includes("small(chat.state.startsAnew ? LibraryWords.newChat : LibraryWords.openAgain) { chat.openAgain() }"));
+  });
+});
 
 describe("the box's keys and the thread's end", { skip: noChecker }, () => {
   const key = (command, shift) => ask("box-key", [command, String(shift)]);

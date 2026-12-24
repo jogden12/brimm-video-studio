@@ -421,6 +421,8 @@ struct ChatState: Equatable {
         let message: String
         let words: String
         let order: Int
+        /// The host has said it waits its turn: it was taken.
+        var taken = false
     }
 
     /// One box's words: those the chat gave back, kept in the order they were sent, and what she has typed since.
@@ -452,6 +454,8 @@ struct ChatState: Equatable {
         var target: ChatTarget
         var id: String?
         var words = LibraryWords.chatChecking
+        /// Whether the host has said which chat it is opening.
+        var named = false
     }
 
     private(set) var host: ChatHost = .off
@@ -472,6 +476,13 @@ struct ChatState: Equatable {
     private var quietWords: String?
     /// The host's words for a request it refused (a delete, a message, a read), shown until she sends, chooses or asks again.
     private var notice: String?
+    /// The words of a job's refusal, which go from the line when the job does.
+    private var jobNotice: String?
+    /// The chats whose day is past: those still to leave the page, with the words that say why, and those that have left.
+    private var dayOver: [String: String] = [:]
+    private var gone: Set<String> = []
+    /// The kind of chat shown where one left.
+    private var anew: ChatTarget?
 
     private var opening: Opening?
     /// What she chose while the host wasn't ready, another chat was opening or a reply was being stopped.
@@ -497,6 +508,12 @@ struct ChatState: Equatable {
     var draft: String { shown.flatMap { drafts[$0]?.text } ?? "" }
     var jobs: [String] { shownID != nil && shownID == openID ? openJobs : [] }
     var waitsForOpen: Bool { opening != nil }
+    /// Whether what was shown left for its day being past, and going on opens a new chat.
+    var startsAnew: Bool {
+        guard case .shut = phase, let anew, shown == anew else { return false }
+        if case .video(let video) = anew { return !entries.contains { $0.video == video && $0.goes } }
+        return true
+    }
     /// The video the chat shown is about, for its title until it is listed.
     var shownVideo: String? {
         switch shown {
@@ -612,6 +629,8 @@ struct ChatState: Equatable {
 
     mutating func took(_ event: ChatEvent) -> [ChatRequest] {
         var out = heard(event)
+        // One whose day is past stays while a reply or a job of its is under way, then leaves.
+        for (id, words) in dayOver where !(id == openID && (answering || !openJobs.isEmpty)) { leave(id, words) }
         if leaving && !answering && opening == nil {
             leaving = false
             if let target = wanted {
@@ -626,17 +645,18 @@ struct ChatState: Equatable {
         switch event {
         case .ready(let chats):
             host = .up
-            entries = chats
+            list(chats)
             let target = wanted ?? shown
             wanted = nil
             return target.map { begin($0) } ?? []
         case .chats(let chats):
-            entries = chats
+            list(chats)
         case .checking(let id, let words):
             guard opening != nil else { break }
             forgetOpen()
             opening?.id = id
             opening?.words = words
+            opening?.named = true
             named(id)
             if shown == .chat(id) { phase = .opening(words) }
         case .opened(let id, let video, let resumed):
@@ -659,9 +679,22 @@ struct ChatState: Equatable {
                 out.append(.read(id))
             }
             return out + next()
-        case .shut(let id, _, let words):
-            // The host names the chat it is opening before it says anything of it.
+        case .shut(let id, let code, let words):
             let wasOpening = opening?.id == id
+            if code == "day-over" {
+                if wasOpening { opening = nil }
+                leave(id, words)
+                if id == openID { forgetOpen() }
+                return [.list] + (wasOpening ? next() : [])
+            }
+            // The host names the chat it is opening before it says anything of it: a shut that comes first is of that chat's own
+            // run that was ending, and the opening goes on.
+            if wasOpening && opening?.named == false {
+                if id == openID { forgetOpen() }
+                giveBack(id)
+                dropCards(id)
+                return [.list]
+            }
             if wasOpening {
                 named(id)
                 opening = nil
@@ -706,7 +739,9 @@ struct ChatState: Equatable {
         case .cardGone(let id, let card):
             dropCards(id) { $0.card == card }
         case .jobs(let id, let jobs):
-            if id == openID { openJobs = jobs }
+            guard id == openID else { break }
+            openJobs = jobs
+            if jobs.isEmpty && notice == jobNotice { notice = nil }
         case .turnEnd(let id, _, let words):
             if id == openID {
                 turnOpen = false
@@ -717,6 +752,7 @@ struct ChatState: Equatable {
             return [.list]
         case .history(let id, let messages, let more):
             reading.remove(id)
+            if gone.contains(id) { break }
             var thread = threads[id] ?? Thread()
             if thread.loaded { break }
             let before = messages.enumerated().map { at, message in
@@ -728,6 +764,7 @@ struct ChatState: Equatable {
             threads[id] = thread
         case .deleted(let id):
             if id == openID { forgetOpen() }
+            dayOver[id] = nil
             entries.removeAll { $0.id == id }
             threads[id] = nil
             drafts[.chat(id)] = nil
@@ -735,8 +772,8 @@ struct ChatState: Equatable {
                 shown = nil
                 phase = .none
             }
-        case .wrong(let asked, let id, _, let words):
-            return refused(asked, id, words)
+        case .wrong(let asked, let id, let code, let words):
+            return refused(asked, id, code, words)
         case .ended(_, let words):
             forgetHost()
             if !quitting { host = .ended(words.isEmpty ? LibraryWords.chatFailed : words) }
@@ -748,6 +785,7 @@ struct ChatState: Equatable {
         guard var thread = threads[id], let at = thread.held.firstIndex(where: { $0.message == message }) else { return [] }
         switch state {
         case "next":
+            thread.held[at].taken = true
             if let item = thread.items.firstIndex(where: { $0.id == message }), case .hers(let words, _) = thread.items[item].kind {
                 thread.items[item].kind = .hers(words, waits: true)
             }
@@ -775,18 +813,35 @@ struct ChatState: Equatable {
     }
 
     /// A request of the app's that the host did not do.
-    private mutating func refused(_ asked: String, _ id: String, _ words: String) -> [ChatRequest] {
+    private mutating func refused(_ asked: String, _ id: String, _ code: String, _ words: String) -> [ChatRequest] {
         switch asked {
         case "open":
             guard let was = opening else { return [] }
             opening = nil
-            if shown == was.target || (was.id != nil && shown == was.id.map(ChatTarget.chat)) {
+            let chosen = shown == was.target || (was.id != nil && shown == was.id.map(ChatTarget.chat))
+            // A job holds the open chat: she is shown that one, where the job is and can be stopped.
+            if code == "job", let open = openID, chosen || wanted != nil {
+                wanted = nil
+                shown = .chat(open)
+                phase = .ready
+                notice = words
+                jobNotice = words
+                return []
+            }
+            if code == "day-over", let chat = was.id {
+                leave(chat, words)
+                return [.list] + next()
+            }
+            if code == "before", let chat = was.id, chosen { return old(chat, nil) }
+            if chosen {
                 phase = .shut(words.isEmpty ? LibraryWords.chatFailed : words)
             }
             return next()
         case "say":
-            giveBack(id)
+            // With no chat open none of hers will be read; any other refusal is of the one message.
+            if code == "not-open" { giveBack(id) } else { giveBackRefused(id) }
             if !words.isEmpty { notice = words }
+            if code == "day-over" { dayOver[id] = words }
         case "read":
             reading.remove(id)
             if threads[id]?.loaded != true {
@@ -816,7 +871,8 @@ struct ChatState: Equatable {
         ask = nil
         notice = nil
         let target = resolved(target)
-        if case .chat(let id) = target, let entry = entry(id), !entry.goes { return old(id, words) }
+        // A held one that does not go on may be of a past day: the host is asked, and nothing of it is read first.
+        if case .chat(let id) = target, let entry = entry(id), !entry.goes, !entry.held { return old(id, words) }
         if case .chat(let id) = target, id == openID, opening == nil {
             add(words, to: target)
             shown = target
@@ -906,13 +962,35 @@ struct ChatState: Equatable {
 
     private func entry(_ id: String) -> ChatEntry? { entries.first { $0.id == id } }
 
+    /// The host's list, without the chats that have left: it names one until it has deleted it.
+    private mutating func list(_ chats: [ChatEntry]) { entries = chats.filter { !gone.contains($0.id) } }
+
+    /// A chat whose day is past leaves the page and the list. What she had in its box waits for the next of its kind, and where
+    /// it was shown the page says why.
+    private mutating func leave(_ id: String, _ words: String) {
+        dayOver[id] = nil
+        guard !gone.contains(id) else { return }
+        let kind = (entry(id)?.video ?? videos[id]).map(ChatTarget.video) ?? .new
+        giveBack(id)
+        gone.insert(id)
+        entries.removeAll { $0.id == id }
+        threads[id] = nil
+        move(.chat(id), to: kind)
+        if wanted == .chat(id) { wanted = nil }
+        guard shown == .chat(id) else { return }
+        shown = kind
+        phase = .shut(words.isEmpty ? LibraryWords.chatFailed : words)
+        anew = kind
+        notice = nil
+    }
+
     /// A video's chat and a new chat as they stand now: the video's newest that goes on, or the open one when it is the video's and
     /// not yet listed; a new chat is the open one while that is about no video and nothing has been sent in it.
     private func resolved(_ target: ChatTarget) -> ChatTarget {
         // The one opening, chosen again.
         if let opening, opening.origin == target, let id = opening.id { return .chat(id) }
         // While another is opening the host is closing the open chat.
-        let openID = opening == nil ? self.openID : nil
+        let openID = opening == nil ? self.openID.flatMap { gone.contains($0) ? nil : $0 } : nil
         switch target {
         case .video(let video):
             if let id = openID, openVideo == video, entry(id) == nil { return .chat(id) }
@@ -963,7 +1041,7 @@ struct ChatState: Equatable {
         }
         let resolved = resolved(target)
         move(target, to: resolved)
-        if case .chat(let id) = resolved, let entry = entry(id), !entry.goes { return old(id, nil) }
+        if case .chat(let id) = resolved, let entry = entry(id), !entry.goes, !entry.held { return old(id, nil) }
         shown = resolved
         if case .chat(let id) = resolved, id == openID, opening == nil {
             phase = .ready
@@ -984,7 +1062,7 @@ struct ChatState: Equatable {
         var id: String?
         if case .chat(let chat) = resolved {
             id = chat
-            if threads[chat]?.loaded != true && !reading.contains(chat) && entry(chat) != nil {
+            if threads[chat]?.loaded != true && !reading.contains(chat) && entry(chat)?.goes == true {
                 reading.insert(chat)
                 threads[chat]?.readFailed = false
                 out.append(.read(chat))
@@ -1040,6 +1118,15 @@ struct ChatState: Equatable {
         thread.items.removeAll { item in held.contains { $0.message == item.id } }
         threads[id] = thread
         drafts[.chat(id), default: Draft()].returned += held
+    }
+
+    /// The message the host refused goes back to its box: the newest it has not said it took. Those before it stay to be read.
+    private mutating func giveBackRefused(_ id: String) {
+        guard var thread = threads[id], let at = thread.held.lastIndex(where: { !$0.taken }) else { return }
+        let held = thread.held.remove(at: at)
+        thread.items.removeAll { $0.id == held.message }
+        threads[id] = thread
+        drafts[.chat(id), default: Draft()].returned.append(held)
     }
 
     private mutating func giveBackAll() {

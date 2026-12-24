@@ -22,7 +22,7 @@ import { check, noChecker } from "./studio-app-check.js";
 
 const FAKE_CHAT = fileURLToPath(new URL("../studio-app/dev/fake-chat.mjs", import.meta.url));
 const APPROVAL = JSON.parse(readFileSync(new URL("./fixtures/library-words.json", import.meta.url), "utf8"));
-const SCENARIOS = ["reply", "format", "card", "cards", "waiting", "quiet", "limit", "job", "testing", "signed-out", "elsewhere", "before", "second"];
+const SCENARIOS = ["reply", "format", "card", "cards", "waiting", "quiet", "limit", "job", "testing", "signed-out", "elsewhere", "before", "second", "day-over", "updating"];
 /** A chat that isn't the open one. */
 const A = "99999999-9999-4999-8999-999999999999";
 const OPEN = { do: "open", video: CHAT_VIDEO };
@@ -82,6 +82,14 @@ async function talk(scenario, requests, linger = 0) {
   let open = null;
   await wait(100);
   for (const request of requests) {
+    // A step that only waits for one of the host's events.
+    if (request.until) {
+      await until(() => lines.find((l) => l.event === request.until), `the ${request.until} line`, 5000).catch((e) => {
+        child.kill("SIGKILL");
+        throw e;
+      });
+      continue;
+    }
     const from = lines.length;
     const line = { chat: 1, ...request };
     // An open that names a video takes no chat's id.
@@ -169,7 +177,8 @@ describe("the stand-in chat host", () => {
       for (const line of lines) assert.deepEqual(keysOf(line), shapeOf(line), `${scenario} ${line.event}`);
       const read = check("chat-lines", [], { input: lines.map((l) => `${JSON.stringify(l)}\n`).join("") });
       assert.deepEqual(read.json.read, lines.map(() => true), scenario);
-      for (const { words } of lines) if (words) assert.ok(APPROVAL.chat.includes(words), words);
+      // busy.js's updating line is approved with the replies, not with the chat's own.
+      for (const { words } of lines) if (words) assert.ok(APPROVAL.chat.includes(words) || APPROVAL.replies.includes(words), words);
       assert.deepEqual([lines.at(-1).event, code], ["ended", 0], scenario);
     }
   });
@@ -194,6 +203,31 @@ describe("the stand-in chat host", () => {
     const blocks = lines.filter((l) => l.event === "text-whole").map((l) => l.block);
     assert.equal(blocks.length, 2);
     assert.equal(new Set(blocks).size, 2, `${blocks}`);
+  });
+
+  it("refuses another chat while a job runs, so that the open one and its job stay", async () => {
+    const { lines } = await talk("job", [OPEN, SAY, { until: "jobs" }, { do: "open", video: "v20261211-1200-c3" }]);
+    const no = lines.find((l) => l.event === "wrong");
+    assert.deepEqual([no?.do, no?.code, no?.words], ["open", "job", APPROVAL.chat.find((w) => w.startsWith("A job is still running"))]);
+    assert.equal(lines.filter((l) => l.event === "opened").length, 1);
+  });
+
+  it("ends a chat whose day is past once its reply is done, and takes it off the list", async () => {
+    const { lines } = await talk("day-over", [OPEN, SAY, { until: "deleted" }, SAY]);
+    const id = lines.find((l) => l.event === "opened").id;
+    const from = lines.findIndex((l) => l.event === "turn-end");
+    assert.deepEqual(lines.slice(from + 1).map((l) => l.event), ["shut", "deleted", "chats", "wrong", "ended"]);
+    assert.deepEqual([lines[from + 1].code, lines.at(-2).code], ["day-over", "not-open"]);
+    assert.equal(lines[from + 3].chats.some((chat) => chat.id === id), false);
+    assert.ok(lines.some((l) => l.event === "chats" && l.chats.some((chat) => chat.id === id && chat.held)));
+  });
+
+  it("refuses a message while Studio is being updated, the chat staying open", async () => {
+    const { lines } = await talk("updating", [OPEN, SAY, { do: "read" }]);
+    const no = lines.find((l) => l.event === "wrong");
+    assert.deepEqual([no.do, no.code], ["say", "updating"]);
+    assert.ok(no.words.includes("being updated"), no.words);
+    assert.ok(lines.some((l) => l.event === "history"));
   });
 
   it("ends at once when its stdin closes, an opening that stays under way among what ends", async () => {

@@ -616,12 +616,12 @@ private struct ChatFoot: View {
         }
     }
 
-    /// Open again for a chat that was shut; Try again for a host that ended.
+    /// Open again for a chat that was shut, New chat where one left for its day being past; Try again for a host that ended.
     @ViewBuilder private var again: some View {
         if case .ended = chat.state.host {
             small(LibraryWords.tryAgain) { chat.tryAgain() }
         } else if case .shut = chat.state.phase {
-            small(LibraryWords.openAgain) { chat.openAgain() }
+            small(chat.state.startsAnew ? LibraryWords.newChat : LibraryWords.openAgain) { chat.openAgain() }
         }
     }
 
