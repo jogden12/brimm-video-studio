@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CHAT_SHIPPED, MOVE_MS, MOVE_WORDS, isOldChat, moveFile, noteChatFailed, noteGoodChat, oldChat } from "../chat-move.js";
+import { CHAT_SHIPPED, MOVE_MS, MOVE_WORDS, isOldChat, moveFile, noteChatFailed, noteFailedReply, noteGoodChat, oldChat } from "../chat-move.js";
 import { editMain } from "../edit.js";
 import { folderCheck } from "../health.js";
 import { dropFolderOf, readSettings, settingsMain, writeSettings } from "../settings.js";
@@ -73,14 +73,39 @@ describe("the two weeks after the app chat's first good reply", () => {
     assert.equal(readFileSync(moveFile(home), "utf8"), failed);
   }));
 
-  it("notes no failure before there is a date, and neither note ever throws", withHome((home) => {
+  it("keeps a failure that comes before the first good reply, and says nothing of Studio's chat while it stands", withHome((home, at) => {
     noteChatFailed(home, T0);
-    assert.throws(() => statSync(moveFile(home)), { code: "ENOENT" });
+    assert.deepEqual(JSON.parse(readFileSync(moveFile(home), "utf8")), { version: 1, began: null, failed: new Date(T0).toISOString() });
+    assert.deepEqual(at(0), { over: false, line: "" });
+    assert.deepEqual(at(99), { over: false, line: "" });
+    noteGoodChat(home, T0 + 3 * DAY);
+    assert.deepEqual(JSON.parse(readFileSync(moveFile(home), "utf8")), { version: 1, began: new Date(T0 + 3 * DAY).toISOString(), failed: null });
+    assert.match(at(3).line, /This chat works until/);
+    assert.equal(at(16).over, false);
+    assert.equal(at(17).over, true);
+  }));
+
+  it("counts a reply that could not be finished only when the one before it ended so too", withHome((home, at) => {
+    assert.equal(noteFailedReply(home), false, "the first");
+    assert.deepEqual(at(0), { over: false, line: MOVE_WORDS.soon }, "one alone changes nothing she is told");
+    assert.equal(noteFailedReply(home), true, "the second in a row");
+    assert.equal(noteFailedReply(home), true, "and the third");
+    noteGoodChat(home, T0);
+    assert.deepEqual(JSON.parse(readFileSync(moveFile(home), "utf8")), { version: 1, began: new Date(T0).toISOString(), failed: null });
+    assert.equal(noteFailedReply(home), false, "a good reply between");
+    noteChatFailed(home, T0 + DAY);
+    assert.equal(noteFailedReply(home), true, "a failure of another kind between is no good reply");
+    assert.equal(at(99).over, false);
+  }));
+
+  it("never throws where nothing can be written", withHome((home, at) => {
     // A folder where the file goes: nothing can be written there.
     mkdirSync(moveFile(home), { recursive: true });
     noteGoodChat(home, T0);
     noteChatFailed(home, T0);
-    assert.equal(oldChat(home, { ...ON, now: T0 + 99 * DAY }).over, false);
+    assert.equal(noteFailedReply(home), false);
+    assert.equal(noteFailedReply(home), false);
+    assert.equal(at(99).over, false);
   }));
 
   for (const text of ["", "{", '{"version":2}', '{"version":1,"began":"soon","failed":null}', "[]", "x".repeat(2000)]) {

@@ -35,6 +35,8 @@ final class ChatModel: ObservableObject {
 
     /// Called when the last host has ended, for a quit that waits.
     var onEnded: (() -> Void)?
+    /// Called when the app itself had to say the chat couldn't start, for the failure to be noted.
+    var onFailed: (() -> Void)?
 
     private var client: ChatClient?
     /// Hosts that were closed and have not ended. Each is kept until its end, since its callbacks hold it weakly.
@@ -232,11 +234,13 @@ final class ChatModel: ObservableObject {
     private func act(_ change: (inout ChatState) -> [ChatRequest]) {
         var next = state
         let requests = change(&next)
+        let failed = next.failures > state.failures
         publish(next)
         for request in requests {
             if let line = request.line { client?.send(line) }
         }
         watch()
+        if failed { onFailed?() }
     }
 
     private func publish(_ next: ChatState) {

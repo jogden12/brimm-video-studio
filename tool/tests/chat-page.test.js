@@ -185,7 +185,7 @@ describe("the words", () => {
     for (const [key, words] of Object.entries(PAGE_WORDS)) {
       assert.equal(APPROVAL.move[key], words, key);
     }
-    assert.deepEqual(Object.keys(PAGE_WORDS), ["guideOpen", "boardOpen", "styleNew", "styleNow", "pageFault"]);
+    assert.deepEqual(Object.keys(PAGE_WORDS), ["guideOpen", "boardOpen", "styleNew", "styleNow", "pageFault", "stylePageFault"]);
   });
 });
 

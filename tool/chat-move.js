@@ -22,7 +22,8 @@ export const MOVE_WORDS = Object.freeze({
   wayBack: "Until it works, use your Studio chat in the Claude app."
 });
 
-/** The two dates, beside settings.json: {"version":1,"began":"<ISO>","failed":"<ISO>" or null}. */
+/** The two dates, beside settings.json: {"version":1,"began":"<ISO>" or null,"failed":"<ISO>" or null}, with "missed":true while the
+    last reply that counts was one that could not be finished. The app writes it too, when the chat cannot start (Chat.swift). */
 export const moveFile = (home) => join(home, "Library", "Application Support", "BRIMM Video", "chat-move.json");
 
 const MOST = 1024;
@@ -31,7 +32,8 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const isDate = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
 
 /** The record in the plain file at moveFile(home), read with no link followed and no pipe waited on; null for no file, one that is too
-    big, or one that does not read as a record. */
+    big, or one that does not read as a record. `began` is null while a failure or a reply that could not be finished came before the
+    first good reply; `missed` says the last reply that counts was one that could not be finished. */
 function readMove(home) {
   let fd;
   try {
@@ -42,8 +44,9 @@ function readMove(home) {
     const read = readSync(fd, bytes, 0, MOST + 1, 0);
     if (read > MOST) return null;
     const record = JSON.parse(bytes.toString("utf8", 0, read));
-    if (!record || record.version !== 1 || !isDate(record.began) || (record.failed !== null && !isDate(record.failed))) return null;
-    return { began: record.began, failed: record.failed };
+    const dateOrNone = (value) => value === null || isDate(value);
+    if (!record || record.version !== 1 || !dateOrNone(record.began) || !dateOrNone(record.failed)) return null;
+    return { began: record.began, failed: record.failed, missed: record.missed === true };
   } catch (e) {
     return null;
   } finally {
@@ -52,34 +55,48 @@ function readMove(home) {
 }
 
 /** Writes the record whole under another name, then renames it over the file, which replaces a link rather than what it leads to. A
-    record that cannot be written is left unwritten: the old chat then stays as it is. */
-function writeMove(home, { began, failed }) {
+    record that cannot be written is left unwritten, and false is given: the old chat then stays as it is. */
+function writeMove(home, { began, failed, missed }) {
   const file = moveFile(home);
   const temp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(temp, `${JSON.stringify({ version: 1, began, failed })}\n`, { mode: 0o600, flag: "wx" });
+    writeFileSync(temp, `${JSON.stringify({ version: 1, began, failed, ...(missed ? { missed: true } : {}) })}\n`, { mode: 0o600, flag: "wx" });
     renameSync(temp, file);
+    return true;
   } catch (e) {
     try {
       rmSync(temp, { force: true });
     } catch (e2) {
       // A temp file that cannot be taken away is left.
     }
+    return false;
   }
 }
 
-/** The app chat answered well: the date the two weeks count from is written when there is none, and a failure is cleared. */
+/** The app chat answered well: the date the two weeks count from is written when there is none, a failure is cleared, and so is a
+    reply that could not be finished. */
 export function noteGoodChat(home, now) {
   const record = readMove(home);
-  if (!record) writeMove(home, { began: new Date(now).toISOString(), failed: null });
-  else if (record.failed !== null) writeMove(home, { began: record.began, failed: null });
+  if (record && record.began !== null && record.failed === null && !record.missed) return;
+  writeMove(home, { began: record?.began ?? new Date(now).toISOString(), failed: null });
 }
 
-/** The app chat could not answer: nothing ends while this stands. Before the first good reply there is nothing to hold. */
+/** The app chat could not answer: nothing ends while this stands, and before the first good reply she is told nothing of Studio's
+    chat. The first failure's date is kept. */
 export function noteChatFailed(home, now) {
   const record = readMove(home);
-  if (record && record.failed === null) writeMove(home, { began: record.began, failed: new Date(now).toISOString() });
+  if (record && record.failed !== null) return;
+  writeMove(home, { began: record?.began ?? null, failed: new Date(now).toISOString(), missed: record?.missed });
+}
+
+/** A reply of the app chat could not be finished. One alone may be the network; this gives whether it is the second or later with no
+    good reply between, which counts as a failure of the chat (the caller notes it). */
+export function noteFailedReply(home) {
+  const record = readMove(home);
+  if (record?.missed) return true;
+  writeMove(home, { began: record?.began ?? null, failed: record?.failed ?? null, missed: true });
+  return false;
 }
 
 /** How the chat in the Claude app stands on this Mac: { over, line }. `over` needs an installed app that shows her chat, a date at least MOVE_MS past, no
@@ -89,7 +106,7 @@ export function oldChat(home, { installed, keep, now, shipped = CHAT_SHIPPED }) 
   if (!shipped || !installed || keep) return { over: false, line: "" };
   const record = readMove(home);
   if (record && record.failed !== null) return { over: false, line: "" };
-  const age = record ? now - Date.parse(record.began) : -1;
+  const age = record && record.began !== null ? now - Date.parse(record.began) : -1;
   if (age < 0) return { over: false, line: MOVE_WORDS.soon };
   if (age >= MOVE_MS) return { over: true, line: "" };
   const last = new Date(Date.parse(record.began) + MOVE_MS);

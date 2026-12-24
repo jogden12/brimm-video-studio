@@ -1792,6 +1792,25 @@ func checkChatOffered(_ args: [String]) -> Never {
     emit(["offered": chatOffered(shipped: trueOrFalse(words[0]), fake: trueOrFalse(words[1])), "shipped": chatShipped])
 }
 
+/// chat-failed <home> <now in ms>: the failure noted in that home, as the app notes a chat that couldn't start.
+func checkChatFailed(_ args: [String]) -> Never {
+    let words = exactly(2, args, "chat-failed")
+    guard let now = Double(words[1]) else { fail("chat-failed takes a home and a time in milliseconds.") }
+    emit(["noted": noteChatStartFailed(home: words[0], now: Date(timeIntervalSince1970: now / 1000))])
+}
+
+/// chat-failed-command <app> <dev|laptop> <checkout|none>: the host's command when it is run only to note a failure.
+func checkChatFailedCommand(_ args: [String]) -> Never {
+    let words = exactly(3, args, "chat-failed-command")
+    emit(commandValue(chatFailedCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2])))
+}
+
+/// page-kind <kind>: the margin beside a page of that kind, and what is said of one that couldn't be shown.
+func checkPageKind(_ args: [String]) -> Never {
+    let words = exactly(1, args, "page-kind")
+    emit(["margin": pageMargin(kind: words[0]), "fault": pageFaultLine(kind: words[0])])
+}
+
 func checkChatCommand(_ args: [String]) -> Never {
     let words = exactly(3, args, "chat-command")
     emit(commandValue(chatCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2])))
@@ -1882,7 +1901,7 @@ func chatStateValue(_ state: ChatState) -> [String: Any] {
         case .note(let words): return ["note", words]
         }
     }
-    return ["host": host, "hostGone": state.hostGone, "entries": state.entries.map(\.id), "shown": state.shown.map(chatTargetValue) ?? null,
+    return ["host": host, "hostGone": state.hostGone, "failures": state.failures, "entries": state.entries.map(\.id), "shown": state.shown.map(chatTargetValue) ?? null,
             "phase": phase, "ask": ask, "jobs": state.jobs, "quitting": state.quitting, "items": items, "itemIds": state.items.map(\.id),
             "older": state.older, "draft": state.draft, "line": state.line as Any? ?? null, "working": state.working,
             "boxOpen": state.boxOpen, "canSend": state.canSend, "canStop": state.canStop, "canDelete": state.canDelete,
@@ -2141,6 +2160,9 @@ case "trash-request": checkTrashRequest(rest)
 case "wrap": checkWrap(rest)
 case "chat-offered": checkChatOffered(rest)
 case "chat-command": checkChatCommand(rest)
+case "chat-failed": checkChatFailed(rest)
+case "chat-failed-command": checkChatFailedCommand(rest)
+case "page-kind": checkPageKind(rest)
 case "chat-lines": checkChatLines(rest)
 case "chat-titles": checkChatTitles(rest)
 case "chat-card": checkChatCard(rest)

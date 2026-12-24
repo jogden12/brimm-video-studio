@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { updatingWhy } from "./busy.js";
 import { chainUp, processTable, readProcesses } from "./chain.js";
 import { CHAT_LIMITS, endLeft, startClaude } from "./chat-claude.js";
-import { CHAT_SHIPPED, MOVE_WORDS, noteChatFailed, noteGoodChat, oldChat } from "./chat-move.js";
+import { CHAT_SHIPPED, MOVE_WORDS, noteChatFailed, noteFailedReply, noteGoodChat, oldChat } from "./chat-move.js";
 import { CHAT_PATH, buildFault, buildId, chatArgs, chatEnv, chatSettings, skillFault, writeSkill } from "./chat-lock.js";
 import { clearChatRun, readChatRun, sameProcess, writeChatRun } from "./chat-run.js";
 import { lastTried, noteTried, selfTest } from "./chat-selftest.js";
@@ -506,9 +506,13 @@ class Host {
         noteGoodChat(this.home, this.now());
         this.syncOld();
       } else if (facts.code === "signed-out") this.failed();
+      // Two replies in a row that could not be finished are a failure too: one alone may be the network.
+      const again = facts.code === "failed" && noteFailedReply(this.home);
+      if (again) this.failed();
       const words = facts.code === "done" ? ""
         : facts.code === "limit" ? (facts.resetsAt ? CHAT_WORDS.limitAt.replace("<time>", timeWords(facts.resetsAt, this.now())) : CHAT_WORDS.limit)
           : facts.code === "signed-out" ? `${CHAT_WORDS.signedOut} ${MOVE_WORDS.wayBack}`
+          : again ? `${CHAT_WORDS.failed} ${MOVE_WORDS.wayBack}`
             : CHAT_WORDS[{ stopped: "stopped", offline: "offline" }[facts.code] ?? "failed"];
       this.log(`turn-end-${facts.code}`, { chat: id });
       this.say("turn-end", { id, code: facts.code, words });
@@ -823,7 +827,9 @@ function queueOf(reader, closing) {
     `home` is Studio's (home.js studioHome of `env` when not given). `deps` are a test's stand-ins for this Mac: first, brew (where
     Claude Code is looked for), ps, pid, startOf, kill, run (a short program), spawn, tmp, uid, checkout, limits, now and signals. */
 export async function chatMain(argv, { home, env = process.env, stdin = process.stdin, stdout = process.stdout, deps = {} } = {}) {
-  if (argv.length) return 2;
+  // `--failed` is the app's, when this host could not start: it notes the failure, puts her folder's skill as it now is, and ends.
+  const failedOnly = argv.length === 1 && argv[0] === "--failed";
+  if (argv.length && !failedOnly) return 2;
   if (claudeOrUntold(env, deps)) return 2;
   if (home === undefined && homeRefusal(env)) return 2;
   const at = home === undefined ? studioHome(env) : home;
@@ -831,6 +837,10 @@ export async function chatMain(argv, { home, env = process.env, stdin = process.
 
   if (typeof stdout.on === "function") stdout.on("error", () => {});
   const host = new Host({ home: at, env, stdout, deps });
+  if (failedOnly) {
+    host.failed();
+    return 0;
+  }
   const signals = deps.signals ?? process;
   let stopNow;
   const stopped = new Promise((done) => (stopNow = done));
@@ -920,7 +930,9 @@ export async function chatMain(argv, { home, env = process.env, stdin = process.
     }
   }
   host.log(`ended-${code}`);
-  host.say("ended", { code, words: code === "asked" ? "" : CHAT_WORDS[code === "second" ? "second" : "shut"] });
+  // A fault is a failure of the app chat, noted before it is said; its note is a file of its own, whatever else is damaged.
+  if (code === "fault") host.failed();
+  host.say("ended", { code, words: code === "asked" ? "" : code === "fault" ? `${CHAT_WORDS.shut} ${MOVE_WORDS.wayBack}` : CHAT_WORDS[code === "second" ? "second" : "shut"] });
   signals.off("SIGTERM", onSignal);
   signals.off("SIGINT", onSignal);
   faults.off("uncaughtException", onFault);

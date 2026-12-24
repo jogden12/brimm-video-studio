@@ -1078,6 +1078,14 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    /// The chat couldn't start, or ended with nothing said (Chat.swift noteChatStartFailed): the failure is noted, and her folder's
+    /// skill is put back by the host's own script, off the main queue. A practice run notes nothing.
+    private func noteChatFailure() {
+        guard !fake, noteChatStartFailed(home: home, now: Date()), let command = chatFailedCommand(app: app, dev: onDevMac, checkout: checkout) else { return }
+        let environment = childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app)
+        DispatchQueue.global(qos: .utility).async { _ = runToEnd(command, environment: environment, limit: 30) }
+    }
+
     /// The library's half-second tick: a look when the clock says one is due, only on the library and never once the app is quitting.
     /// The 60 s look waits while the window cannot be seen; a look asked for, by FSEvents or the app coming to the front, does not. Then
     /// the open place's listing, when one is due (LibraryPlaces).
@@ -1088,6 +1096,7 @@ final class AppModel: ObservableObject {
         // The chat's host starts when the library is first shown, on the Mac Studio once its checkout is known, and once only. A
         // stand-in build starts its own stand-in wherever it is, never a checkout's host.
         if chatOn, let command = chatCommand(app: app, dev: onDevMac && !fake, checkout: checkout) {
+            chat.onFailed = { [weak self] in self?.noteChatFailure() }
             chat.begin(command: command, environment: childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app))
         }
         if refresh.due(now: clock, visible: libraryVisible) { libraryLook() }

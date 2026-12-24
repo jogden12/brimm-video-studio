@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
+import { PAGE_WORDS } from "../chat-page.js";
 import { check, checkerPath, noChecker } from "./studio-app-check.js";
 
 const SOURCES = new URL("../studio-app/Sources/", import.meta.url);
@@ -179,6 +180,24 @@ describe("the page beside the chat: a hostile page", { skip: noChecker }, () => 
   });
 });
 
+describe("what the pane says and leaves at its sides, by the page's kind", { skip: noChecker }, () => {
+  it("gives the guide, written for paper, the title's margin, and none to the pages that have their own", () => {
+    assert.deepEqual(["guide", "storyboard", "style-board"].map((kind) => ask("page-kind", [kind]).margin), [20, 0, 0]);
+  });
+
+  it("names a next step her skill has for a page that couldn't be shown", () => {
+    assert.deepEqual(["guide", "storyboard", "style-board"].map((kind) => ask("page-kind", [kind]).fault), [PAGE_WORDS.pageFault, PAGE_WORDS.pageFault, PAGE_WORDS.stylePageFault]);
+    assert.match(PAGE_WORDS.stylePageFault, /"show my style"/);
+    assert.match(readFileSync(new URL("../studio/SKILL.md", import.meta.url), "utf8"), /"Show my style"[^\n]*`reelkit style show`/);
+  });
+
+  it("is what the pane draws", () => {
+    const pane = codeOf(source("PagePane.swift"));
+    assert.ok(pane.includes("pageFaultLine(kind: page.kind)"));
+    assert.ok(pane.includes(".padding(.horizontal, CGFloat(pageMargin(kind: page.kind)))"));
+  });
+});
+
 describe("the page beside the chat: the source", () => {
   it("reaches no network and runs no script of its own, and only two files make a web view's setup", () => {
     for (const name of ["PageView.swift", "PageRule.swift", "PagePane.swift"]) {
@@ -191,6 +210,6 @@ describe("the page beside the chat: the source", () => {
       assert.ok(view.includes(want), want);
     }
     assert.equal((view.match(/WKWebView\(|PageWebView\(/g) ?? []).length, 1, "a view is made in one place");
-    assert.match(codeOf(source("PagePane.swift")), /pageFault/);
+    assert.match(codeOf(source("PagePane.swift")), /pageFaultLine/);
   });
 });

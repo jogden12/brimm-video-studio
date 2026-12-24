@@ -39,7 +39,7 @@ struct PagePane: View {
             }
             .padding(20)
             if fault.on {
-                Text(verbatim: LibraryWords.pageFault)
+                Text(verbatim: pageFaultLine(kind: page.kind))
                     .font(LibraryFont.ui)
                     .foregroundColor(Brand.muted)
                     .textSelection(.enabled)
@@ -54,6 +54,9 @@ struct PagePane: View {
                         chat.pageShown(at: page.at, shown: shown)
                     }
                 }
+                // The margin has the guide's own cream ground, in light and dark, as the guide has no other.
+                .padding(.horizontal, CGFloat(pageMargin(kind: page.kind)))
+                .background(pageMargin(kind: page.kind) > 0 ? Color(nsColor: Brand.cream) : Color.clear)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

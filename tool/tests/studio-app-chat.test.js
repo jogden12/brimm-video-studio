@@ -3,11 +3,12 @@
 // ChatClient.swift are asked through studio-check; what studio-check cannot compile (the model and the views) is read as text.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHAT_WORDS } from "../chat-host.js";
+import { MOVE_WORDS, moveFile, noteFailedReply, noteGoodChat, oldChat } from "../chat-move.js";
 import { CHAT_ID, CHAT_VIDEO, EVENTS } from "./chat-events.js";
 import { PAGE_WORDS } from "../chat-page.js";
 import { check, noChecker } from "./studio-app-check.js";
@@ -53,6 +54,116 @@ describe("whether the app has a chat, and how its host runs", { skip: noChecker 
     assert.deepEqual(ask("chat-command", [APP, "laptop", CHECKOUT]), { program: NODE, arguments: [`${OWN}/chat-host.js`] });
     assert.deepEqual(ask("chat-command", [APP, "dev", CHECKOUT]), { program: NODE, arguments: [`${CHECKOUT}/tool/chat-host.js`] });
     assert.equal(ask("chat-command", [APP, "dev", "none"]), null);
+  });
+});
+
+describe("a chat that couldn't start is noted by the app", { skip: noChecker }, () => {
+  const T0 = Date.parse("2026-12-28T15:00:00.000Z");
+  const failures = (...steps) => ask("chat-run", [], JSON.stringify([["started"], ...steps.flatMap((s) => (typeof s[0] === "string" ? [s] : s))])).state.failures;
+  const told = (code, words) => ["took", { chat: 1, event: "ended", code, words }];
+
+  it("counts a host that ends before it is ready, never starts, never comes or dies with nothing said", () => {
+    assert.equal(failures(["hostEnded", 1]), 1);
+    assert.equal(failures(["hostEnded", -1]), 1);
+    assert.equal(failures(["gaveUp"]), 1);
+    assert.equal(failures(["took", { chat: 1, event: "ready", chats: [] }], ["hostEnded", 9]), 1);
+  });
+
+  it("counts no quit she asked for, and none whose end the host said itself", () => {
+    assert.equal(failures(["quitting"], ["hostEnded", 1]), 0);
+    assert.equal(failures(["quitting"], ["gaveUp"]), 0);
+    assert.equal(failures(["quitting"], told("asked", ""), ["hostEnded", 0]), 0);
+    assert.equal(failures(told("second", CHAT_WORDS.second), ["hostEnded", 0]), 0);
+    // The host noted its own fault (chat-host.js).
+    assert.equal(failures(told("fault", CHAT_WORDS.shut), ["hostEnded", 0]), 0);
+  });
+
+  const withHome = (run) => () => {
+    const home = mkdtempSync(join(tmpdir(), "brimm-chat-failed-"));
+    try {
+      run(home, (now = T0) => ask("chat-failed", [home, String(now)]).noted);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  };
+  const record = (home) => JSON.parse(readFileSync(moveFile(home), "utf8"));
+  const put = (home, text) => {
+    mkdirSync(dirname(moveFile(home)), { recursive: true });
+    writeFileSync(moveFile(home), text);
+  };
+  const on = (home, days) => oldChat(home, { installed: true, keep: false, shipped: true, now: T0 + days * 86400000 });
+
+  it("writes the failure where chat-move.js reads it, for this Mac user alone, and leaves the settings be", withHome((home, note) => {
+    const settings = join(dirname(moveFile(home)), "settings.json");
+    mkdirSync(dirname(settings), { recursive: true });
+    writeFileSync(settings, '{"machine":"Made-up"}\n');
+    assert.equal(note(), true);
+    assert.deepEqual(record(home), { version: 1, began: null, failed: new Date(T0).toISOString() });
+    assert.equal(statSync(moveFile(home)).mode & 0o777, 0o600);
+    assert.deepEqual(on(home, 99), { over: false, line: "" });
+    assert.equal(readFileSync(settings, "utf8"), '{"machine":"Made-up"}\n');
+    assert.deepEqual(readdirSync(dirname(settings)).sort(), ["chat-move.json", "settings.json"]);
+    noteGoodChat(home, T0 + 86400000);
+    assert.equal(on(home, 15).over, true);
+  }));
+
+  it("keeps the date the two weeks count from, a reply not finished, and the first failure's date", withHome((home, note) => {
+    noteGoodChat(home, T0 - 20 * 86400000);
+    noteFailedReply(home);
+    const began = record(home).began;
+    assert.equal(on(home, 0).over, true);
+    assert.equal(note(), true);
+    assert.deepEqual(record(home), { version: 1, began, failed: new Date(T0).toISOString(), missed: true });
+    assert.equal(on(home, 0).over, false);
+    const held = [readFileSync(moveFile(home), "utf8"), statSync(moveFile(home)).ino];
+    assert.equal(note(T0 + 86400000), true);
+    assert.deepEqual([readFileSync(moveFile(home), "utf8"), statSync(moveFile(home)).ino], held);
+  }));
+
+  it("writes over one that doesn't read, never through a link, and never throws", withHome((home, note) => {
+    put(home, "{");
+    assert.equal(note(), true);
+    assert.equal(record(home).failed, new Date(T0).toISOString());
+    rmSync(moveFile(home));
+    const target = join(home, "elsewhere.json");
+    writeFileSync(target, "made-up\n");
+    symlinkSync(target, moveFile(home));
+    assert.equal(note(), true);
+    assert.equal(readFileSync(target, "utf8"), "made-up\n");
+    assert.equal(lstatSync(moveFile(home)).isSymbolicLink(), false);
+    rmSync(moveFile(home));
+    mkdirSync(moveFile(home));
+    assert.equal(note(), false);
+    assert.deepEqual(readdirSync(dirname(moveFile(home))), ["chat-move.json"], "no file left beside it");
+  }));
+
+  it("notes nothing while an update is replacing the app, and does once its marker has lapsed", withHome((home, note) => {
+    const marker = join(dirname(moveFile(home)), "updating.json");
+    mkdirSync(dirname(marker), { recursive: true });
+    writeFileSync(marker, "{}");
+    utimesSync(marker, new Date(T0 - 30000), new Date(T0 - 30000));
+    assert.equal(note(), false);
+    assert.equal(existsSync(moveFile(home)), false);
+    utimesSync(marker, new Date(T0 - 600000), new Date(T0 - 600000));
+    assert.equal(note(), true);
+  }));
+
+  it("then has her folder's skill put back by the host's own script, run for that alone", () => {
+    assert.deepEqual(ask("chat-failed-command", [APP, "laptop", "none"]), { program: NODE, arguments: [`${OWN}/chat-host.js`, "--failed"] });
+    assert.deepEqual(ask("chat-failed-command", [APP, "dev", CHECKOUT]), { program: NODE, arguments: [`${CHECKOUT}/tool/chat-host.js`, "--failed"] });
+    assert.equal(ask("chat-failed-command", [APP, "dev", "none"]), null);
+  });
+
+  it("is wired in the app: the model says so, and a practice run notes nothing", () => {
+    assert.match(member(code("ChatModel.swift"), "    private func act("), /failures > [^\n]*\n?[\s\S]*onFailed\?\(\)/);
+    const app = code("AppModel.swift");
+    assert.match(app, /chat\.onFailed = /);
+    assert.match(member(app, "    private func noteChatFailure("), /!fake, noteChatStartFailed\(home: home, now: Date\(\)\)[\s\S]*chatFailedCommand\(/);
+  });
+
+  it("says the way back in its line, as the old chat will be open", () => {
+    assert.ok(APPROVAL.window.includes(`Chat couldn't start. Ask Jason. ${MOVE_WORDS.wayBack}`));
+    assert.ok(source("Library.swift").includes(`static let chatFailed = "Chat couldn't start. Ask Jason. ${MOVE_WORDS.wayBack}"`));
   });
 });
 
@@ -115,6 +226,7 @@ describe("the words the host and the window both say", () => {
       assert.ok(APPROVAL.window.includes(CHAT_WORDS[key]), key);
     }
     assert.ok(library.includes(`static let pageFault = ${JSON.stringify(PAGE_WORDS.pageFault)}`), "the page's words");
+    assert.ok(library.includes(`static let stylePageFault = ${JSON.stringify(PAGE_WORDS.stylePageFault)}`), "the style board's words");
     assert.ok(library.includes(`static let close = ${JSON.stringify(APPROVAL.move.close)}`), "Close");
   });
 });

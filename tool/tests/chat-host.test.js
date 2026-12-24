@@ -22,7 +22,7 @@ import { runShort } from "../claude-at.js";
 import { markChat } from "../held.js";
 import { editMain } from "../edit.js";
 import { settingsFile, writeSettings } from "../settings.js";
-import { writeStudio } from "../studio.js";
+import { writeHerSkill, writeStudio } from "../studio.js";
 import { SHORT, running, standIn, until } from "./chat-world.js";
 
 const START = "Mon Oct 26 09:00:00 2026";
@@ -746,7 +746,8 @@ describe("a line, or a throw, no one foresaw", () => {
       await h.next("turn");
       faults.emit(thrown, new Error("ZZSECRETZZ"));
       assert.equal(await h.exit, 0);
-      assert.deepEqual(h.events.at(-1), { chat: 1, event: "ended", code: "fault", words: CHAT_WORDS.shut });
+      assert.deepEqual(h.events.at(-1), { chat: 1, event: "ended", code: "fault", words: shutWords("fault", CHAT_WORDS.shut) });
+      assert.notEqual(failedIn(w.home), null, "a fault is noted");
       assert.equal(w.alive(), false);
       assert.deepEqual(w.folders(), []);
       const log = readFileSync(chatLogFile(w.home), "utf8");
@@ -974,6 +975,7 @@ describe("deleting, holding and ending", () => {
     const second = w.host({ raw: true });
     assert.equal(await second.exit, 0);
     assert.deepEqual(second.events, [{ chat: 1, event: "ended", code: "second", words: CHAT_WORDS.second }]);
+    assert.equal(existsSync(moveFile(w.home)), false, "another copy's chat is no failure");
     first.send({ do: "list" });
     await first.next("chats");
   });
@@ -1051,8 +1053,9 @@ describe("deleting, holding and ending", () => {
     const h = w.host({ raw: true, deps: { kill: (pid, signal) => signals.push(signal), limits: { ...SHORT, endInt: 100, endTerm: 100, endKill: 100, other: 800 } } });
     // The first line is looked at, so that a host that went on to be ready fails here rather than being waited for.
     await until(() => h.events.length, "a line");
-    assert.deepEqual(h.events[0], { chat: 1, event: "ended", code: "fault", words: CHAT_WORDS.shut });
+    assert.deepEqual(h.events[0], { chat: 1, event: "ended", code: "fault", words: shutWords("fault", CHAT_WORDS.shut) });
     assert.equal(await h.exit, 0);
+    assert.notEqual(failedIn(w.home), null, "a fault is noted");
     assert.equal(h.events.length, 1);
     assert.deepEqual(signals, ["SIGINT", "SIGTERM", "SIGKILL"]);
     assert.equal(readFileSync(chatRunFile(w.home), "utf8"), record);
@@ -1066,7 +1069,8 @@ describe("deleting, holding and ending", () => {
       spoil(w);
       const h = w.host({ raw: true });
       assert.equal(await h.exit, 0);
-      assert.deepEqual(h.events, [{ chat: 1, event: "ended", code: "fault", words: CHAT_WORDS.shut }]);
+      assert.deepEqual(h.events, [{ chat: 1, event: "ended", code: "fault", words: shutWords("fault", CHAT_WORDS.shut) }]);
+      assert.notEqual(failedIn(w.home), null, "a fault is noted, whatever file is damaged");
       assert.equal(readFileSync(what === "chats file" ? chatsFile(w.home) : chatRunFile(w.home), "utf8"), "no");
     });
   }
@@ -1276,7 +1280,9 @@ describe("the move: the date, the failure and her folder's skill", () => {
         h.send({ do: "stop", id });
       }
       assert.equal((await h.next("turn-end")).code, code);
-      assert.equal(existsSync(moveFile(w.home)), code === "done", code);
+      // A reply that could not be finished is kept as that alone: no date, and no failure.
+      const kept = existsSync(moveFile(w.home)) ? JSON.parse(readFileSync(moveFile(w.home), "utf8")) : { began: null, failed: null };
+      assert.deepEqual([kept.began !== null, kept.failed], [code === "done", null], code);
       if (code === "done") break;
     }
     const held = readFileSync(moveFile(w.home), "utf8");
@@ -1286,6 +1292,94 @@ describe("the move: the date, the failure and her folder's skill", () => {
     assert.equal((await h.next("turn-end")).code, "done");
     assert.equal(readFileSync(moveFile(w.home), "utf8"), held);
     assert.equal(w.skill(), w.today);
+  });
+
+  it("counts two replies in a row that could not be finished as a failure, and says the way back from the second", async (t) => {
+    const failed = ending({});
+    const limited = [{ line: { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1798488000 } } }, { result: { is_error: true, terminal_reason: "api_error", api_error_status: 429 } }];
+    const w = moving(t, { turns: [failed, [{ say: ["done"] }], failed, ending({ api_error: "connection_failed" }), limited, [{ wait: 20000 }], failed, failed] });
+    noteGoodChat(w.home, w.clock);
+    w.pass(20);
+    w.passed();
+    const h = w.host();
+    await h.ready;
+    assert.equal(w.skill(), short);
+    const { id } = await h.open();
+    const turn = async (code) => {
+      h.say(id);
+      if (code === "stopped") {
+        await h.next("turn");
+        h.send({ do: "stop", id });
+      }
+      const end = await h.next("turn-end");
+      assert.equal(end.code, code);
+      return end.words;
+    };
+    const both = `${CHAT_WORDS.failed} ${MOVE_WORDS.wayBack}`;
+    assert.equal(await turn("failed"), CHAT_WORDS.failed, "one alone is as before");
+    assert.equal(failedIn(w.home), null);
+    await turn("done");
+    assert.equal(await turn("failed"), CHAT_WORDS.failed, "a good reply between");
+    assert.equal(failedIn(w.home), null);
+    // No internet, her plan's limit and her Stop neither count nor break the row.
+    await turn("offline");
+    await turn("limit");
+    await turn("stopped");
+    assert.equal(failedIn(w.home), null);
+    assert.equal(w.skill(), short);
+    assert.equal(await turn("failed"), both, "the second in a row");
+    assert.notEqual(failedIn(w.home), null);
+    assert.equal(w.skill(), w.today, "the old chat's skill is today's again before the words are said");
+    assert.equal(await turn("failed"), both, "and each after it");
+  });
+
+  it("counts the two failed replies across a restart of the chat", async (t) => {
+    const w = moving(t, { turns: [ending({}), ending({})] });
+    w.passed();
+    let h = w.host();
+    await h.ready;
+    const first = await h.open();
+    h.say(first.id);
+    assert.equal((await h.next("turn-end")).words, CHAT_WORDS.failed);
+    await h.end();
+    h = w.host();
+    await h.ready;
+    const again = await h.open();
+    h.say(again.id);
+    assert.equal((await h.next("turn-end")).words, `${CHAT_WORDS.failed} ${MOVE_WORDS.wayBack}`);
+    assert.notEqual(failedIn(w.home), null);
+  });
+
+  for (const [what, spoil] of [["chats file", (w) => writeFileSync(chatsFile(w.home), "no")], ["run record", (w) => writeFileSync(chatRunFile(w.home), '{"version":2}')]]) {
+    it(`puts today's skill back before it says the chat ended, when the ${what} can't be read`, async (t) => {
+      const w = moving(t);
+      noteGoodChat(w.home, w.clock);
+      w.pass(20);
+      writeHerSkill(w.home, { checkout: "/c", moved: true });
+      assert.equal(w.skill(), short);
+      spoil(w);
+      const h = w.host({ raw: true });
+      await until(() => h.events.length, "a line");
+      assert.equal(w.skill(), w.today);
+      assert.deepEqual(h.events[0], { chat: 1, event: "ended", code: "fault", words: `${CHAT_WORDS.shut} ${MOVE_WORDS.wayBack}` });
+      assert.equal(await h.exit, 0);
+      assert.ok(!(await oldEpisodes(w)).includes(MOVE_WORDS.moved));
+    });
+  }
+
+  it("notes a failure the app saw and puts today's skill back, saying nothing, when it is run for that", async (t) => {
+    const w = moving(t);
+    noteGoodChat(w.home, w.clock);
+    w.pass(20);
+    writeHerSkill(w.home, { checkout: "/c", moved: true });
+    const h = w.host({ argv: ["--failed"], raw: true });
+    assert.equal(await h.exit, 0);
+    assert.equal(h.out, "");
+    assert.notEqual(failedIn(w.home), null);
+    assert.equal(w.skill(), w.today);
+    assert.equal(w.log().starts.length, 0);
+    assert.equal(existsSync(join(dirname(settingsFile(w.home)), "chat.lock")), false);
+    assert.equal(await w.host({ argv: ["--failed"], env: { CLAUDECODE: "1" }, raw: true }).exit, 2, "never from inside a chat");
   });
 
   it("says the way back after a reply that finds Claude signed out, and notes the failure", async (t) => {

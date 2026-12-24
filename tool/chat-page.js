@@ -16,7 +16,9 @@ export const PAGE_WORDS = Object.freeze({
   boardOpen: `The storyboard of <edit> is open beside this chat. Tell me the beat and what to change, or say "go" when it's right.`,
   styleNew: `The new board of your style is open beside this chat. Does this look like you? Say "yes" to keep it, or say what to change.`,
   styleNow: "Your Reel Kit style is open beside this chat.",
-  pageFault: `This page couldn't be shown. Say "open it in my browser".`
+  pageFault: `This page couldn't be shown. Say "open it in my browser".`,
+  // A style board has no page of its own in her browser: showing it again is what there is.
+  stylePageFault: `This page couldn't be shown. Say "show my style" to try again, or ask Jason.`
 });
 
 /** {"version":1,"at":<ms>,"chat":"<chat id>","page":"<the page's id in the registry>"}. */

@@ -6,6 +6,13 @@ import Foundation
 let pageIndex = "index.html"
 let pageCut = "cut.mp4"
 
+/// The space left at each side of the page, as wide as the title's: the guide is written for paper and has none of its own on a
+/// screen this narrow; a storyboard and a style board have theirs.
+func pageMargin(kind: String) -> Double { kind == "guide" ? 20 : 0 }
+
+/// What the pane says of a page that couldn't be shown, with a next step her chat has for that kind.
+func pageFaultLine(kind: String) -> String { kind == "style-board" ? LibraryWords.stylePageFault : LibraryWords.pageFault }
+
 /// Whether the host named a page whole: a folder from the root, with no part that is empty, "." or "..", and that folder's own page.
 func pageWhole(folder: String, file: String) -> Bool {
     let parts = folder.split(separator: "/", omittingEmptySubsequences: false)

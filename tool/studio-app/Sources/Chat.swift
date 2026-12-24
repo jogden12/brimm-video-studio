@@ -15,6 +15,54 @@ func chatCommand(app: String, dev: Bool, checkout: String?) -> Command? {
     studioScript(app: app, dev: dev, checkout: checkout, script: "chat-host.js", arguments: [])
 }
 
+/// The host run only to note a failure the app saw and put her folder's skill back (chat-host.js --failed).
+func chatFailedCommand(app: String, dev: Bool, checkout: String?) -> Command? {
+    studioScript(app: app, dev: dev, checkout: checkout, script: "chat-host.js", arguments: ["--failed"])
+}
+
+// MARK: A chat that couldn't start
+
+/// The dates of chat-move.json, as chat-move.js writes and reads them.
+private let moveDates: ISO8601DateFormatter = {
+    let dates = ISO8601DateFormatter()
+    dates.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return dates
+}()
+
+/// The record in `file` as chat-move.js reads one: a plain file of 1 KB at most, no link followed and no pipe waited on; nil for any
+/// other.
+private func chatMoveRecord(_ file: String) -> [String: Any]? {
+    let fd = open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard fd >= 0 else { return nil }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= 1024, let data = try? handle.read(upToCount: 1024),
+          let record = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], record["version"] as? Int == 1 else { return nil }
+    let dateOrNone = { (value: Any?) -> Bool in value is NSNull || (value as? String).map { moveDates.date(from: $0) != nil } == true }
+    return dateOrNone(record["began"]) && dateOrNone(record["failed"]) ? record : nil
+}
+
+/// A host that ends before it is ready, never starts or dies with nothing said can note nothing itself, so the app notes the failure in
+/// chat-move.json (chat-move.js), which keeps the chat in the Claude app working. Nothing while an update of Studio is replacing the
+/// app, as busy.js counts its marker. The file is written whole under another name and renamed. Whether the failure now stands.
+func noteChatStartFailed(home: String, now: Date) -> Bool {
+    if let marked = (try? FileManager.default.attributesOfItem(atPath: updatingMarkerFile(home: home)))?[.modificationDate] as? Date,
+       abs(now.timeIntervalSince(marked)) < upkeepMarkerLive { return false }
+    let folder = supportFolder(home: home)
+    let file = (folder as NSString).appendingPathComponent("chat-move.json")
+    let record = chatMoveRecord(file)
+    if record?["failed"] is String { return true }
+    var kept: [String: Any] = ["version": 1, "began": record?["began"] ?? NSNull(), "failed": moveDates.string(from: now)]
+    if record?["missed"] as? Bool == true { kept["missed"] = true }
+    guard let data = try? JSONSerialization.data(withJSONObject: kept, options: [.sortedKeys]) else { return false }
+    let temp = "\(file).\(getpid()).\(UUID().uuidString).tmp"
+    try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    guard FileManager.default.createFile(atPath: temp, contents: data + Data([10]), attributes: [.posixPermissions: 0o600]) else { return false }
+    if rename(temp, file) == 0 { return true }
+    try? FileManager.default.removeItem(atPath: temp)
+    return false
+}
+
 /// Which half of the window's middle is shown.
 enum ChatPane: String {
     case library, chat
@@ -492,6 +540,8 @@ struct ChatState: Equatable {
 
     private(set) var host: ChatHost = .off
     private(set) var hostGone = false
+    /// How often the app itself has had to say the chat couldn't start: each is a failure to note (noteChatStartFailed).
+    private(set) var failures = 0
     private(set) var entries: [ChatEntry] = []
     private(set) var shown: ChatTarget?
     private(set) var phase: ChatPhase = .none
@@ -642,13 +692,18 @@ struct ChatState: Equatable {
     mutating func hostEnded(status: Int32) {
         hostGone = true
         forgetHost()
-        if !quitting, hostEndedWords == nil { host = .ended(LibraryWords.chatFailed) }
+        if !quitting, hostEndedWords == nil { couldNotStart() }
     }
 
     mutating func gaveUp() {
         if host == .off { hostGone = true }
         forgetHost()
-        if !quitting { host = .ended(LibraryWords.chatFailed) }
+        if !quitting { couldNotStart() }
+    }
+
+    private mutating func couldNotStart() {
+        host = .ended(LibraryWords.chatFailed)
+        failures += 1
     }
 
     /// Nothing the host had open is open any more: her words held come back to their boxes, its cards go.
@@ -817,7 +872,8 @@ struct ChatState: Equatable {
             return refused(asked, id, code, words, message)
         case .ended(_, let words):
             forgetHost()
-            if !quitting { host = .ended(words.isEmpty ? LibraryWords.chatFailed : words) }
+            if quitting { break }
+            if words.isEmpty { couldNotStart() } else { host = .ended(words) }
         case .page(let id, let page):
             // Only the chat the host has open asks for one.
             if id == openID { pages[id] = page }

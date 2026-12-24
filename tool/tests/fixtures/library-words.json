@@ -271,7 +271,7 @@
     "Stop the job",
     "Stop the jobs",
     "Open again",
-    "Chat couldn't start. Ask Jason.",
+    "Chat couldn't start. Ask Jason. Until it works, use your Studio chat in the Claude app.",
     "Try again",
     "Claude is still answering.",
     "If you quit now, this reply stops here. The chat is kept.",
@@ -287,7 +287,8 @@
     "That message is too long. Send it in parts.",
     "Claude will read this next.",
     "Close",
-    "This page couldn't be shown. Say \"open it in my browser\"."
+    "This page couldn't be shown. Say \"open it in my browser\".",
+    "This page couldn't be shown. Say \"show my style\" to try again, or ask Jason."
   ],
   "replies": [
     "a video of <size>",
@@ -608,6 +609,7 @@
     "boardDoes": "The edit's storyboard, for your notes.",
     "notesDoes": "Pass on your notes on the storyboard.",
     "pageFault": "This page couldn't be shown. Say \"open it in my browser\".",
+    "stylePageFault": "This page couldn't be shown. Say \"show my style\" to try again, or ask Jason.",
     "close": "Close",
     "newChat": "Start a new chat so it reads this version."
   },
@@ -663,7 +665,7 @@
     "Stop the job",
     "Stop the jobs",
     "Open again",
-    "Chat couldn't start. Ask Jason.",
+    "Chat couldn't start. Ask Jason. Until it works, use your Studio chat in the Claude app.",
     "Try again",
     "Claude is still answering.",
     "If you quit now, this reply stops here. The chat is kept.",
@@ -687,6 +689,7 @@
     "The edit's storyboard, for your notes.",
     "Pass on your notes on the storyboard.",
     "This page couldn't be shown. Say \"open it in my browser\".",
+    "This page couldn't be shown. Say \"show my style\" to try again, or ask Jason.",
     "Close",
     "Start a new chat so it reads this version."
   ]
