@@ -1,0 +1,367 @@
+// A stand-in for chat-host.js, for looking at the chat in the app by hand (plan L5 part 2, Task 4). A --fake-engine build copies it to
+// tool/chat-host.js of an app that holds nothing else of Studio, so it imports only node's own modules. It reads one word, its
+// scenario, from <TMPDIR>/brimm-fake-engine/chat/scenario:
+//   reply, format, card, cards, waiting, quiet, limit, job, testing, signed-out, elsewhere, before or second
+// (reply when the file is not there or holds another word). It speaks the line protocol of plan part 1 by the real host's rules: one
+// request at a time, one chat open, `wrong busy` to an open during a reply, `wrong not-open` for a chat that isn't open, no `chats`
+// after a say, a card gone at its turn's end, and `ended` `asked` with exit 0 as soon as stdin closes, an opening under way included.
+// It runs no Claude Code and reads nothing of anyone's. It appends each request's `do` to <TMPDIR>/brimm-fake-engine/library-ran/
+// ran.jsonl, never her words, and that is all it writes. Its `words` are the host's own (chat-host.js CHAT_WORDS), copied, and a test
+// holds them to the approval list; Claude's words, the cards and the history are made up.
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
+
+const ROOT = join(tmpdir(), "brimm-fake-engine");
+const RAN_FOLDER = join(ROOT, "library-ran");
+const SCENARIOS = ["reply", "format", "card", "cards", "waiting", "quiet", "limit", "job", "testing", "signed-out", "elsewhere", "before", "second"];
+/** How far apart a reply's pieces come. */
+const STEP = 200;
+
+const WORDS = {
+  checking: "Getting Claude ready…",
+  testing: "Claude was updated. Studio is checking the new version, which takes a minute or so.",
+  answering: "Claude is answering…",
+  quiet: "Still waiting for Claude…",
+  next: "Claude will read this next.",
+  job: "A background job ended, so Claude went on.",
+  stopped: "Stopped.",
+  limit: "You've reached your plan's limit. Try again later.",
+  signedOut: "Claude isn't signed in on this Mac. Ask Jason.",
+  elsewhere: "This chat is open somewhere else on this Mac. Close it there, then try again.",
+  second: "Chat is already open in another copy of Studio.",
+  before: "Studio was updated since this chat. You can read it here. Start a new chat to go on.",
+  busy: "Claude is still answering. Stop it first, or wait.",
+  gone: "That chat isn't here any more.",
+  long: "That message is too long. Send it in parts."
+};
+
+function scenarioOf() {
+  try {
+    const word = readFileSync(join(ROOT, "chat", "scenario"), "utf8").trim();
+    return SCENARIOS.includes(word) ? word : "reply";
+  } catch {
+    return "reply";
+  }
+}
+
+const scenario = scenarioOf();
+const say = (event, facts = {}) => process.stdout.write(`${JSON.stringify({ chat: 1, event, ...facts })}\n`);
+const record = (entry) => {
+  try {
+    mkdirSync(RAN_FOLDER, { recursive: true });
+    appendFileSync(join(RAN_FOLDER, "ran.jsonl"), `${JSON.stringify(entry)}\n`);
+  } catch {
+    // A record that can't be written loses nothing of the window's.
+  }
+};
+
+const goes = scenario !== "before";
+/** The chats listed, newest last first: Spring offer's, and one about no video, each with a short made-up history. */
+let chats = [
+  {
+    id: "4f1a2c10-6c1e-4c1a-9d5e-1a2b3c4d5e01", video: "v20261210-0900-b2", started: "2026-12-14T15:05:00.000Z", last: "2026-12-14T15:20:00.000Z",
+    history: [
+      { by: "her", at: "2026-12-14T15:05:00.000Z", text: "Check the spellings in “Spring offer”." },
+      { by: "claude", at: "2026-12-14T15:05:20.000Z", text: "There are two names to check:\n\n- **Maren** is said three times.\n- **Oak House** appears once.\n\nDo they look right?" },
+      { by: "her", at: "2026-12-14T15:19:00.000Z", text: "Yes, both are right." },
+      { by: "claude", at: "2026-12-14T15:20:00.000Z", text: "Thank you. I've kept both spellings." }
+    ]
+  },
+  {
+    id: "4f1a2c10-6c1e-4c1a-9d5e-1a2b3c4d5e02", video: null, started: "2026-12-12T18:30:00.000Z", last: "2026-12-12T18:40:00.000Z",
+    history: [
+      { by: "her", at: "2026-12-12T18:30:00.000Z", text: "What's waiting on me?" },
+      { by: "claude", at: "2026-12-12T18:30:30.000Z", text: "One video needs its spellings checked: Spring offer." }
+    ]
+  }
+];
+
+/** The chat open: { id, video, resumed }. Whether it is answering, the card waiting, her messages waiting, the jobs running. */
+let open = null;
+let answering = false;
+/** Her message sent and not yet read, its turn about to begin. */
+let starting = null;
+let card = null;
+let waiting = [];
+let jobs = [];
+let timers = [];
+let ending = false;
+
+const later = (ms, then) => timers.push(setTimeout(then, ms));
+const stopTimers = () => {
+  for (const timer of timers) clearTimeout(timer);
+  timers = [];
+};
+const listed = (id) => chats.find((chat) => chat.id === id);
+const isOpen = (id) => open !== null && open.id === id;
+/** The list as the host says it, the newest first. */
+const listing = () =>
+  [...chats].sort((a, b) => b.last.localeCompare(a.last))
+    .map((chat) => ({ id: chat.id, video: chat.video, started: chat.started, last: chat.last, open: open?.id === chat.id, goes: chat.goes ?? goes, held: false }));
+const sayChats = () => say("chats", { chats: listing() });
+/** As the host says it: an id that isn't one is "". */
+const wrong = (request, id, code, words = "") => say("wrong", { do: typeof request === "string" ? request : "", id: typeof id === "string" ? id : "", code, words });
+/** A request for a chat that isn't the open one. */
+const notOpen = (request, id) => wrong(request, id, typeof id === "string" ? "not-open" : "request");
+/** Claude's words kept in the chat's history, as Claude Code's transcript keeps them. */
+const keep = (by, text) => listed(open?.id)?.history.push({ by, at: new Date().toISOString(), text });
+
+const closeCard = () => {
+  if (card) say("card-gone", { id: open.id, card });
+  card = null;
+};
+
+/** The turn is over: its card goes, and a message that waited is read next. */
+function turnEnd(code, words = "") {
+  closeCard();
+  answering = false;
+  say("turn-end", { id: open.id, code, words });
+  const next = waiting.shift();
+  if (next) startTurn(next);
+}
+
+/** Claude's words in pieces, `STEP` apart, as one block, then what comes after them. */
+function reply(block, pieces, then) {
+  const id = open.id;
+  pieces.forEach((add, at) => later(STEP * (at + 1), () => say("text", { id, block, add })));
+  later(STEP * (pieces.length + 1), () => {
+    say("text-whole", { id, block, text: pieces.join("") });
+    keep("claude", pieces.join(""));
+    then();
+  });
+}
+
+const PIECES = ["I looked at ", "“Spring offer”. ", "The rough cut is 6 minutes, ", "with three Reels marked. ", "Shall I go on to the captions?"];
+const FORMAT = [
+  "## The plan for Spring offer\n\nThe **opening** works. Three things next:\n\n",
+  "- Trim the pause at the start\n- Add the offer's date\n  - on screen, for five seconds\n\n1. Captions\n2. The Reels\n3. The hand-off\n\n",
+  "| Cut | Length | Words on screen |\n|---|---|---|\n| Main | 6:02 | Spring offer |\n| Reel 1 | 0:45 | Three spots left |\n| Reel 2 | 0:58 | Book by Friday |\n\n",
+  "```\nspring-offer_main_v3.mp4   6:02   captions burned in\n```\n\n",
+  "The page is [The BRIMM](https://thebrimm.com/spring). ![A picture of the room](https://thebrimm.com/room.jpg) <b>Not bold</b>."
+];
+const OPTIONS = [
+  { label: "Keep the opening", description: "Start on your first line, as filmed." },
+  { label: "Trim the pause", description: "Cut the two seconds before you speak." },
+  { label: "Start on the offer", description: "Move the offer line to the front." }
+];
+const QUESTIONS = [{ question: "How should the opening go?", header: "Opening", options: OPTIONS, many: false }];
+const TWO = [
+  QUESTIONS[0],
+  { question: "Which Reels do you want?", header: "Reels", options: [{ label: "Three spots left", description: "45 seconds." }, { label: "Book by Friday", description: "58 seconds." }], many: true }
+];
+
+/** What Claude does with a message, by the scenario. */
+function turn() {
+  const id = open.id;
+  switch (scenario) {
+    case "format":
+      reply("b1", FORMAT, () => turnEnd("done"));
+      break;
+    case "card":
+    case "cards":
+      reply("b1", ["One thing to choose before I go on."], () => {
+        card = `card-${randomUUID()}`;
+        say("card", { id, card, questions: scenario === "card" ? QUESTIONS : TWO });
+      });
+      break;
+    case "waiting":
+      PIECES.slice(0, 3).forEach((add, at) => later(STEP * (at + 1), () => say("text", { id, block: "b1", add })));
+      break;
+    case "quiet":
+      later(STEP, () => say("quiet", { id, words: WORDS.quiet }));
+      break;
+    case "limit":
+      later(STEP, () => turnEnd("limit", WORDS.limit));
+      break;
+    case "job":
+      reply("b1", PIECES.slice(0, 2), () => {
+        turnEnd("done");
+        jobs = ["job-1"];
+        say("jobs", { id, jobs });
+        later(1000, () => {
+          answering = true;
+          say("turn", { id, by: "job", words: WORDS.job });
+          reply("b1", ["The render finished: Spring offer is ready to watch."], () => {
+            jobs = [];
+            say("jobs", { id, jobs });
+            turnEnd("done");
+          });
+        });
+      });
+      break;
+    default:
+      reply("b1", PIECES, () => turnEnd("done"));
+  }
+}
+
+function startTurn(message) {
+  answering = true;
+  starting = message;
+  const id = open.id;
+  later(STEP, () => {
+    starting = null;
+    say("message", { id, message, state: "read" });
+    say("turn", { id, by: "her", words: WORDS.answering });
+    turn();
+  });
+}
+
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** Ends the open chat, saying nothing of it, as the host does before it opens another. */
+function closeOpen() {
+  stopTimers();
+  card = null;
+  starting = null;
+  waiting = [];
+  jobs = [];
+  answering = false;
+  open = null;
+}
+
+async function openChat({ id, video }) {
+  if (answering) return wrong("open", id, "busy", WORDS.busy);
+  let found = null;
+  if (id !== undefined) {
+    found = listed(id) ?? null;
+    if (!found && open?.id !== id) return wrong("open", id, "gone", WORDS.gone);
+    if (found && !(found.goes ?? goes)) return wrong("open", id, "before", WORDS.before);
+  } else if (video !== undefined) {
+    found = chats.find((chat) => chat.video === video && (chat.goes ?? goes)) ?? null;
+    if (!found && open?.video === video && !listed(open.id)) found = open;
+  }
+  const wanted = found?.id ?? id ?? randomUUID();
+  if (open?.id === wanted) return say("opened", { id: wanted, video: open.video, resumed: open.resumed });
+  closeOpen();
+  say("checking", { id: wanted, words: WORDS.checking });
+  if (scenario === "testing") {
+    say("checking", { id: wanted, words: WORDS.testing });
+    return new Promise(() => {});
+  }
+  await sleep(STEP);
+  if (ending) return undefined;
+  if (scenario === "signed-out") return say("shut", { id: wanted, code: "signed-out", words: WORDS.signedOut });
+  if (scenario === "elsewhere") return say("shut", { id: wanted, code: "elsewhere", words: WORDS.elsewhere });
+  open = { id: wanted, video: found ? found.video : video ?? null, resumed: Boolean(listed(wanted)) };
+  say("opened", { id: wanted, video: open.video, resumed: open.resumed });
+  return undefined;
+}
+
+function saidToClaude({ id, message, words }) {
+  if (!isOpen(id)) return notOpen("say", id);
+  if (typeof words !== "string" || !words.trim()) return wrong("say", id, "request");
+  if (words.length > 100000) return wrong("say", id, "long", WORDS.long);
+  if (!listed(id)) {
+    const now = new Date().toISOString();
+    chats.push({ id, video: open.video, started: now, last: now, goes: true, history: [] });
+  }
+  listed(id).last = new Date().toISOString();
+  keep("her", words);
+  if (answering) {
+    waiting.push(message);
+    return say("message", { id, message, state: "next", words: WORDS.next });
+  }
+  startTurn(message);
+  return undefined;
+}
+
+function stop({ id }) {
+  if (!isOpen(id)) return notOpen("stop", id);
+  if (!answering) return undefined;
+  stopTimers();
+  const dropped = waiting.splice(0);
+  for (const message of dropped) say("message", { id, message, state: "dropped" });
+  // Words not yet read are only thrown out: no turn has begun to end.
+  if (starting) {
+    say("message", { id, message: starting, state: "dropped" });
+    starting = null;
+    answering = false;
+    return undefined;
+  }
+  turnEnd("stopped", WORDS.stopped);
+  return undefined;
+}
+
+function answered({ id, card: asked, answers }) {
+  if (!isOpen(id)) return notOpen("answer", id);
+  if (!card || asked !== card || !Array.isArray(answers)) return wrong("answer", id, "request");
+  card = null;
+  keep("card", answers.map((answer) => answer.typed ?? answer.picked?.join(", ")).join(", "));
+  reply("b2", ["Good. ", "I'll do that now, ", "then show you the cut."], () => turnEnd("done"));
+  return undefined;
+}
+
+async function handle(line) {
+  const { do: request, id } = line;
+  switch (request) {
+    case "list":
+      return sayChats();
+    case "open":
+      return openChat(line);
+    case "say":
+      return saidToClaude(line);
+    case "stop":
+      return stop(line);
+    case "answer":
+      return answered(line);
+    case "dismiss":
+      if (!isOpen(id)) return notOpen("dismiss", id);
+      return closeCard();
+    case "stop-job":
+      if (!isOpen(id) || !jobs.includes(line.job)) return wrong("stop-job", id, "request");
+      jobs = jobs.filter((job) => job !== line.job);
+      return say("jobs", { id, jobs });
+    case "read": {
+      const chat = listed(id);
+      if (!chat && !isOpen(id)) return wrong("read", id, "gone", WORDS.gone);
+      return say("history", { id, messages: chat?.history ?? [], more: false });
+    }
+    case "delete":
+      if (!isOpen(id) && !listed(id)) return wrong("delete", id, "gone", WORDS.gone);
+      if (isOpen(id)) closeOpen();
+      chats = chats.filter((chat) => chat.id !== id);
+      say("deleted", { id });
+      return sayChats();
+    case "end":
+      return end();
+    default:
+      return wrong(request, id, "request");
+  }
+}
+
+function end() {
+  if (ending) return;
+  ending = true;
+  stopTimers();
+  process.stdout.write(`${JSON.stringify({ chat: 1, event: "ended", code: "asked", words: "" })}\n`, () => process.exit(0));
+}
+
+process.stdout.on("error", () => process.exit(0));
+if (scenario === "second") {
+  process.stdout.write(`${JSON.stringify({ chat: 1, event: "ended", code: "second", words: WORDS.second })}\n`, () => process.exit(0));
+} else {
+  say("ready", { chats: listing() });
+  let queue = Promise.resolve();
+  const lines = createInterface({ input: process.stdin });
+  lines.on("line", (text) => {
+    let line = null;
+    try {
+      line = JSON.parse(text);
+    } catch {
+      // Said as a request that is none.
+    }
+    record({ script: "chat-host", do: typeof line?.do === "string" ? line.do : null });
+    queue = queue.then(() => (ending ? undefined : handle(line ?? {})));
+  });
+  // Closing stdin ends it once what was sent is done, as the real host reads its lines to their end first. An opening that stays
+  // under way, as a self-test does, is ended too.
+  lines.on("close", () => {
+    queue = queue.then(end);
+    setTimeout(end, 500);
+  });
+  process.on("SIGTERM", end);
+  process.on("SIGINT", end);
+}

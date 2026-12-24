@@ -3,7 +3,9 @@
 // ChatClient.swift are asked through studio-check; what studio-check cannot compile (the model and the views) is read as text.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHAT_WORDS } from "../chat-host.js";
 import { CHAT_ID, CHAT_VIDEO, EVENTS } from "./chat-events.js";
@@ -14,8 +16,8 @@ const SOURCES = fileURLToPath(new URL("../studio-app/Sources/", import.meta.url)
 const source = (name) => readFileSync(`${SOURCES}${name}`, "utf8");
 
 /** studio-check's answer to `command`, which must have ended with 0. */
-function ask(command, args = [], input = "") {
-  const ran = check(command, args, { input });
+function ask(command, args = [], input = "", env = undefined) {
+  const ran = check(command, args, { input, env });
   assert.equal(ran.status, 0, `studio-check ${command} ${args.join(" ")} ended with ${ran.status}: ${ran.stderr}`);
   return ran.json;
 }
@@ -350,4 +352,29 @@ describe("Claude's words as plain shapes", { skip: noChecker }, () => {
       assert.ok(Date.now() - at < 3000, shape);
     }
   });
+});
+
+// MARK: The host as a child (ChatClient.swift), against the stand-in dev/fake-chat.mjs
+
+const FAKE_CHAT = fileURLToPath(new URL("../studio-app/dev/fake-chat.mjs", import.meta.url));
+
+/** studio-check's chat-client: it starts `program` with `args`, sends it `requests` and ends it. */
+function client(requests, program = process.execPath, args = [FAKE_CHAT]) {
+  const temp = mkdtempSync(join(tmpdir(), "brimm-chat-client-"));
+  try {
+    return ask("chat-client", [program, ...args], requests.map((r) => JSON.stringify(r)).join("\n"), { ...process.env, TMPDIR: temp });
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+describe("the chat host as the app's child", { skip: noChecker }, () => {
+  it("sends in order, reads a batch, and ends the host by closing its stdin", () => {
+    const r = client([{ chat: 1, do: "list" }, { chat: 1, do: "open" }]);
+    assert.deepEqual([r.started, r.code, r.ends, r.lines.at(-1).event, r.lines.at(-1).code], [true, 0, 1, "ended", "asked"]);
+    assert.deepEqual(r.lines.map((l) => l.event).slice(0, 4), ["ready", "chats", "checking", "opened"]);
+  });
+
+  it("says it did not start when the program can't be run", () =>
+    assert.deepEqual(client([], "/nonexistent/node"), { started: false, lines: [], code: null, ends: 0 }));
 });

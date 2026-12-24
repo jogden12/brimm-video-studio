@@ -16,10 +16,10 @@
 #   --print        says what it would do, and does none of it.
 #   --fake-engine  puts the stand-in engine (dev/fake-engine.mjs) in place of Studio's tool, for looking at the windows, with the real
 #                  Getting Started guide's page beside it (sample-guide.js), filled with sample details, and the stand-in library,
-#                  add.js, cloud.js, copyout.js, trash.js, dropdelete.js and settings (dev/fake-library.mjs, dev/fake-add.mjs,
-#                  dev/fake-cloud.mjs, dev/fake-copyout.mjs, dev/fake-trash.mjs, dev/fake-dropdelete.mjs, dev/fake-settings.mjs) as
-#                  edit.js, add.js, cloud.js, copyout.js, trash.js, dropdelete.js and settings.js. Such a build
-#                  holds no installer, so it can set up, stop or run nothing, and it is never signed with the Developer ID.
+#                  add.js, cloud.js, copyout.js, trash.js, dropdelete.js, settings and chat host (dev/fake-library.mjs, dev/fake-add.mjs,
+#                  dev/fake-cloud.mjs, dev/fake-copyout.mjs, dev/fake-trash.mjs, dev/fake-dropdelete.mjs, dev/fake-settings.mjs,
+#                  dev/fake-chat.mjs) as edit.js, add.js, cloud.js, copyout.js, trash.js, dropdelete.js, settings.js and chat-host.js.
+#                  Such a build holds no installer, so it can set up, stop or run nothing, and it is never signed with the Developer ID.
 # What goes into the bundle comes from the commit. This script's own helpers (build-info.js, vendor.js, sample-guide.js, common.zsh)
 # are run from its own folder. Notarizing sends the app to Apple, so this script never does it: it prints the commands for the by-hand
 # step.
@@ -198,6 +198,7 @@ if (( fake )); then
   cp -X $from/dev/fake-trash.mjs $tool/trash.js || stop "The stand-in trash.js could not be copied."
   cp -X $from/dev/fake-dropdelete.mjs $tool/dropdelete.js || stop "The stand-in dropdelete.js could not be copied."
   cp -X $from/dev/fake-settings.mjs $tool/settings.js || stop "The stand-in settings could not be copied."
+  cp -X $from/dev/fake-chat.mjs $tool/chat-host.js || stop "The stand-in chat could not be copied."
   # FAKE-ENGINE.txt is what tells the app it is a stand-in, which turns off the move to Applications and Uninstall.
   say "This build's setup is a stand-in: it is for looking at the windows, and sets up nothing." > $res/FAKE-ENGINE.txt || stop "FAKE-ENGINE.txt could not be written."
 fi

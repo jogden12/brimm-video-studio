@@ -1857,6 +1857,40 @@ func checkChatLink(_ args: [String]) -> Never {
     emit(chatLink(words[0])?.absoluteString)
 }
 
+// MARK: ChatClient.swift
+
+private var chatClient: ChatClient?
+
+/// Runs the program, sends it stdin's lines, ends it and waits for its end, at most 5 s: { started, lines, code, ends }, each line
+/// as its JSON.
+func checkChatClient(_ args: [String]) -> Never {
+    let words = atLeast(1, args, "chat-client")
+    let requests = chatInputLines()
+    let client = ChatClient(command: Command(program: words[0], arguments: Array(words.dropFirst())), environment: ProcessInfo.processInfo.environment)
+    var lines: [Any] = []
+    var code: Int32?
+    var ends = 0
+    let report = { (started: Bool) in
+        emit(["started": started, "lines": lines, "code": code.map { Int($0) } as Any? ?? NSNull(), "ends": ends])
+    }
+    client.onLines = { batch in
+        for line in batch { lines.append(objectOf(line) ?? ["unread": line]) }
+    }
+    client.onEnd = { status in
+        ends += 1
+        code = status
+        // A second end, which there must never be, would be counted here.
+        if ends == 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { report(true) } }
+    }
+    if !client.start() { report(false) }
+    chatClient = client
+    for request in requests { client.send(request) }
+    client.end()
+    client.send("{\"chat\":1,\"do\":\"list\"}")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { report(true) }
+    dispatchMain()
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -1977,5 +2011,6 @@ case "chat-card": checkChatCard(rest)
 case "chat-run": checkChatRun(rest)
 case "chat-text": checkChatText(rest)
 case "chat-link": checkChatLink(rest)
+case "chat-client": checkChatClient(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }

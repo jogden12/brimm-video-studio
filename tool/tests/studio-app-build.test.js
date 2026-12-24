@@ -30,6 +30,7 @@ const FAKE_CLOUD = join(TOOL, "studio-app", "dev", "fake-cloud.mjs");
 const FAKE_COPYOUT = join(TOOL, "studio-app", "dev", "fake-copyout.mjs");
 const FAKE_TRASH = join(TOOL, "studio-app", "dev", "fake-trash.mjs");
 const FAKE_DROPDELETE = join(TOOL, "studio-app", "dev", "fake-dropdelete.mjs");
+const FAKE_CHAT = join(TOOL, "studio-app", "dev", "fake-chat.mjs");
 const notAMac = process.platform !== "darwin" || !existsSync("/bin/zsh") ? "the app is built on a Mac, which has zsh, plutil, ditto and file" : false;
 const NAME = "Developer ID Application: Test Person (TEAMID)";
 const HASH = "1111111111111111111111111111111111111111";
@@ -853,11 +854,13 @@ describe("build-app.sh: --print, the refusals and the options", { skip: notAMac 
     try {
       const { app, r } = built(w, "out", "--fake-engine");
       const tool = join(app, "Contents", "Resources", "Studio", "tool");
-      assert.deepEqual(tree(tool), ["add.js", "cloud.js", "copyout.js", "dropdelete.js", "edit.js", "package.json", "settings.js", "setup", "setup/engine.js", "setup/sample-guide.html", "trash.js"]);
+      assert.deepEqual(tree(tool), ["add.js", "chat-host.js", "cloud.js", "copyout.js", "dropdelete.js", "edit.js", "package.json", "settings.js", "setup", "setup/engine.js", "setup/sample-guide.html", "trash.js"]);
       assert.deepEqual(readFileSync(join(tool, "setup", "engine.js")), readFileSync(FAKE_ENGINE));
       // The library window runs the stand-in library as edit.js, and learns where it runs from by the stand-in settings' show.
       assert.deepEqual(readFileSync(join(tool, "edit.js")), readFileSync(FAKE_LIBRARY));
       assert.deepEqual(readFileSync(join(tool, "settings.js")), readFileSync(FAKE_SETTINGS));
+      // Chat runs the stand-in host, as it runs the real chat-host.js.
+      assert.deepEqual(readFileSync(join(tool, "chat-host.js")), readFileSync(FAKE_CHAT));
       // The sheet and its rows run the stand-in add.js, as the window runs the real one.
       assert.deepEqual(readFileSync(join(tool, "add.js")), readFileSync(FAKE_ADD));
       // And the files jobs run the stand-ins for cloud.js, copyout.js, trash.js and dropdelete.js.
