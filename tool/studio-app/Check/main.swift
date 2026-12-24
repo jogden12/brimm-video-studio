@@ -1651,6 +1651,76 @@ func checkAddClient(_ args: [String]) -> Never {
     dispatchMain()
 }
 
+// MARK: Chat.swift
+
+/// The Bool that `word` says: true or false.
+func trueOrFalse(_ word: String) -> Bool {
+    switch word {
+    case "true": return true
+    case "false": return false
+    default: fail("\"\(word)\" is neither true nor false.")
+    }
+}
+
+/// stdin as a JSON object.
+func objectInput() -> [String: Any] {
+    guard let object = objectOf(String(decoding: readInput(), as: UTF8.self)) else { fail("stdin is not a JSON object.") }
+    return object
+}
+
+/// The lines of stdin, each ended by a line feed.
+func chatInputLines() -> [String] {
+    var lines = String(decoding: readInput(), as: UTF8.self).components(separatedBy: "\n")
+    if lines.last == "" { lines.removeLast() }
+    return lines
+}
+
+func checkChatOffered(_ args: [String]) -> Never {
+    let words = exactly(2, args, "chat-offered")
+    emit(["offered": chatOffered(shipped: trueOrFalse(words[0]), fake: trueOrFalse(words[1])), "shipped": chatShipped])
+}
+
+func checkChatCommand(_ args: [String]) -> Never {
+    let words = exactly(3, args, "chat-command")
+    emit(commandValue(chatCommand(app: words[0], dev: words[1] == "dev", checkout: words[2] == "none" ? nil : words[2])))
+}
+
+/// Whether each line of stdin is one readChatLine reads: { read }.
+func checkChatLines(_ args: [String]) -> Never {
+    _ = exactly(0, args, "chat-lines")
+    emit(["read": chatInputLines().map { readChatLine($0) != nil }])
+}
+
+/// The title and the line under it of each chat of a `chats` line: stdin { line, names }, `zone` the time zone's name.
+func checkChatTitles(_ args: [String]) -> Never {
+    let words = exactly(1, args, "chat-titles")
+    let input = objectInput()
+    guard let zone = TimeZone(identifier: words[0]), let line = input["line"] as? String, let names = input["names"] as? [String: String],
+          case .chats(let chats)? = readChatLine(line) else { fail("chat-titles takes a zone, and stdin's chats line and names.") }
+    emit(chats.map { [chatTitle($0, names: names, zone: zone), chatUnder($0, names: names, zone: zone) as Any? ?? NSNull()] })
+}
+
+/// A card's draft after its acts: stdin { questions, acts: [["pick", q, o] | ["type", q, words]] }, printed as { atOnce, answers }.
+func checkChatCard(_ args: [String]) -> Never {
+    _ = exactly(0, args, "chat-card")
+    let input = objectInput()
+    let line: [String: Any] = ["chat": 1, "event": "card", "id": "a", "card": "c", "questions": input["questions"] ?? NSNull()]
+    guard let data = try? JSONSerialization.data(withJSONObject: line), case .card(_, _, let questions)? = readChatLine(String(decoding: data, as: UTF8.self)),
+          let acts = input["acts"] as? [[Any]] else { fail("chat-card takes questions and acts.") }
+    var draft = CardDraft(questions)
+    for act in acts {
+        guard act.count == 3, let what = act[0] as? String, let question = act[1] as? Int else { fail("An act is three words.") }
+        if what == "pick", let option = act[2] as? Int {
+            draft.pick(question, option)
+        } else if what == "type", let words = act[2] as? String {
+            draft.typing(question, words)
+        } else {
+            fail("An act picks or types.")
+        }
+    }
+    emit(["atOnce": draft.atOnce, "answers": draft.answers.map { $0.map(\.object) } as Any? ?? NSNull()])
+}
+
 // MARK: The commands
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -1763,5 +1833,10 @@ case "trash-command": checkTrashCommand(rest)
 case "trash-look": checkTrashLook(rest)
 case "trash-request": checkTrashRequest(rest)
 case "wrap": checkWrap(rest)
+case "chat-offered": checkChatOffered(rest)
+case "chat-command": checkChatCommand(rest)
+case "chat-lines": checkChatLines(rest)
+case "chat-titles": checkChatTitles(rest)
+case "chat-card": checkChatCard(rest)
 default: fail("studio-check does not know the command \"\(command)\".")
 }
