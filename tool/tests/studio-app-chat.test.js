@@ -15,6 +15,18 @@ const APPROVAL = JSON.parse(readFileSync(new URL("./fixtures/library-words.json"
 const SOURCES = fileURLToPath(new URL("../studio-app/Sources/", import.meta.url));
 const source = (name) => readFileSync(`${SOURCES}${name}`, "utf8");
 
+/** `name`'s code: its lines that are only a comment left out. */
+const code = (name) => source(name).split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
+/** From `start` to the next line that is `end` alone: a member of a type ("    }"), or a top-level function ("}"). */
+function upTo(text, start, end) {
+  const at = text.indexOf(start);
+  assert.ok(at >= 0, `there is no ${start}`);
+  const stop = text.indexOf(`\n${end}\n`, at);
+  return text.slice(at, stop < 0 ? undefined : stop);
+}
+const member = (text, start) => upTo(text, start, "    }");
+const topLevel = (text, start) => upTo(text, start, "}");
+
 /** studio-check's answer to `command`, which must have ended with 0. */
 function ask(command, args = [], input = "", env = undefined) {
   const ran = check(command, args, { input, env });
@@ -377,4 +389,49 @@ describe("the chat host as the app's child", { skip: noChecker }, () => {
 
   it("says it did not start when the program can't be run", () =>
     assert.deepEqual(client([], "/nonexistent/node"), { started: false, lines: [], code: null, ends: 0 }));
+});
+
+// MARK: The model, and Talk to Claude (ChatModel.swift, AppModel.swift)
+
+describe("the chat in the app's model", () => {
+  it("starts no chat host and copies as today unless the chat is offered", () => {
+    const model = code("AppModel.swift");
+    assert.match(model, /var chatOn: Bool \{ chatOffered\(shipped: chatShipped, fake: fake\) \}/);
+    assert.equal((model.match(/chat\.begin\(/g) ?? []).length, 1);
+    assert.match(member(model, "    private func libraryTick()"), /if chatOn, let command = chatCommand\(app: app, dev: onDevMac, checkout: checkout\)/);
+    const talk = member(model, "    func talk(_ sentence: String, video: String?)");
+    assert.match(talk, /guard chatOn else \{\s*say\(sentence\)\s*return\s*\}/);
+    assert.match(talk, /show\(\.chat\)/);
+    assert.doesNotMatch(talk, /\.send\(/, "nothing is sent for her");
+    assert.equal((model.match(/[^.\w]say\(/g) ?? []).length, 2, "say is called by talk alone, beside its own declaration");
+    assert.equal((model.match(/self\.say\(/g) ?? []).length, 0);
+    assert.match(member(model, "    func newIdea()"), /talk\(LibraryWords\.newIdeaSay, video: nil\)/);
+    assert.match(member(model, "    func run(_ action: LibraryAction"), /case \.say\(let sentence\):\s*talk\(sentence, video: row\.id\)/);
+    assert.match(member(model, "    func run(_ action: LibraryAction"), /case \.say\(let sentence\): self\.talk\(sentence, video: row\.id\)/);
+  });
+
+  it("shows the library for a search, for Show it and for an Add", () => {
+    const model = code("AppModel.swift");
+    assert.match(model, /@Published var search = "" \{\s*didSet \{ if !search\.isEmpty \{ show\(\.library\) \} \}/);
+    for (const start of ["    func showIt(_ key: String)", "    func startAdding()"]) assert.match(member(model, start), /show\(\.library\)/, start);
+  });
+
+  it("sends her words only from send, and ends the host by its stdin", () => {
+    const chat = code("ChatModel.swift");
+    assert.equal((chat.match(/state\.send\(|\.send\(message:/g) ?? []).length, 1);
+    assert.doesNotMatch(chat, /"end"/);
+    assert.match(member(chat, "    func endForQuit()"), /client\?*\.end\(\)/);
+    assert.match(member(chat, "    func begin(command: Command"), /state\.host == \.off/, "a host that ended is started again only by Try again");
+  });
+
+  it("asks with Return on neither button, and Escape on Cancel", () => {
+    const alert = topLevel(code("ChatModel.swift"), "func chatAlert(");
+    assert.match(alert, /buttons\[0\]\.keyEquivalent = ""/);
+    assert.match(alert, /buttons\[1\]\.keyEquivalent = "\\u\{1b\}"/);
+  });
+
+  it("logs a code and a status, never an id or a word", () => {
+    assert.match(source("LibraryWindow.swift"), /static func chat\(_ code: String, status: Int\)/);
+    assert.doesNotMatch(code("ChatModel.swift"), /Logger|print\(|NSLog/);
+  });
 });

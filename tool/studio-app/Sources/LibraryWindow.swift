@@ -169,6 +169,12 @@ enum LibraryLog {
         libraryLogger.log("list \(verb, privacy: .public): \(seconds, format: .fixed(precision: 2), privacy: .public) s, \(rows, privacy: .public) rows, exit \(status, privacy: .public)")
     }
 
+    /// The chat's host (plan L5 part 2): "started", "ended" with its exit status (-1 when it could not be started) or "late" when it
+    /// never answered. Never a chat's id, its title, her words or a path.
+    static func chat(_ code: String, status: Int) {
+        libraryLogger.log("chat \(code, privacy: .public), exit \(status, privacy: .public)")
+    }
+
     /// A `settings.js show` on the development Mac that did not give the checkout (design 5.5): its exit status (-1 when it could not be
     /// run). That look, and every run until a later look learns it, runs nothing: never the app's own copy (studioCommand).
     static func unlearned(status: Int) {
