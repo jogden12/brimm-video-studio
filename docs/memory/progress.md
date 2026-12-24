@@ -7,6 +7,7 @@ Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cu
 - Plan `docs/superpowers/plans/2026-12-23-chat-in-the-app-2-window.md`, Tasks 1-9, on `claude/library-l5-window` (local). `chatShipped` is false: a real build shows no chat and starts no host.
 - Its new words are in `library-words.json` `window`, 33 of them new in `pending`, waiting for Jason with part 1's.
 - Looked at in pictures from a stand-in build, and the message box and the model run in scratch harnesses. Not tried: a person's pointer and keys in the built app (⌘1, ⌘2, ⌘., ⌘Q's two answers, a card by Tab and Space, a file really dragged onto the box), VoiceOver, and an input method's Return.
+- Part 1 as fixed after its review is merged in, and the window fitted to it: a job holds the open chat, a chat whose day is past leaves the page and the list (the host names it in `chats` until its sweep, so the window keeps it off), and only the refused message goes back to the box. The host's `wrong` names no message, so the window takes it to be the newest one the host has not said it took.
 - Next: an independent review, then part 3 (the move), which turns it on.
 
 ## 2026-12-23: her chat in the app, L5 part 1 (the host) built
