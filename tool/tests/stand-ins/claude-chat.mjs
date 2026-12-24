@@ -199,6 +199,7 @@ function start() {
       const cancelled = line.request.cancel_queued ? queued.splice(0) : [];
       respond(line.request_id, { still_queued: queued, ...(cancelled.length ? { cancelled } : {}) });
       for (const uuid of cancelled) lifecycle(uuid, "cancelled");
+      for (const requestId of answers.keys()) out({ type: "control_cancel_request", request_id: requestId });
       for (const done of answers.values()) done(null);
       answers.clear();
       if (running) {

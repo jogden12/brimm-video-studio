@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CHAT_LIMITS, ChatFault } from "../chat-claude.js";
+import { CHAT_LIMITS, ChatFault, endLeft } from "../chat-claude.js";
+import { REFUSED } from "../studio.js";
 import { chatWorld, until } from "./chat-world.js";
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -231,5 +232,248 @@ describe("words both ways", () => {
     const files = readdirSync(TOOL).filter((name) => /^(chat-.*|claude-at)\.js$/.test(name));
     assert.ok(files.includes("chat-claude.js"));
     for (const name of files) assert.equal(readFileSync(join(TOOL, name), "utf8").includes("updatedPermissions"), false, name);
+  });
+});
+
+const QUESTIONS = [
+  { question: "One?", header: "H1", options: [{ label: "Red", description: "first" }, { label: "Blue" }], multiSelect: false },
+  { question: "Two?", header: "H2", options: [{ label: "Square", description: "" }, { label: "Star, big", description: "" }], multiSelect: true },
+  { question: "Three?", header: "H3", options: [{ label: "Yes", description: "" }, { label: "No", description: "" }] }
+];
+const GOOD = [{ picked: ["Red"] }, { picked: ["Square", "Star, big"] }, { typed: "Made-up words" }];
+const one = [{ question: "Which?", header: "H", options: [{ label: "A" }, { label: "B" }] }];
+const responses = (w) => w.log().lines.filter((line) => line.type === "control_response");
+
+describe("cards", () => {
+  it("shows a card as it came, and sends back her choices and nothing else", () => inWorld({ turns: [[{ card: { questions: QUESTIONS, written: { "One?": "Blue" } } }, { say: ["ok"] }]] }, async (w) => {
+    const run = await w.start();
+    run.say(M1, "Made-up words");
+    const shown = await said(run, "card");
+    assert.deepEqual(shown, {
+      event: "card", card: "req-1",
+      questions: [
+        { question: "One?", header: "H1", options: [{ label: "Red", description: "first" }, { label: "Blue", description: "" }], many: false },
+        { question: "Two?", header: "H2", options: [{ label: "Square", description: "" }, { label: "Star, big", description: "" }], many: true },
+        { question: "Three?", header: "H3", options: [{ label: "Yes", description: "" }, { label: "No", description: "" }], many: false }
+      ]
+    });
+    for (const bad of [
+      [], GOOD.slice(0, 2), [...GOOD, { typed: "more" }], null, "Red",
+      [{ picked: ["Purple"] }, GOOD[1], GOOD[2]], [{ picked: [] }, GOOD[1], GOOD[2]], [{ picked: ["Red", "Blue"] }, GOOD[1], GOOD[2]],
+      [GOOD[0], { picked: ["Square", "Square"] }, GOOD[2]], [GOOD[0], GOOD[1], { typed: "  " }], [GOOD[0], GOOD[1], { typed: 4 }],
+      [GOOD[0], GOOD[1], {}], [{ picked: ["Red"], typed: "x" }, GOOD[1], GOOD[2]]
+    ]) assert.equal(run.answer(shown.card, bad), "request", JSON.stringify(bad));
+    assert.equal(run.answer("req-none", GOOD), "request");
+    assert.equal(responses(w).length, 0);
+    assert.equal(run.answer(shown.card, GOOD), "");
+    assert.equal(run.answer(shown.card, GOOD), "request", "a second click");
+    await said(run, "turn-end");
+    assert.deepEqual(responses(w), [{ type: "control_response", response: { subtype: "success", request_id: "req-1", response: { behavior: "allow", updatedInput: { questions: QUESTIONS, answers: { "One?": "Red", "Two?": ["Square", "Star, big"], "Three?": "Made-up words" } } } } }]);
+    assert.equal(names(run.events).includes("card-gone"), false);
+    assert.equal(run.closed instanceof Promise, true);
+    assert.equal(of(run, "turn-end")[0].code, "done", "her own click passes the check of who answered");
+  }));
+
+  it("takes a multiSelect question's typed words, or one of its labels", () => inWorld({ turns: [[{ card: { questions: [QUESTIONS[1]] } }]] }, async (w) => {
+    const run = await w.start();
+    run.say(M1, "Made-up words");
+    const { card } = await said(run, "card");
+    assert.equal(run.answer(card, [{ typed: "Both, please" }]), "");
+    await said(run, "turn-end");
+    assert.equal(responses(w)[0].response.response.updatedInput.answers["Two?"], "Both, please");
+  }));
+
+  it("says she closed a card without answering", () => inWorld({ turns: [[{ card: { questions: one } }]] }, async (w) => {
+    const run = await w.start();
+    run.say(M1, "Made-up words");
+    const { card } = await said(run, "card");
+    assert.equal(run.dismiss(card), "");
+    assert.equal(run.dismiss(card), "request");
+    await said(run, "turn-end");
+    assert.deepEqual(responses(w)[0].response, { subtype: "success", request_id: card, response: { behavior: "deny", message: "She closed the card without answering." } });
+    assert.equal(of(run, "turn-end")[0].code, "done");
+  }));
+
+  it("holds two cards open, answered in either order", () => inWorld({ turns: [[{ cards: [{ questions: one }, { questions: [QUESTIONS[0]] }] }, { say: ["ok"] }]] }, async (w) => {
+    const run = await w.start();
+    run.say(M1, "Made-up words");
+    const second = await said(run, "card", 2);
+    const first = of(run, "card")[0];
+    assert.equal(run.answer(second.card, [{ picked: ["Blue"] }]), "");
+    assert.equal(run.answer(first.card, [{ picked: ["B"] }]), "");
+    await said(run, "turn-end");
+    assert.deepEqual(responses(w).map((line) => line.response.request_id), [second.card, first.card]);
+    assert.equal(of(run, "turn-end")[0].code, "done");
+  }));
+
+  it("shows no card of another shape, and says to ask in words", async () => {
+    const q = (more) => ({ question: "Q?", header: "H", options: [{ label: "A" }], ...more });
+    for (const questions of [[], [q(), q()], [q({ question: "" })], [q({ question: undefined })], [q({ options: [] })], [q({ options: [{ label: "" }] })], [q({ options: [{ label: "A" }, { label: "A" }] })], Array.from({ length: 5 }, (_, i) => q({ question: `Q${i}?` })), "not a list"]) {
+      await inWorld({ turns: [[{ card: { questions } }]] }, async (w) => {
+        const run = await w.start();
+        run.say(M1, "Made-up words");
+        await said(run, "turn-end");
+        assert.equal(of(run, "card").length, 0, JSON.stringify(questions));
+        assert.deepEqual(responses(w)[0].response.response, { behavior: "deny", message: "That card could not be shown. Ask in words instead." });
+        assert.equal(of(run, "turn-end")[0].code, "done");
+      });
+    }
+  });
+
+  it("refuses every other request", () => inWorld({ turns: [[
+    { ask: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "t1" }, requestId: "r1" },
+    { ask: { subtype: "mcp_message", server_name: "x" }, requestId: "r2" },
+    { ask: { subtype: "something_new" }, requestId: "r3" }
+  ]] }, async (w) => {
+    const run = await w.start();
+    run.say(M1, "Made-up words");
+    await said(run, "turn-end");
+    assert.deepEqual(responses(w).map((line) => line.response), [
+      { subtype: "success", request_id: "r1", response: { behavior: "deny", message: REFUSED } },
+      { subtype: "error", request_id: "r2", error: "Not in this chat." },
+      { subtype: "error", request_id: "r3", error: "Not in this chat." }
+    ]);
+    assert.equal(of(run, "card").length, 0);
+  }));
+
+  it("ends the chat when a card was answered by anything but her click", async () => {
+    for (const source of ["hook", "user_permanent", "none"]) {
+      await inWorld({ turns: [[{ card: { questions: one, source } }, { hang: true }]] }, async (w) => {
+        const run = await w.start();
+        run.say(M1, "Made-up words");
+        const { card } = await said(run, "card");
+        run.answer(card, [{ picked: ["A"] }]);
+        assert.equal(await run.closed, "card-source", source);
+        await until(() => !w.alive(), "the program to end");
+      });
+    }
+    await inWorld({ turns: [[{ unasked: "toolu_x" }, { hang: true }]] }, async (w) => {
+      const run = await w.start();
+      run.say(M1, "Made-up words");
+      assert.equal(await run.closed, "card-source", "a card the host was never asked about");
+    });
+  });
+
+  it("takes a card down when the program takes it back", () => inWorld({ turns: [[{ card: { questions: one, cancel: 200 } }, { say: ["ok"] }]] }, async (w) => {
+    const run = await w.start();
+    run.say(M1, "Made-up words");
+    const { card } = await said(run, "card");
+    assert.deepEqual(await said(run, "card-gone"), { event: "card-gone", card });
+    assert.equal(run.answer(card, [{ picked: ["A"] }]), "request");
+    await said(run, "turn-end");
+  }));
+
+  it("takes the card down when the program dies, and sends no click after", () => inWorld({ dies: "with-card", turns: [[{ card: { questions: one } }]] }, async (w) => {
+    const run = await w.start();
+    run.say(M1, "Made-up words");
+    const { card } = await said(run, "card");
+    assert.equal(await run.closed, "ended");
+    assert.deepEqual(of(run, "card-gone"), [{ event: "card-gone", card }]);
+    const before = w.log().lines.length;
+    assert.equal(run.answer(card, [{ picked: ["A"] }]), "request");
+    assert.equal(run.dismiss(card), "request");
+    await new Promise((done) => setTimeout(done, 100));
+    assert.equal(w.log().lines.length, before);
+  }));
+
+  it("says no quiet line while a card is open", () => inWorld({ turns: [[{ card: { questions: one } }]] }, async (w) => {
+    const run = await w.start({ limits: { quiet: 200 } });
+    run.say(M1, "Made-up words");
+    const { card } = await said(run, "card");
+    await new Promise((done) => setTimeout(done, 600));
+    assert.equal(of(run, "quiet").length, 0);
+    run.answer(card, [{ picked: ["A"] }]);
+    await said(run, "turn-end");
+  }));
+});
+
+describe("Stop", () => {
+  it("throws her waiting words back, and ends the turn as stopped", () => inWorld({ turns: [[{ card: { questions: one } }, { say: ["never"] }]] }, async (w) => {
+    const run = await w.start();
+    run.say(M1, "first");
+    const { card } = await said(run, "card");
+    run.say(M2, "second");
+    await until(() => of(run, "message").length === 2, "next");
+    run.stop();
+    await said(run, "turn-end");
+    assert.deepEqual(of(run, "message").filter((m) => m.state === "dropped").map((m) => m.message), [M2]);
+    assert.deepEqual(of(run, "turn-end"), [{ event: "turn-end", code: "stopped" }]);
+    assert.deepEqual(of(run, "card-gone"), [{ event: "card-gone", card }]);
+    assert.equal(run.answering, false);
+    const interrupt = w.log().lines.filter((line) => line.request?.subtype === "interrupt");
+    assert.deepEqual(interrupt.map((line) => line.request), [{ subtype: "interrupt", cancel_queued: true }]);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(of(run, "turn").length, 1, "her words never run later by themselves");
+  }));
+
+  it("does nothing with nothing under way", () => inWorld({}, async (w) => {
+    const run = await w.start();
+    run.stop();
+    await new Promise((done) => setTimeout(done, 100));
+    assert.equal(w.log().lines.filter((line) => line.request?.subtype === "interrupt").length, 0);
+  }));
+
+  it("ends the program when no result comes", () => inWorld({ stop: "ignored", turns: [[{ hang: true }]] }, async (w) => {
+    const run = await w.start({ limits: { stop: 300 } });
+    run.say(M1, "Made-up words");
+    await said(run, "turn");
+    run.stop();
+    assert.equal(await run.closed, "ended");
+    assert.equal(w.alive(), false);
+  }));
+
+  it("leaves a background job going, which stop-job ends", () => inWorld({ turns: [[{ jobs: ["job-1", "job-2"] }, { hang: true }]] }, async (w) => {
+    const run = await w.start();
+    run.say(M1, "Made-up words");
+    assert.deepEqual(await said(run, "jobs"), { event: "jobs", jobs: ["job-1", "job-2"] });
+    run.stop();
+    await said(run, "turn-end");
+    assert.equal(of(run, "jobs").length, 1, "Stop leaves the jobs");
+    assert.equal(run.stopJob("job-9"), "request");
+    assert.equal(run.stopJob("job-1"), "");
+    assert.deepEqual(await said(run, "jobs", 2), { event: "jobs", jobs: ["job-2"] });
+    assert.deepEqual(w.log().lines.filter((line) => line.request?.subtype === "stop_task").map((line) => line.request), [{ subtype: "stop_task", task_id: "job-1" }]);
+  }));
+});
+
+describe("ending", () => {
+  it("interrupts first, then signals one step at a time until it is gone", () => inWorld({ deaf: ["SIGINT", "SIGTERM"], stop: "ignored", turns: [[{ card: { questions: one } }]] }, async (w) => {
+    const run = await w.start({ limits: { endInterrupt: 200, endInt: 200, endTerm: 200 } });
+    run.say(M1, "Made-up words");
+    const { card } = await said(run, "card");
+    const ending = run.end();
+    assert.deepEqual(of(run, "card-gone"), [{ event: "card-gone", card }]);
+    assert.equal(run.answer(card, [{ picked: ["A"] }]), "request");
+    assert.equal(run.end() === ending || (await run.end()) === (await ending), true, "safe twice");
+    assert.equal(await ending, "asked");
+    assert.equal(w.log().lines.filter((line) => line.request?.subtype === "interrupt").length, 1);
+    assert.deepEqual(run.signals, ["SIGINT", "SIGTERM", "SIGKILL"]);
+    assert.equal(w.alive(), false);
+  }));
+
+  it("stops at the step that ends it, and asks no interrupt when nothing is under way", () => inWorld({}, async (w) => {
+    const run = await w.start();
+    await run.end();
+    assert.deepEqual(run.signals, ["SIGINT"]);
+    assert.equal(w.log().lines.filter((line) => line.request?.subtype === "interrupt").length, 0);
+  }));
+
+  it("ends a program left by an earlier host only while it is that process", async () => {
+    const signals = [];
+    const kill = (pid, signal) => signals.push([pid, signal]);
+    const limits = { endInt: 50, endTerm: 50, endKill: 50 };
+    assert.equal(await endLeft({ pid: 4242, start: "then" }, { kill, startOf: () => "another", limits }), true);
+    assert.deepEqual(signals, []);
+    let asked = 0;
+    assert.equal(await endLeft({ pid: 4242, start: "then" }, { kill, startOf: () => (signals.length ? "another" : "then"), limits }), true);
+    assert.deepEqual(signals, [[4242, "SIGINT"]], "the pid taken by another between two steps gets no more");
+    signals.length = 0;
+    assert.equal(await endLeft({ pid: 4242, start: "then" }, { kill, startOf: () => ((asked += 1), "then"), limits }), false);
+    assert.deepEqual(signals, [[4242, "SIGINT"], [4242, "SIGTERM"], [4242, "SIGKILL"]]);
+    signals.length = 0;
+    const gone = () => {
+      throw Object.assign(new Error("gone"), { code: "ESRCH" });
+    };
+    assert.equal(await endLeft({ pid: 4242, start: "then" }, { kill: gone, startOf: () => "then", limits }), true);
   });
 });

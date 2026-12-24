@@ -8,6 +8,8 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { LOCK_LIVE } from "./chat-lock.js";
+import { sameProcess } from "./chat-run.js";
+import { REFUSED } from "./studio.js";
 
 /** Every time limit of her chat, in ms (plan part 1, Time limits). */
 export const CHAT_LIMITS = Object.freeze({
@@ -31,7 +33,14 @@ const DRAIN_MS = 500;
 /** Tools her chat must never be given. */
 const NEVER_HERS = ["Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"];
 
+/** What Claude is told of a card of another shape than one the window can draw, and of a card she closed. */
+const NOT_SHOWN = "That card could not be shown. Ask in words instead.";
+const CLOSED = "She closed the card without answering.";
+const NOT_IN_CHAT = "Not in this chat.";
+
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const filled = (v) => typeof v === "string" && v.trim() !== "";
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const realOrNull = (path) => {
   try {
     return typeof path === "string" ? realpathSync.native(path) : null;
@@ -39,6 +48,64 @@ const realOrNull = (path) => {
     return null;
   }
 };
+
+/** A card's questions as the window draws them, or null for any other shape: 1 to 4 questions of different text, each with
+    options whose labels are different. */
+function cardOf(input) {
+  const questions = input?.questions;
+  if (!Array.isArray(questions) || questions.length < 1 || questions.length > 4) return null;
+  const asked = new Set();
+  const shown = [];
+  for (const q of questions) {
+    if (!isObject(q) || !filled(q.question) || asked.has(q.question) || !Array.isArray(q.options) || !q.options.length) return null;
+    asked.add(q.question);
+    const labels = new Set();
+    for (const option of q.options) {
+      if (!isObject(option) || !filled(option.label) || labels.has(option.label)) return null;
+      labels.add(option.label);
+    }
+    const text = (v) => (typeof v === "string" ? v : "");
+    shown.push({ question: q.question, header: text(q.header), options: q.options.map((o) => ({ label: o.label, description: text(o.description) })), many: q.multiSelect === true });
+  }
+  return shown;
+}
+
+/** Her answers to the card `shown`, by question, from what the window gave: one entry a question, each { picked: [labels] } (one
+    unless the question takes many) or { typed: words }. Null when any is not that. */
+function answersFor(shown, given) {
+  if (!Array.isArray(given) || given.length !== shown.length) return null;
+  const answers = shown.map((question, i) => {
+    const answer = given[i];
+    if (!isObject(answer) || Object.keys(answer).length !== 1) return null;
+    if (filled(answer.typed)) return [question.question, answer.typed];
+    const { picked } = answer;
+    const fits = Array.isArray(picked) && picked.length >= 1 && (question.many || picked.length === 1) && new Set(picked).size === picked.length
+      && picked.every((label) => question.options.some((option) => option.label === label));
+    return fits ? [question.question, question.many ? picked : picked[0]] : null;
+  });
+  return answers.includes(null) ? null : Object.fromEntries(answers);
+}
+
+/** End a program an earlier host left, recorded as { pid, start }, which is not a child of this one: SIGINT, SIGTERM, then
+    SIGKILL, asking before each that the pid is still that process. True once it is gone. */
+export async function endLeft(recorded, { kill = (pid, signal) => process.kill(pid, signal), startOf, limits: given = {} } = {}) {
+  const limits = { ...CHAT_LIMITS, ...given };
+  const same = () => sameProcess(recorded, startOf ? { startOf } : {});
+  for (const [signal, ms] of [["SIGINT", limits.endInt], ["SIGTERM", limits.endTerm], ["SIGKILL", limits.endKill]]) {
+    if (!same()) return true;
+    try {
+      kill(recorded.pid, signal);
+    } catch (e) {
+      if (e.code === "ESRCH") return true;
+    }
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      if (!same()) return true;
+      await sleep(Math.min(100, ms));
+    }
+  }
+  return !same();
+}
 
 /** "" when a turn's system/init says what was checked at the start, else "changed" (another version of Claude Code than was
     checked) or "report". */
@@ -64,8 +131,9 @@ function initFault(line, expect) {
     version, skill, apiKeySource = "none" }, what each turn's report must say. `on(event)` is given what the window is shown, each
     { event, … } without the chat's id and without words.
 
-    The run: { pid, answering, say(message, words), end(), closed }, `closed` resolving with "asked" or the code of the fault it
-    ended by. Its stderr is never read. */
+    The run: { pid, answering, say(message, words), answer(card, answers), dismiss(card), stop(), stopJob(job), end(), closed },
+    `closed` resolving with "asked" or the code of the fault it ended by. answer, dismiss and stopJob give "" or "request" for one
+    that is not there to do. Its stderr is never read. */
 export function startClaude({ program, args, env, cwd, lock, expect, on = () => {}, limits: given = {}, spawn = nodeSpawn }) {
   const limits = { ...CHAT_LIMITS, ...given };
   const want = JSON.parse(JSON.stringify(lock));
@@ -91,6 +159,12 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
     const unread = new Set();
     let trouble = {};
     let signingOut = false;
+
+    // The cards open, by the request's id; the AskUserQuestion calls seen, and those her own click answered; the background jobs.
+    const cards = new Map();
+    const asked = new Set();
+    const answered = new Set();
+    let jobs = [];
 
     // Claude's words.
     const blocks = [];
@@ -118,32 +192,51 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
 
     const arm = () => {
       clearTimeout(quietTimer);
-      if (finished || code !== null || quietSaid || !answering()) return;
+      if (finished || code !== null || quietSaid || cards.size || !answering()) return;
       quietTimer = setTimeout(() => {
         quietSaid = true;
         emit({ event: "quiet" });
       }, limits.quiet);
     };
 
+    /** Take every open card down: none can be answered after. */
+    const dropCards = () => {
+      const open = [...cards.keys()];
+      cards.clear();
+      if (ready) for (const card of open) on({ event: "card-gone", card });
+    };
+
     const wait = (ms) => Promise.race([closed, new Promise((done) => setTimeout(done, ms).unref())]);
-    /** End the program: ask, then make it. */
-    const stopProgram = async () => {
-      if (finished) return;
-      child.kill("SIGINT");
-      await wait(limits.endInt);
-      if (finished) return;
-      child.kill("SIGKILL");
-      await wait(limits.endKill);
-    };
-    const end = async () => {
-      code ??= "asked";
-      await stopProgram();
-      return closed;
-    };
+    /** End the program, a step at a time until it is gone: ask, ask again, then make it. */
+    let stopping = null;
+    const stopProgram = () =>
+      (stopping ??= (async () => {
+        for (const [signal, ms] of [["SIGINT", limits.endInt], ["SIGTERM", limits.endTerm], ["SIGKILL", limits.endKill]]) {
+          if (finished) return;
+          child.kill(signal);
+          await wait(ms);
+        }
+      })());
+    let ending = null;
+    /** End the chat as she asks: her cards go, a reply under way is interrupted first, then the program is ended. */
+    const end = () =>
+      (ending ??= (async () => {
+        code ??= "asked";
+        dropCards();
+        clearTimeout(quietTimer);
+        if (!finished && answering()) {
+          control({ subtype: "interrupt", cancel_queued: true });
+          const deadline = Date.now() + limits.endInterrupt;
+          while (!finished && answering() && Date.now() < deadline) await sleep(10);
+        }
+        await stopProgram();
+        return closed;
+      })());
     const fault = (why) => {
       if (code !== null || finished) return;
       code = why;
       clearTimeout(quietTimer);
+      dropCards();
       void stopProgram();
     };
 
@@ -153,6 +246,8 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
       clearTimeout(quietTimer);
       clearTimeout(stopTimer);
       clearTimeout(readyTimer);
+      dropCards();
+      jobs = [];
       // What was never read is given back, as words a Stop threw out are.
       if (ready) for (const message of unread) on({ event: "message", message, state: "dropped" });
       unread.clear();
@@ -170,6 +265,41 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
       },
       closed,
       end,
+      answer(card, given) {
+        const open = cards.get(card);
+        const answers = open && !finished && code === null ? answersFor(open.shown, given) : null;
+        if (!answers) return "request";
+        cards.delete(card);
+        answered.add(open.toolId);
+        write({ type: "control_response", response: { subtype: "success", request_id: card, response: { behavior: "allow", updatedInput: { questions: open.questions, answers } } } });
+        quietSaid = false;
+        arm();
+        return "";
+      },
+      dismiss(card) {
+        if (!cards.has(card) || finished || code !== null) return "request";
+        cards.delete(card);
+        respond(card, { behavior: "deny", message: CLOSED });
+        quietSaid = false;
+        arm();
+        return "";
+      },
+      /** Stop the reply under way, and throw out her words still waiting. A background job goes on. */
+      stop() {
+        if (finished || code !== null || !answering()) return;
+        // A turn under way or coming must end with a result; words only waiting are thrown out and no result follows.
+        const coming = turnOpen || unsaid;
+        control({ subtype: "interrupt", cancel_queued: true });
+        if (coming) {
+          clearTimeout(stopTimer);
+          stopTimer = setTimeout(() => fault("ended"), limits.stop);
+        }
+      },
+      stopJob(job) {
+        if (finished || code !== null || !jobs.includes(job)) return "request";
+        control({ subtype: "stop_task", task_id: job });
+        return "";
+      },
       say(message, words) {
         if (finished || code !== null) return false;
         unread.add(message);
@@ -226,6 +356,39 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
       }
     };
 
+    const respond = (requestId, response) => write({ type: "control_response", response: { subtype: "success", request_id: requestId, response } });
+
+    /** A request of the program's: a card is kept and shown, and everything else refused. */
+    const requested = (line) => {
+      const request = line.request ?? {};
+      if (request.subtype !== "can_use_tool") {
+        write({ type: "control_response", response: { subtype: "error", request_id: line.request_id, error: NOT_IN_CHAT } });
+        return;
+      }
+      if (request.tool_name !== "AskUserQuestion") {
+        respond(line.request_id, { behavior: "deny", message: REFUSED });
+        return;
+      }
+      const shown = cardOf(request.input);
+      if (!shown) {
+        respond(line.request_id, { behavior: "deny", message: NOT_SHOWN });
+        return;
+      }
+      cards.set(line.request_id, { toolId: request.tool_use_id, questions: request.input.questions, shown });
+      asked.add(request.tool_use_id);
+      clearTimeout(quietTimer);
+      emit({ event: "card", card: line.request_id, questions: shown });
+    };
+
+    /** Who answered: a card's result that is not an error must say her own click, and be of a card this run answered. */
+    const results = (line) => {
+      for (const block of Array.isArray(line.message?.content) ? line.message.content : []) {
+        if (block?.type !== "tool_result" || !asked.delete(block.tool_use_id) || block.is_error) continue;
+        const meta = (Array.isArray(line.tool_result_meta) ? line.tool_result_meta : []).find((entry) => entry?.id === block.tool_use_id);
+        if (meta?.permission_decision?.source !== "user_temporary" || !answered.has(block.tool_use_id)) fault("card-source");
+      }
+    };
+
     const reply = (line) => {
       if (line.api_error) {
         trouble.apiError = line.api_error;
@@ -234,6 +397,7 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
       }
       if (line.message?.model === "<synthetic>" || !Array.isArray(line.message?.content)) return;
       for (const block of line.message.content) {
+        if (block?.type === "tool_use" && block.name === "AskUserQuestion") asked.add(block.id);
         if (block?.type !== "text" || typeof block.text !== "string") continue;
         if (open && !open.whole && !open.gone && open.message === line.message.id) {
           open.whole = true;
@@ -262,6 +426,7 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
       open = null;
       blocks.length = 0;
       clearTimeout(stopTimer);
+      dropCards();
       emit({ event: "turn-end", code: how, ...resets });
     };
 
@@ -294,7 +459,19 @@ export function startClaude({ program, args, env, cwd, lock, expect, on = () => 
         return;
       }
       quietSaid = false;
-      if (line.type === "command_lifecycle") lifecycle(line);
+      if (line.type === "control_request") requested(line);
+      else if (line.type === "control_cancel_request") {
+        if (cards.delete(line.request_id)) emit({ event: "card-gone", card: line.request_id });
+      } else if (line.type === "control_response") {
+        // An interrupt's answer names the waiting words it threw out.
+        for (const message of line.response?.response?.cancelled ?? []) {
+          if (unread.delete(message)) emit({ event: "message", message, state: "dropped" });
+        }
+      } else if (line.type === "user") results(line);
+      else if (line.type === "system" && line.subtype === "background_tasks_changed") {
+        jobs = (Array.isArray(line.tasks) ? line.tasks : []).map((task) => task?.task_id).filter(filled);
+        emit({ event: "jobs", jobs: [...jobs] });
+      } else if (line.type === "command_lifecycle") lifecycle(line);
       else if (line.type === "system" && line.subtype === "init") {
         const why = initFault(line, expect);
         if (why) {
