@@ -1,5 +1,5 @@
 {
-  "status": "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026; L4b-1's lines 23 Dec 2026; L4b-2's lines 23 Dec 2026; L4c's lines 23 Dec 2026",
+  "status": "approved by Jason word for word, 17 Dec 2026; L2's lines 18 Dec 2026; L3's lines 22 Dec 2026; L4a's lines 22 Dec 2026; L4b-1's lines 23 Dec 2026; L4b-2's lines 23 Dec 2026; L4c's lines 23 Dec 2026; L5's lines 24 Dec 2026",
   "engine": [
     "Waiting on you",
     "In progress",
@@ -613,21 +613,5 @@
     "close": "Close",
     "newChat": "Start a new chat so it reads this version."
   },
-  "pending": [
-    "Which beat, and what should change?",
-    "Reel Kit sets itself up. If it hasn't, ask Jason.",
-    "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat.",
-    "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat. This chat works until <day>.",
-    "Your videos' chat is in Studio now. Open BRIMM Video Studio and choose Chat.",
-    "The guide is open beside this chat.",
-    "The storyboard of <edit> is open beside this chat. Tell me the beat and what to change, or say \"go\" when it's right.",
-    "The new board of your style is open beside this chat. Does this look like you? Say \"yes\" to keep it, or say what to change.",
-    "Your Reel Kit style is open beside this chat.",
-    "<its> Reel Kit storyboard is ready. Say \"show me the storyboard\" to see it and give your notes, then \"make the changes\", or \"looks good, render it\" if it is right.",
-    "The edit's storyboard, for your notes.",
-    "Pass on your notes on the storyboard.",
-    "This page couldn't be shown. Say \"open it in my browser\".",
-    "This page couldn't be shown. Say \"show my style\" to try again, or ask Jason.",
-    "Start a new chat so it reads this version."
-  ]
+  "pending": []
 }

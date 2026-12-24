@@ -62,6 +62,8 @@ BRIMM Ops takes Studio's hand-off file. These carry over exactly. Change any of 
 
 ## The front door
 
+Sallie talks to Claude in the app's Chat, and in her folder in the Claude app until its two weeks are over.
+
 A session in Studio accepts any input: a full script, an idea with or without notes, or a recording. Determine what the user gave you, ask what you need, and create the right plan.
 
 - **A script** (shot markers like `SHOT 1:`, graphic annotations like `[GRAPHIC: …]` or `[ON SCREEN: …]`, voiceover markers, or several paragraphs of spoken words): parse the cues, shots and lines from it and create the plan in one step with `plan new "<title>" --cue "kind | seconds | words | show" --shot "kind | what" --line "paragraph"`. An explainer script has no shots (`--explainer`).

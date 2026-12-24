@@ -2,10 +2,15 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-24: all of L4 merged; the 1.8.0 release stopped at notarizing
+
+- L4b-1 (#125), L4b-2 (#126) and L4c (#127) are merged, with brimm-operations #82 and #83, and the Mac Studio's live checkout was pulled to 66bcba06 on 23 Dec.
+- The early release of 1.8.0 (build 14) stopped at step 6 on 24 Dec: the login keychain no longer held the notary login "BRIMM notary". Nothing was published. Jason stores it again (`docs/setup/move-to-studio-app.md`, "The notary login"), then the same `ship.sh` command is run again. After it: the one real delete try, then the promotion.
+
 ## 2026-12-23: her chat in the app, L5 part 3 (the move) built, on
 
 - Plan `docs/superpowers/plans/2026-12-23-chat-in-the-app-3-move.md`, Tasks 1-8, on `claude/library-l5-move` (local), with parts 1 and 2 under it. `chatShipped` is on. The guide's change is on `claude/l5-guide` in brimm-operations (local), to be published on the day of the promotion, not before.
-- Waiting on Jason: the words in `library-words.json` `pending` (parts 1 to 3), J1 to J5 (the build takes the defaults), the pictures, checks 1 and 2 with the real `claude` (never run), and his yes to the merge, the release and the promotion. The text for his one step at her laptop and for the two checks is in `.superpowers/sdd/2026-12-23-chat-in-the-app-3-move/`.
+- Jason approved every word (parts 1 to 3), the guide's lines, the defaults J1 to J5 and the line in `CLAUDE.md` on 24 Dec 2026. Check 1, the self-test with the real `claude`, passed on the Mac Studio that day (at 301ff106, 2 seconds). Waiting on Jason: his yes to the merge, check 2 (one real chat in the built app, on his plan), the release and the promotion. The text for his one step at her laptop and for the two checks is in `.superpowers/sdd/2026-12-23-chat-in-the-app-3-move/`.
 - Not tried: the page's view inside the built app by hand (a dropped file, the menu, a cut's playing), a real Reel Kit storyboard, and macOS 13.
 
 ## 2026-12-23: her chat in the app, L5 part 2 (the window) built, off

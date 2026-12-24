@@ -2477,11 +2477,11 @@ describe("her skill in two places: her folder in the Claude app, and her chat in
     }
   });
 
-  it("says Jason's two lines for the app word for word, both waiting for his word", () => {
+  it("says Jason's two lines for the app word for word, both approved", () => {
     const skill = at("app")[".claude/skills/brimm-edit/SKILL.md"];
     for (const key of ["whichBeat", "kitItself"]) {
       assert.ok(skill.includes(`"${move.move[key]}"`), key);
-      assert.ok(move.pending.includes(move.move[key]), key);
+      assert.equal(move.pending.includes(move.move[key]), false, key);
     }
   });
 

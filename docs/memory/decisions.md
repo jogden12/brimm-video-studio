@@ -531,5 +531,5 @@ The plan's questions for Jason (`docs/superpowers/plans/2026-12-23-chat-in-the-a
 - **J2: the old chat comes back by itself while the new one fails**, until the next good reply in the app.
 - **J3: the two weeks do not end on the Mac Studio.**
 - **J4: she is told in her old chat from the first day**, one line at the start of each new chat.
-- **J5: the words as drafted**, marked pending.
+- **J5: the words as drafted.** Jason approved all of them, and the defaults J1 to J4, on 24 Dec 2026.
 

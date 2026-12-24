@@ -1125,10 +1125,9 @@ describe("what is private, and the words", () => {
     assert.ok(readFileSync(chatLogFile(w.home), "utf8").length < 1000);
   });
 
-  it("says only lines of the list's chat section, all of them new ones waiting on Jason", () => {
+  it("says only lines of the list's chat section, each one Jason has approved", () => {
     assert.deepEqual([...APPROVAL.chat].sort(), [...Object.values(CHAT_WORDS), CHAT_ANSWERING].sort());
-    for (const line of APPROVAL.chat) if (line !== "Stopped.") assert.ok(APPROVAL.pending.includes(line), line);
-    assert.equal(APPROVAL.pending.includes("Stopped."), false);
+    for (const line of APPROVAL.chat) assert.equal(APPROVAL.pending.includes(line), false, line);
   });
 });
 
