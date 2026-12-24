@@ -56,7 +56,9 @@ function start() {
   const keep = (type, content, id) => {
     const folder = join(process.env.HOME, ".claude", "projects", claudeDirName(process.cwd()));
     mkdirSync(folder, { recursive: true });
-    appendFileSync(join(folder, `${sid}.jsonl`), `${JSON.stringify({ type, timestamp: new Date().toISOString(), uuid: randomUUID(), message: { role: type, content, ...(id ? { id } : {}) } })}\n`);
+    // A line of hers is kept with its source, which the app's are the SDK.
+    const source = type === "user" && (typeof content === "string" || content.every((block) => block.type === "text")) ? { promptSource: "sdk" } : {};
+    appendFileSync(join(folder, `${sid}.jsonl`), `${JSON.stringify({ type, timestamp: new Date().toISOString(), uuid: randomUUID(), message: { role: type, content, ...(id ? { id } : {}) }, ...source })}\n`);
   };
 
   if (plan.sessionStart !== "none") {

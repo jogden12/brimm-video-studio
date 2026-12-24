@@ -655,7 +655,13 @@ final class AppModel: ObservableObject {
                 // What follows is said while its row is still chosen; once she has chosen another, only a failure is (followOf), so that
                 // a run that failed never ends without a word.
                 switch followOf(action, row: row, reply: reply, chosen: self.chosenKey == row.key) {
-                case .say(let sentence): self.talk(sentence, video: row.id)
+                case .say(let sentence):
+                    // This ends late. While she is in Chat it only leaves the sentence in that video's box: she is not moved.
+                    if self.pane == .chat {
+                        self.chat.suggest(sentence, video: row.id)
+                    } else {
+                        self.talk(sentence, video: row.id)
+                    }
                 case .foot(let words): self.libraryState.said(words)
                 case nil: break
                 }

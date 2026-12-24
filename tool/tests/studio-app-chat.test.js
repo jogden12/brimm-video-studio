@@ -3,7 +3,7 @@
 // ChatClient.swift are asked through studio-check; what studio-check cannot compile (the model and the views) is read as text.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -531,7 +531,9 @@ describe("the chat in the app's model", () => {
     assert.equal((model.match(/self\.say\(/g) ?? []).length, 0);
     assert.match(member(model, "    func newIdea()"), /talk\(LibraryWords\.newIdeaSay, video: nil\)/);
     assert.match(member(model, "    func run(_ action: LibraryAction"), /case \.say\(let sentence\):\s*talk\(sentence, video: row\.id\)/);
-    assert.match(member(model, "    func run(_ action: LibraryAction"), /case \.say\(let sentence\): self\.talk\(sentence, video: row\.id\)/);
+    // A command that ends late talks too, and only leaves the sentence in the box while she is in Chat, which only a chat that is
+    // offered has.
+    assert.match(member(model, "    func run(_ action: LibraryAction"), /\} else \{\s*self\.talk\(sentence, video: row\.id\)/);
   });
 
   it("shows the library for a search, for Show it and for an Add", () => {
@@ -668,5 +670,192 @@ describe("a quit while Claude answers", () => {
     assert.ok(rule.indexOf("filesHoldQuit") < rule.indexOf("chat.holdsQuit") && rule.indexOf("chat.holdsQuit") < rule.indexOf("switch model.quit"));
     assert.match(app(), /private let chatWaitLimit = 20\.0/);
     assert.match(member(app(), "    private func chatDone()"), /guard chatWaiting, !mayQuit else \{ return \}/);
+  });
+});
+
+// MARK: The review's fixes
+
+/** A session's chat of video V, read back and gone on with, words typed in its box, then another chat opened. */
+const HELD = entry(A, { video: V, held: true });
+const LEFT_HELD = [
+  ...up([HELD, entry(B)]), ["choose", { chat: A }, null],
+  ev("history", { id: A, messages: [{ by: "her", text: "SESSION WORDS" }, { by: "claude", text: "Reply" }], more: false }),
+  ...opened(A, V, true), ["type", "half typed"], ["choose", { chat: B }, null], ...history(B), ...opened(B, null, true)
+];
+const over = (words = CHAT_WORDS.dayOver) => ev("shut", { id: A, code: "day-over", words });
+const turnEnd = ev("turn-end", { id: A, code: "done", words: "" });
+const hers = (state) => state.items.filter((item) => item[0] === "hers").map((item) => item[1]);
+
+describe("a chat of a past day, or gone", { skip: noChecker }, () => {
+  const none = (state) => assert.equal(JSON.stringify(state.items).includes("SESSION WORDS"), false);
+
+  it("keeps what she typed and none of its words when the host sweeps it", () => {
+    const r = run(...LEFT_HELD, over(), ev("deleted", { id: A }), ev("chats", { chats: [entry(B)] }), ["choose", { video: V }, null]);
+    none(r.state);
+    assert.deepEqual([r.state.draft, sent(r).at(-1)], ["half typed", `open ${V}`]);
+  });
+
+  it("leaves one the host says is gone as one whose day is past", () => {
+    const r = run(...LEFT_HELD, ["choose", { chat: A }, null], ev("wrong", { do: "open", id: A, code: "gone", words: CHAT_WORDS.gone }));
+    none(r.state);
+    assert.deepEqual([r.state.shown, r.state.phase, r.state.line, r.state.draft, r.state.startsAnew], [{ video: V }, "shut", CHAT_WORDS.gone, "half typed", true]);
+  });
+
+  it("leaves one whose words the host will not give", () => {
+    const r = run(up([HELD]), ["choose", { chat: A }, null], ev("wrong", { do: "read", id: A, code: "day-over", words: CHAT_WORDS.dayOver }));
+    assert.deepEqual([r.state.shown, r.state.phase, r.state.line, r.state.items], [{ video: V }, "shut", CHAT_WORDS.dayOver, []]);
+    assert.equal(r.state.entries.length, 0);
+  });
+
+  it("takes no history that comes after it left", () => {
+    const late = ev("history", { id: A, messages: [{ by: "her", text: "SESSION WORDS" }], more: false });
+    none(run(...LEFT_HELD, over(), late, ["choose", { chat: A }, null]).state);
+  });
+});
+
+describe("Talk to Claude's sentence that comes late, while she is in Chat", () => {
+  it("goes into that video's box, and shows and chooses nothing", { skip: noChecker }, () => {
+    const aside = run(...live(A), ["type", "here"], ["suggest", "Sentence", V]);
+    assert.deepEqual([aside.state.shown, aside.state.draft, sent(aside)], [{ chat: A }, "here", ["open new"]]);
+    assert.equal(run(...live(A), ["suggest", "Sentence", V], ["choose", { video: V }, null]).state.draft, "Sentence");
+    const after = run(up(), ["choose", { video: V }, null], ...opened(A, V), ["type", "mine"], ["suggest", "Sentence", V]);
+    assert.equal(after.state.draft, "mine\nSentence");
+  });
+
+  it("is added so by the model, which moves no keyboard, and the late command asks which half is shown", () => {
+    const suggest = member(code("ChatModel.swift"), "func suggest(");
+    assert.ok(suggest.includes("$0.suggest(words, video: video)"));
+    assert.equal(suggest.includes("focus"), false);
+    const run = member(code("AppModel.swift"), "func run(");
+    assert.match(run, /case \.say\(let sentence\):\s*if self\.pane == \.chat \{\s*self\.chat\.suggest\(sentence, video: row\.id\)\s*\} else \{\s*self\.talk\(sentence, video: row\.id\)/);
+  });
+});
+
+describe("what she types in a card's Something else…", { skip: noChecker }, () => {
+  const item = "1:card:c1";
+  const asked = [...live(A), ...say("m1", "go"), card("c1")];
+  const before = entry(B, { video: W, goes: false });
+
+  it("is kept while she looks elsewhere", () => {
+    const r = run(...asked, ev("chats", { chats: [entry(A), before] }), ["typeCard", item, 0, "Neither"], ["choose", { chat: B }, null], history(B), ["choose", { chat: A }, null]);
+    assert.deepEqual(r.state.cards, [["c1", "Neither", [{ typed: "Neither" }]]]);
+  });
+
+  it("gives way to a pick", () => {
+    const r = run(...asked, ["typeCard", item, 0, "Neither"], ["pickCard", item, 0, 1]);
+    assert.deepEqual(r.state.cards, [["c1", null, [{ picked: ["B"] }]]]);
+  });
+
+  it("goes into the chat's box when the card goes unanswered", () => {
+    for (const gone of [ev("card-gone", { id: A, card: "c1" }), turnEnd]) {
+      const r = run(...asked, ["type", "box"], ["typeCard", item, 0, "Neither"], gone);
+      assert.equal(r.state.draft, "box\nNeither");
+    }
+    const swept = run(...asked, ["typeCard", item, 0, "Neither"], ["hostEnded", 1]);
+    assert.equal(swept.state.draft, "Neither");
+  });
+
+  it("is not put in the box for a card she answered", () => {
+    const r = run(...asked, ["typeCard", item, 0, "Neither"], ["answer", "c1", [{ typed: "Neither" }]], turnEnd);
+    assert.equal(r.state.draft, "");
+  });
+});
+
+describe("a card that went", { skip: noChecker }, () => {
+  const answered = [...live(A), ...say("m1", "go"), card("c1"), ["answer", "c1", [{ typed: "Neither" }]]];
+  const refused = ev("wrong", { do: "answer", id: A, code: "request", words: "" });
+  const cardOf = (state) => state.items.find((item) => item[0] === "card");
+
+  it("does not come back to life when her answer is refused after it", () => {
+    for (const gone of [turnEnd, ev("card-gone", { id: A, card: "c1" })]) {
+      const r = run(...answered, gone, refused);
+      assert.deepEqual([cardOf(r.state)[2], cardOf(r.state)[3], r.state.draft], [null, true, "Neither"]);
+    }
+  });
+
+  it("is open again when her answer is refused while it still waits", () => {
+    assert.deepEqual(cardOf(run(...answered, refused).state).slice(2), [null, false]);
+  });
+
+  it("can't be answered", () => {
+    const r = run(...live(A), ...say("m1", "go"), card("c1"), ev("card-gone", { id: A, card: "c1" }), ["answer", "c1", [{ picked: ["A"] }]]);
+    assert.equal(sent(r).some((s) => s.startsWith("answer")), false);
+  });
+});
+
+describe("a refused message", { skip: noChecker }, () => {
+  const two = [...live(A), ["type", "One"], ["send", "m1"], ["type", "Two"], ["send", "m2"]];
+  const read = [ev("message", { id: A, message: "m2", state: "read" }), ev("turn", { id: A, by: "her", words: "" }), turnEnd];
+
+  it("is the one the host names", () => {
+    const r = run(...two, ev("wrong", { do: "say", id: A, code: "long", words: "x", message: "m1" }), read);
+    assert.deepEqual([r.state.draft, hers(r.state), r.state.answering], ["One", ["Two"], false]);
+  });
+
+  it("is the newest not taken when the host names none", () => {
+    const r = run(...two, ev("wrong", { do: "say", id: A, code: "long", words: "x" }));
+    assert.deepEqual([r.state.draft, hers(r.state)], ["Two", ["One"]]);
+  });
+});
+
+describe("Send and a quit", { skip: noChecker }, () => {
+  it("keeps Send off while quitting", () => {
+    const r = run(...live(A), ["type", "go"], ["quitting"], ["send", "m1"]);
+    assert.deepEqual([r.state.canSend, sent(r).some((s) => s.startsWith("say"))], [false, false]);
+  });
+});
+
+describe("Try again, the box, the card's clicks and the questions", () => {
+  const views = () => code("ChatViews.swift");
+  const model = () => code("ChatModel.swift");
+
+  it("offers Try again only once the host's process has gone, one given up on included", { skip: noChecker }, () => {
+    assert.equal(run(up(), ["gaveUp"]).state.hostGone, false);
+    assert.equal(run(up(), ["gaveUp"], ["hostEnded", -1]).state.hostGone, true);
+  });
+
+  it("asks for that in the view and the model", () => {
+    assert.match(views(), /if case \.ended = chat\.state\.host \{\s*if chat\.state\.hostGone \{\s*small\(LibraryWords\.tryAgain\)/);
+    assert.ok(member(model(), "func tryAgain()").includes("guard case .ended = state.host, state.hostGone else { return }"));
+    // One given up on was closed, so its end is no longer the client's: the state still hears the process is gone.
+    assert.ok(member(model(), "private func ended(").includes("ended === client || (client == nil && closing.isEmpty)"));
+  });
+
+  it("commits what is being composed before a send, and empties the box at once after one", () => {
+    const send = member(model(), "func send()");
+    const order = ["hasMarkedText()", "unmarkText()", "type(", "$0.send(message: id)", "if state.draft.isEmpty { boxView?.string = \"\" }"].map((w) => send.indexOf(w));
+    assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), `send: ${order}`);
+    assert.ok(views().includes("made: { chat.boxView = $0 }"));
+    assert.match(views(), /func makeNSView\(context: Context\) -> NSScrollView \{[\s\S]*made\(view\)/);
+  });
+
+  it("does not write over words an input method is composing", () => {
+    assert.ok(views().includes("if view.string != words && !view.hasMarkedText() {"));
+  });
+
+  it("takes a one-click option only once the card has been still for 0.4 s", { skip: noChecker }, () => {
+    assert.deepEqual([["10", "10.39"], ["10", "10.4"], ["10", "12"]].map((at) => ask("card-settled", at)), [false, true, true]);
+    assert.match(views(), /if draft\.atOnce && !cardSettled\(since: still\.since, now: ProcessInfo\.processInfo\.systemUptime\) \{ return \}/);
+    assert.match(views(), /onChange\(of: card\.frame\(in: \.named\("chat-thread"\)\)\) \{ _ in still\.moved\(\) \}/);
+    assert.match(views(), /\.onAppear \{ still\.moved\(\) \}/);
+  });
+
+  it("puts its questions from the run loop, so the main queue goes on behind them", () => {
+    assert.equal((model().match(/RunLoop\.main\.perform \{ \[weak self\] in self\?\.put\(\) \}/g) ?? []).length, 2);
+    assert.equal(/DispatchQueue\.main\.async[^\n]*put\(\)/.test(model()), false);
+  });
+
+  it("hides the list with Hide chats", () => {
+    assert.match(views(), /if !chat\.listHidden \{\s*ChatList\(/);
+  });
+
+  it("hears no lines of a host it has put by", () => {
+    assert.ok(member(model(), "private func start()").includes("guard let self, let client, client === self.client else { return }"));
+  });
+
+  it("logs fixed words only", () => {
+    const calls = readdirSync(SOURCES).flatMap((name) => [...code(name).matchAll(/LibraryLog\.chat\(([^,]*),/g)].map((m) => m[1]));
+    assert.ok(calls.length > 0);
+    assert.deepEqual(calls.filter((first) => !/^"[a-z-]+"$/.test(first)), []);
   });
 });

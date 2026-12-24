@@ -337,7 +337,8 @@ describe("the sweep", () => {
 
 describe("reading a chat back", () => {
   const at = "2026-12-01T10:00:00.000Z";
-  const user = (content, more = {}) => ({ type: "user", timestamp: at, message: { role: "user", content }, ...more });
+  // A line she typed, as Claude Code keeps one the app sent: no origin, and its source the SDK.
+  const user = (content, more = {}) => ({ type: "user", timestamp: at, message: { role: "user", content }, promptSource: "sdk", ...more });
   const assistant = (messageId, content, more = {}) => ({ type: "assistant", timestamp: at, message: { id: messageId, role: "assistant", model: "claude-x", content }, ...more });
   const card = user([{ type: "tool_result", tool_use_id: "toolu_1", content: "answered" }], { toolUseResult: { questions: [], answers: { "What kind?": "Reel", "Captions?": "No" } } });
 
@@ -361,6 +362,27 @@ describe("reading a chat back", () => {
         user([{ type: "tool_result", tool_use_id: "toolu_2", content: "output" }])
       ]);
       assert.deepEqual(historyOf(w.home, id(1)), { messages: [{ by: "her", at, text: "It's a Reel." }, { by: "card", at, text: "Reel, No" }, { by: "claude", at, text: "One.\n\nTwo." }], more: false });
+    } finally {
+      w.done();
+    }
+  });
+
+  it("gives none of what Claude Code puts in her place, a background job's note among them", () => {
+    const w = world();
+    try {
+      const note = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>";
+      transcript(w.home, id(1), [
+        user("Hers."),
+        // The row as the trial's transcripts have it.
+        { type: "user", timestamp: at, message: { role: "user", content: note }, origin: { kind: "task-notification", producer: "session-task", runId: "r1" }, promptSource: "system" },
+        { type: "user", timestamp: at, message: { role: "user", content: "A line of the program's own." }, promptSource: "system" },
+        { type: "user", timestamp: at, message: { role: "user", content: "From somewhere else." }, origin: { kind: "channel" }, promptSource: "sdk" },
+        { type: "user", timestamp: at, message: { role: "user", content: "With no source." } },
+        user(note),
+        { type: "queue-operation", operation: "enqueue", content: note },
+        { type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: note } }
+      ]);
+      assert.deepEqual(historyOf(w.home, id(1)).messages, [{ by: "her", at, text: "Hers." }]);
     } finally {
       w.done();
     }

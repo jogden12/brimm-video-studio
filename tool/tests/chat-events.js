@@ -25,7 +25,7 @@ export const EVENTS = [
   { chat: 1, event: "turn-end", id, code: "done", words: "" },
   { chat: 1, event: "history", id, messages: [{ by: "her", at: "2026-12-14T15:05:00.000Z", text: "Made-up words" }], more: false },
   { chat: 1, event: "deleted", id },
-  { chat: 1, event: "wrong", do: "say", id, code: "long", words: "Made-up words" },
+  { chat: 1, event: "wrong", do: "say", id, code: "long", words: "Made-up words", message: MESSAGE_ID },
   { chat: 1, event: "ended", code: "asked", words: "" },
   { chat: 1, event: "message", id, message: MESSAGE_ID, state: "next", words: "Made-up words" }
 ];

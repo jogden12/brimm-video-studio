@@ -30,6 +30,9 @@ final class ChatModel: ObservableObject {
     /// It goes up when the box should take the keyboard.
     @Published private(set) var focus = 0
 
+    /// The message box's view, while it is on screen.
+    weak var boxView: NSTextView?
+
     /// Called when the last host has ended, for a quit that waits.
     var onEnded: (() -> Void)?
 
@@ -55,7 +58,7 @@ final class ChatModel: ObservableObject {
     }
 
     func tryAgain() {
-        guard case .ended = state.host else { return }
+        guard case .ended = state.host, state.hostGone else { return }
         start()
     }
 
@@ -72,8 +75,16 @@ final class ChatModel: ObservableObject {
     }
 
     func send() {
+        // What an input method is still composing is hers too: it is committed into the box before the box is read.
+        if let box = boxView, box.hasMarkedText() {
+            box.unmarkText()
+            box.inputContext?.discardMarkedText()
+            type(box.string)
+        }
         let id = UUID().uuidString.lowercased()
         act { $0.send(message: id) }
+        // At once: the emptied box is drawn only later, and a key that came first would bring the sent words back.
+        if state.draft.isEmpty { boxView?.string = "" }
         focus += 1
     }
 
@@ -91,6 +102,28 @@ final class ChatModel: ObservableObject {
     }
 
     func openAgain() { act { $0.openAgain() } }
+
+    /// A sentence for a chat's box that nothing asked her for just now: the keyboard stays where it is.
+    func suggest(_ words: String, video: String?) {
+        act {
+            $0.suggest(words, video: video)
+            return []
+        }
+    }
+
+    func pickCard(_ item: String, _ question: Int, _ option: Int) {
+        act {
+            $0.pickCard(item, question, option)
+            return []
+        }
+    }
+
+    func typeCard(_ item: String, _ question: Int, _ words: String) {
+        act {
+            $0.typeCard(item, question, words)
+            return []
+        }
+    }
 
     /// The app is quitting: nothing starts after this, and the host's stdin is closed, which ends it.
     func endForQuit() {
@@ -154,7 +187,8 @@ final class ChatModel: ObservableObject {
     private func ended(_ ended: ChatClient, status: Int32) {
         closing.removeAll { $0 === ended }
         LibraryLog.chat("ended", status: Int(status))
-        if ended === client {
+        // One given up on was closed first, so it is no longer the client when it ends.
+        if ended === client || (client == nil && closing.isEmpty) {
             client = nil
             act {
                 $0.hostEnded(status: status)
@@ -201,7 +235,8 @@ final class ChatModel: ObservableObject {
         guard next != before else { return }
         state = next
         if let words = chatSays(from: before, to: next) { announce(words) }
-        if next.ask != nil && next.ask != before.ask { DispatchQueue.main.async { [weak self] in self?.put() } }
+        // From the run loop, not the main queue: the question waits inside its block, and the host's lines come on that queue.
+        if next.ask != nil && next.ask != before.ask { RunLoop.main.perform { [weak self] in self?.put() } }
     }
 
     /// Puts the state's question to her and takes the answer.
@@ -216,7 +251,7 @@ final class ChatModel: ObservableObject {
         asking = false
         // The question changed while it was up: the new one is put instead.
         guard state.ask == asked else {
-            DispatchQueue.main.async { [weak self] in self?.put() }
+            RunLoop.main.perform { [weak self] in self?.put() }
             return
         }
         act { state in

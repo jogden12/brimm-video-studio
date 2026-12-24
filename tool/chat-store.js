@@ -156,9 +156,9 @@ export function deleteChat(home, id, { env = process.env } = {}) {
 }
 
 /** Delete the chats whose time is up, never `open`: 30 days after the last message, or after the day a chat was seen to hold a
-    session's words; and drop the record of one whose transcript is gone. A chat not yet marked is asked first. The ids deleted.
-    Throws when the records cannot be read. */
-export function sweepChats({ home, now = Date.now(), open = null, env = process.env }) {
+    session's words; and drop the record of one whose transcript is gone. A chat not yet marked is asked first. The ids deleted, and
+    `on(id, held)` told of each, `held` saying whether it held a session's words. Throws when the records cannot be read. */
+export function sweepChats({ home, now = Date.now(), open = null, env = process.env, on = () => {} }) {
   const today = dayOf(now);
   const deleted = [];
   for (const chat of readChats(home)) {
@@ -167,7 +167,10 @@ export function sweepChats({ home, now = Date.now(), open = null, env = process.
     let heldDay = chat.heldDay;
     if (!lost && heldDay === null && lookHeld({ home, id: chat.id, now, env })) heldDay = readChats(home).find((one) => one.id === chat.id).heldDay;
     const due = lost || Number(now) - Date.parse(chat.last) >= KEPT_MS || (heldDay !== null && heldDay < today);
-    if (due && deleteChat(home, chat.id, { env })) deleted.push(chat.id);
+    if (due && deleteChat(home, chat.id, { env })) {
+      deleted.push(chat.id);
+      on(chat.id, heldDay !== null);
+    }
   }
   return deleted;
 }
@@ -178,6 +181,10 @@ function textOf(content) {
   if (!Array.isArray(content) || !content.length || !content.every((block) => block?.type === "text" && typeof block.text === "string")) return null;
   return content.map((block) => block.text).join("\n\n");
 }
+
+/** Whether a `user` row of a transcript, `said` its words, is a line she typed: what the app sends is kept with the SDK as its source
+    and no origin. A background job's note, and whatever else Claude Code puts in her place, is not. */
+const herOwn = (row, said) => row.promptSource === "sdk" && (row.origin ?? null) === null && !said.trimStart().startsWith("<task-notification>");
 
 /** The chat `id` as it is shown read back: { messages: [{ by: "her" | "claude" | "card", at, text }], more }, the newest 500, or
     null when its transcript cannot be read. Her words, what she answered on a card, and Claude's replies; nothing of a tool, of
@@ -207,7 +214,7 @@ export function historyOf(home, id, { env = process.env } = {}) {
         continue;
       }
       const said = textOf(row.message?.content);
-      if (said !== null && !said.startsWith("[Request interrupted by user")) messages.push({ by: "her", at, text: said });
+      if (said !== null && herOwn(row, said) && !said.startsWith("[Request interrupted by user")) messages.push({ by: "her", at, text: said });
     } else if (row.type === "assistant" && row.message?.model !== "<synthetic>" && Array.isArray(row.message?.content)) {
       for (const block of row.message.content) {
         if (block?.type !== "text" || typeof block.text !== "string" || !block.text) continue;

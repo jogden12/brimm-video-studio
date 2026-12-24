@@ -54,7 +54,9 @@ const keysOf = (line) => Object.keys(line).sort();
 function shapeOf(line) {
   const like = EVENTS.filter((event) => event.event === line.event);
   const found = line.event === "message" && line.state === "next" ? like.at(-1) : like[0];
-  return found ? keysOf(found) : [];
+  // Only a refused say names a message.
+  const keys = found ? keysOf(found) : [];
+  return line.event === "wrong" && line.do !== "say" ? keys.filter((key) => key !== "message") : keys;
 }
 
 /** Starts the stand-in with `scenario`, sends it each of `requests` once the one before is answered or 1 s has passed, and closes
