@@ -206,7 +206,7 @@ As `add.js` has it: JSON, one object a line, over stdin and stdout. Every line, 
 | `turn-end` | `id`, `code: "done" \| "stopped" \| "limit" \| "signed-out" \| "offline" \| "failed"`, `words` ("" for `done`) |
 | `history` | `id`, `messages: [{ by: "her" \| "claude" \| "card", at, text }]`, `more`: the newest 500 |
 | `deleted` | `id` |
-| `wrong` | `do`, `id`, `code`, `words`: a request it did not do. Codes: `request` (`words` ""), `long`, `busy`, `gone`, `before`, `unread`, `kept`, `not-open` (`words` "") |
+| `wrong` | `do`, `id`, `code`, `words`, and for a refused `say` its `message`: a request it did not do. Codes: `request` (`words` ""), `long`, `busy`, `gone`, `before`, `unread`, `kept`, `not-open` (`words` ""), `day-over` (a `say`, an `open` or a `read` of a chat whose day is past: no words of it are given). A sweep says, for each chat it deletes, `shut` `day-over` first if the chat held a session's words, then `deleted`, and `chats` once after them |
 | `ended` | `code: "asked" \| "second" \| "fault"`, `words`. The last line |
 
 **Exit codes**, as `app-only.js`: 0 once `ended` is said; 1 on a fault that says nothing; 2, with nothing printed and stdin unread, under Claude, when the process table can't be read, for a home that isn't usable, or with any argument.

@@ -14,7 +14,7 @@ import { CHAT_ANSWERING, UPDATING, markUpdating } from "../busy.js";
 import { CHAT_WORDS, chatLog, chatLogFile, chatMain } from "../chat-host.js";
 import { chatRunFile } from "../chat-run.js";
 import { noteTried } from "../chat-selftest.js";
-import { chatsFile, noteChatSaid, transcriptOf } from "../chat-store.js";
+import { chatsFile, markHeld, noteChatSaid, transcriptOf } from "../chat-store.js";
 import { runShort } from "../claude-at.js";
 import { markChat } from "../held.js";
 import { settingsFile } from "../settings.js";
@@ -818,6 +818,62 @@ describe("deleting, holding and ending", () => {
     const opened = await h.open({ id });
     assert.deepEqual([opened.event, opened.code, opened.words], ["wrong", "day-over", CHAT_WORDS.dayOver]);
     assert.equal(w.messages().length, 1);
+  });
+
+  it("says the shut before the deletion for a held chat it sweeps that is not open, then the list once", async (t) => {
+    const { w, h, id, transcript } = await marked(t, { turns: [[{ wait: 500 }]] }, { sweep: 100 });
+    await h.next("turn-end");
+    assert.equal((await h.open()).event, "opened");
+    const from = h.events.length;
+    w.later();
+    assert.deepEqual(await h.next("shut"), { chat: 1, event: "shut", id, code: "day-over", words: CHAT_WORDS.dayOver });
+    assert.deepEqual(await h.next("deleted"), { chat: 1, event: "deleted", id });
+    assert.deepEqual((await h.next("chats")).chats, []);
+    assert.deepEqual(h.events.slice(from).map((e) => e.event), ["shut", "deleted", "chats"]);
+    assert.equal(existsSync(transcript), false);
+  });
+
+  it("says them after `ready` for what its first sweep deletes, and no shut for a chat that held nothing", async (t) => {
+    const w = mac(t);
+    w.passed();
+    const day = 86400000;
+    const [held, stale] = [randomUUID(), randomUUID()];
+    for (const [id, at] of [[held, Date.now() - 2 * day], [stale, Date.now() - 31 * day]]) {
+      noteChatSaid(w.home, { id, video: null, build: BUILD, now: at });
+      const file = transcriptOf(w.home, id, { env: { HOME: w.home } });
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `${JSON.stringify({ type: "user", sessionId: id, promptSource: "sdk", message: { role: "user", content: "Made-up words." } })}\n`);
+    }
+    markHeld(w.home, held, Date.now() - 2 * day);
+    const h = w.host();
+    assert.deepEqual((await h.ready).chats, []);
+    await h.next("chats");
+    assert.deepEqual(h.events.map((e) => [e.event, e.id ?? null]).slice(0, 5), [["ready", null], ["shut", held], ["deleted", held], ["deleted", stale], ["chats", null]]);
+  });
+
+  it("gives no words of a chat whose day is past to a read", async (t) => {
+    const { w, h, id } = await marked(t, { turns: [[{ wait: 500 }, { say: ["SESSION WORDS"] }]] });
+    await h.next("turn-end");
+    await h.open();
+    w.later();
+    h.send({ do: "read", id });
+    const said = await h.next("wrong");
+    assert.deepEqual([said.do, said.id, said.code, said.words], ["read", id, "day-over", CHAT_WORDS.dayOver]);
+    assert.equal(h.events.some((e) => e.event === "history"), false);
+  });
+
+  it("names the message a refused say was of", async (t) => {
+    const w = mac(t);
+    w.passed();
+    const h = w.host();
+    await h.ready;
+    const elsewhere = randomUUID();
+    const message = h.say(elsewhere);
+    const said = await h.next("wrong");
+    assert.deepEqual([said.do, said.code, said.message], ["say", "not-open", message]);
+    const { id } = await h.open();
+    const long = h.say(id, "x".repeat(100001));
+    assert.deepEqual([(await h.next("wrong")).message, long.length > 0], [long, true]);
   });
 
   it("says a chat whose Claude Code goes is held and no longer open", async (t) => {

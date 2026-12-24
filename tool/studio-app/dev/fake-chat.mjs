@@ -111,9 +111,9 @@ const listing = () =>
     .map((chat) => ({ id: chat.id, video: chat.video, started: chat.started, last: chat.last, open: open?.id === chat.id, goes: chat.goes ?? goes, held: chat.held ?? false }));
 const sayChats = () => say("chats", { chats: listing() });
 /** As the host says it: an id that isn't one is "". */
-const wrong = (request, id, code, words = "") => say("wrong", { do: typeof request === "string" ? request : "", id: typeof id === "string" ? id : "", code, words });
+const wrong = (request, id, code, words = "", facts = {}) => say("wrong", { do: typeof request === "string" ? request : "", id: typeof id === "string" ? id : "", code, words, ...facts });
 /** A request for a chat that isn't the open one. */
-const notOpen = (request, id) => wrong(request, id, typeof id === "string" ? "not-open" : "request");
+const notOpen = (request, id, facts) => wrong(request, id, typeof id === "string" ? "not-open" : "request", "", facts);
 /** Claude's words kept in the chat's history, as Claude Code's transcript keeps them. */
 const keep = (by, text) => listed(open?.id)?.history.push({ by, at: new Date().toISOString(), text });
 
@@ -283,10 +283,12 @@ async function openChat({ id, video }) {
 }
 
 function saidToClaude({ id, message, words }) {
-  if (scenario === "updating") return wrong("say", id, "updating", WORDS.updating);
-  if (!isOpen(id)) return notOpen("say", id);
-  if (typeof words !== "string" || !words.trim()) return wrong("say", id, "request");
-  if (words.length > 100000) return wrong("say", id, "long", WORDS.long);
+  // A refusal names the message, as the host's does.
+  const of = typeof message === "string" ? { message } : {};
+  if (scenario === "updating") return wrong("say", id, "updating", WORDS.updating, of);
+  if (!isOpen(id)) return notOpen("say", id, of);
+  if (typeof words !== "string" || !words.trim()) return wrong("say", id, "request", "", of);
+  if (words.length > 100000) return wrong("say", id, "long", WORDS.long, of);
   if (!listed(id)) {
     const now = new Date().toISOString();
     chats.push({ id, video: open.video, started: now, last: now, goes: true, history: [] });

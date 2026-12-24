@@ -1775,7 +1775,12 @@ func chatStateValue(_ state: ChatState) -> [String: Any] {
             "older": state.older, "draft": state.draft, "line": state.line as Any? ?? null, "working": state.working,
             "boxOpen": state.boxOpen, "canSend": state.canSend, "canStop": state.canStop, "canDelete": state.canDelete,
             "answering": state.answering, "openID": state.openID as Any? ?? null, "waitsForOpen": state.waitsForOpen, "shownVideo": state.shownVideo as Any? ?? null,
-            "startsAnew": state.startsAnew]
+            "startsAnew": state.startsAnew,
+            "cards": state.items.compactMap { item -> [Any]? in
+                guard case .card(let card) = item.kind else { return nil }
+                let draft = state.cardDraft(item.id, card.questions)
+                return [card.card, draft.typed(0) as Any? ?? null, draft.answers.map { $0.map(\.object) } as Any? ?? null]
+            }]
 }
 
 /// Steps applied to a new state: stdin a list of ["took", event], ["choose", target, words|null] and each other act by its name with
@@ -1817,6 +1822,9 @@ func checkChatRun(_ args: [String]) -> Never {
         case "stopJobs": out = state.stopJobs()
         case "askDelete": state.askDelete(word(1))
         case "openAgain": out = state.openAgain()
+        case "pickCard": state.pickCard(word(1), step[2] as? Int ?? -1, step[3] as? Int ?? -1)
+        case "typeCard": state.typeCard(word(1), step[2] as? Int ?? -1, step[3] as? String ?? "")
+        case "suggest": state.suggest(word(1), video: step[2] as? String)
         default: fail("chat-run knows no act \"\(act)\".")
         }
         for request in out {
@@ -2022,6 +2030,10 @@ case "chat-lines": checkChatLines(rest)
 case "chat-titles": checkChatTitles(rest)
 case "chat-card": checkChatCard(rest)
 case "chat-run": checkChatRun(rest)
+case "card-settled":
+    let at = rest.compactMap(Double.init)
+    guard at.count == 2 else { fail("card-settled takes when the card moved and now.") }
+    emit(cardSettled(since: at[0], now: at[1]))
 case "chat-text": checkChatText(rest)
 case "box-key": checkBoxKey(rest)
 case "follows-end": checkFollowsEnd(rest)

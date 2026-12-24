@@ -318,7 +318,9 @@ private struct ChatMessage: View {
             case .claude(let text):
                 ChatWords(text: text).equatable()
             case .card(let card):
-                ChatCardView(card: card) { answers in chat.answer(card.card, answers) }
+                ChatCardView(
+                    card: card, draft: chat.state.cardDraft(item.id, card.questions), pick: { chat.pickCard(item.id, $0, $1) },
+                    type: { chat.typeCard(item.id, $0, $1) }, act: { chat.answer(card.card, $0) })
             case .note(let words):
                 Text(verbatim: words).font(LibraryFont.small).foregroundColor(Brand.muted).textSelection(.enabled)
             }
@@ -420,43 +422,44 @@ private struct CardOptionStyle: ButtonStyle {
     }
 }
 
-/// Her choices on one card until she answers it.
-final class CardChoice: ObservableObject {
-    @Published var draft: CardDraft
-    /// The questions whose "Something else…" is open.
-    @Published var typing: Set<Int> = []
+/// When a card last appeared or moved. It is not published: it only decides whether a click counts.
+private final class Still: ObservableObject {
+    private(set) var since = ProcessInfo.processInfo.systemUptime
 
-    init(_ questions: [ChatQuestion]) { draft = CardDraft(questions) }
+    func moved() { since = ProcessInfo.processInfo.systemUptime }
 }
 
 /// Claude's question: one button an option and "Something else…". One question of one choice is answered by one click; any other by
-/// Send answer. No key answers it.
+/// Send answer. No key answers it. What she has picked and typed is the state's (`draft`), so it lasts while she looks elsewhere.
 struct ChatCardView: View {
     let card: ChatCard
+    let draft: CardDraft
+    let pick: (Int, Int) -> Void
+    let type: (Int, String) -> Void
     let act: ([ChatAnswer]) -> Void
-    @StateObject private var choice: CardChoice
-
-    init(card: ChatCard, act: @escaping ([ChatAnswer]) -> Void) {
-        self.card = card
-        self.act = act
-        _choice = StateObject(wrappedValue: CardChoice(card.questions))
-    }
+    @StateObject private var still = Still()
 
     private var open: Bool { card.answers == nil && !card.gone }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(card.questions.indices, id: \.self) { at in question(at, card.questions[at]) }
-            if open && !choice.draft.atOnce {
+            if open && !draft.atOnce {
                 Button(action: send) { ButtonWords(words: LibraryWords.sendAnswer) }
                     .buttonStyle(MainButtonStyle())
                     .accessibilityLabel(LibraryWords.sendAnswer)
-                    .disabled(choice.draft.answers == nil)
+                    .disabled(draft.answers == nil)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(Rectangle().stroke(card.gone ? Brand.line : Brand.primary, lineWidth: 1))
+        .background(
+            GeometryReader { card in
+                Color.clear
+                    .onAppear { still.moved() }
+                    .onChange(of: card.frame(in: .named("chat-thread"))) { _ in still.moved() }
+            })
         .accessibilityElement(children: .contain)
         .accessibilityLabel(LibraryWords.asks(card.questions.first?.question ?? ""))
     }
@@ -481,7 +484,7 @@ struct ChatCardView: View {
 
     /// Whether an option is filled: picked before she answers, and in her answer once she has.
     private func filled(_ at: Int, _ number: Int, _ option: ChatOption) -> Bool {
-        guard let answers = card.answers else { return choice.draft.isPicked(at, number) }
+        guard let answers = card.answers else { return draft.isPicked(at, number) }
         if answers.indices.contains(at), case .picked(let labels) = answers[at] { return labels.contains(option.label) }
         return false
     }
@@ -490,9 +493,12 @@ struct ChatCardView: View {
         let picked = filled(at, number, option)
         let words = picked ? Brand.onPrimary : (card.answers != nil && !picked ? Brand.muted : Brand.text)
         return Button(action: {
-            choice.typing.remove(at)
-            choice.draft.pick(at, number)
-            if choice.draft.atOnce { send() }
+            // A card that has only just come or moved takes no click that answers it at once.
+            if draft.atOnce && !cardSettled(since: still.since, now: ProcessInfo.processInfo.systemUptime) { return }
+            var next = draft
+            next.pick(at, number)
+            pick(at, number)
+            if next.atOnce, let answers = next.answers { act(answers) }
         }) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: option.label).font(LibraryFont.uiMedium)
@@ -521,24 +527,21 @@ struct ChatCardView: View {
             if answers.indices.contains(at), case .typed(let words) = answers[at] {
                 Text(verbatim: words).font(LibraryFont.ui).textSelection(.enabled)
             }
-        } else if choice.typing.contains(at) {
+        } else if draft.typed(at) != nil {
             HStack(spacing: 8) {
-                TextField(LibraryWords.somethingElse, text: Binding(get: { choice.draft.typed(at) ?? "" }, set: { choice.draft.typing(at, $0) }))
+                TextField(LibraryWords.somethingElse, text: Binding(get: { draft.typed(at) ?? "" }, set: { type(at, $0) }))
                     .font(LibraryFont.ui)
                     .brandField()
                     .accessibilityLabel(LibraryWords.somethingElse)
-                if choice.draft.atOnce {
+                if draft.atOnce {
                     Button(action: send) { ButtonWords(words: LibraryWords.sendAnswer) }
                         .buttonStyle(MainButtonStyle())
                         .accessibilityLabel(LibraryWords.sendAnswer)
-                        .disabled(choice.draft.answers == nil)
+                        .disabled(draft.answers == nil)
                 }
             }
         } else {
-            Button(action: {
-                choice.typing.insert(at)
-                choice.draft.typing(at, "")
-            }) {
+            Button(action: { type(at, "") }) {
                 Text(verbatim: LibraryWords.somethingElse).font(LibraryFont.ui)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -552,7 +555,7 @@ struct ChatCardView: View {
     }
 
     private func send() {
-        if let answers = choice.draft.answers { act(answers) }
+        if let answers = draft.answers { act(answers) }
     }
 }
 
@@ -589,7 +592,7 @@ private struct ChatFoot: View {
                         ZStack(alignment: .topLeading) {
                             ChatBox(
                                 words: chat.state.draft, open: chat.state.boxOpen, focus: chat.focus, type: { chat.type($0) },
-                                send: { chat.send() })
+                                send: { chat.send() }, made: { chat.boxView = $0 })
                             if chat.state.draft.isEmpty {
                                 Text(verbatim: LibraryWords.message)
                                     .font(LibraryFont.ui)
@@ -619,7 +622,10 @@ private struct ChatFoot: View {
     /// Open again for a chat that was shut, New chat where one left for its day being past; Try again for a host that ended.
     @ViewBuilder private var again: some View {
         if case .ended = chat.state.host {
-            small(LibraryWords.tryAgain) { chat.tryAgain() }
+            // Only once its process has gone: one still ending has nothing to start again.
+            if chat.state.hostGone {
+                small(LibraryWords.tryAgain) { chat.tryAgain() }
+            }
         } else if case .shut = chat.state.phase {
             small(chat.state.startsAnew ? LibraryWords.newChat : LibraryWords.openAgain) { chat.openAgain() }
         }
@@ -648,6 +654,8 @@ struct ChatBox: NSViewRepresentable {
     let focus: Int
     let type: (String) -> Void
     let send: () -> Void
+    /// Told of the text view once, so that a send can commit and empty it.
+    let made: (NSTextView) -> Void
 
     private static let least = CGFloat(36)
     private static let most = CGFloat(176)
@@ -719,6 +727,7 @@ struct ChatBox: NSViewRepresentable {
         view.autoresizingMask = [.width]
         view.setAccessibilityLabel(LibraryWords.message)
         view.unregisterDraggedTypes()
+        made(view)
 
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true

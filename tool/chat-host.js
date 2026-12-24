@@ -202,9 +202,10 @@ class Host {
     chatLog(this.home, code, facts, this.now());
   }
 
-  wrong(request, id, code, words = CHAT_WORDS[WRONG_WORDS[code] ?? code] ?? "") {
+  /** A request not done, and why; `facts` are what more of it is said, a refused say's message. */
+  wrong(request, id, code, words = CHAT_WORDS[WRONG_WORDS[code] ?? code] ?? "", facts = {}) {
     this.log("refused-request", isId(id) ? { chat: id } : {});
-    this.say("wrong", { do: REQUESTS.includes(request) ? request : "", id: isId(id) ? id : "", code, words });
+    this.say("wrong", { do: REQUESTS.includes(request) ? request : "", id: isId(id) ? id : "", code, words, ...facts });
   }
 
   /** Why the chat of the record `chat` cannot be gone on with: the day it was kept for is past, or Studio is another build. */
@@ -272,8 +273,26 @@ class Host {
   }
 
   async sweep() {
-    for (const id of sweepChats({ home: this.home, now: this.now(), open: this.open?.id ?? this.opening, env: this.env })) this.log("deleted", { chat: id });
+    this.tellSwept(this.sweepStore());
     await this.endOver();
+  }
+
+  /** Delete what is due: each chat taken, and whether it held a session's words. */
+  sweepStore() {
+    const swept = [];
+    sweepChats({ home: this.home, now: this.now(), open: this.open?.id ?? this.opening, env: this.env, on: (id, held) => swept.push({ id, held }) });
+    for (const { id } of swept) this.log("deleted", { chat: id });
+    return swept;
+  }
+
+  /** Say what a sweep took, then the list once. One that held a session's words is said shut before it is said deleted, so that the
+      window keeps what she had typed for it. */
+  tellSwept(swept) {
+    for (const { id, held } of swept) {
+      if (held) this.shut(id, "day-over", CHAT_WORDS.dayOver);
+      this.say("deleted", { id });
+    }
+    if (swept.length) this.sayChats();
   }
 
   /** The open chat, when the day it was kept for is past: once no reply is under way it is ended, said why, and deleted. */
@@ -579,30 +598,33 @@ class Host {
     }
   }
 
-  /** The open chat, when `id` is its id. */
-  opened(request, id) {
+  /** The open chat, when `id` is its id; `facts` go with a refusal. */
+  opened(request, id, facts = {}) {
     if (!isId(id)) {
-      this.wrong(request, id, "request");
+      this.wrong(request, id, "request", undefined, facts);
       return null;
     }
     if (this.open?.id !== id) {
-      this.wrong(request, id, "not-open");
+      this.wrong(request, id, "not-open", undefined, facts);
       return null;
     }
     return this.open;
   }
 
   async saidToClaude({ id, message, words }) {
-    if (!isId(id) || !isId(message) || typeof words !== "string" || !words.trim()) return this.wrong("say", id, "request");
-    if (words.length > MOST_WORDS) return this.wrong("say", id, "long");
+    // A refusal names the message, so that the window gives back that one.
+    const of = isId(message) ? { message } : {};
+    const no = (code, said) => this.wrong("say", id, code, said, of);
+    if (!isId(id) || !isId(message) || typeof words !== "string" || !words.trim()) return no("request");
+    if (words.length > MOST_WORDS) return no("long");
     const updating = updatingWhy({ home: this.home, now: this.now() });
-    if (updating) return this.wrong("say", id, "updating", updating);
+    if (updating) return no("updating", updating);
     await this.afterEnd();
-    const chat = this.opened("say", id);
+    const chat = this.opened("say", id, of);
     if (!chat) return undefined;
     this.lookHeld(chat);
     const record = readChats(this.home).find((one) => one.id === id);
-    if (record && !goesOn(record, { build: this.build, today: this.today() })) return this.wrong("say", id, this.whyNot(record));
+    if (record && !goesOn(record, { build: this.build, today: this.today() })) return no(this.whyNot(record));
     if (skillFault(chat.skill, chat.given)) {
       await this.closeOpen();
       return this.shut(id, "plugin");
@@ -610,7 +632,7 @@ class Host {
     // The record first: a chat she has spoken to is one that can be found and deleted.
     noteChatSaid(this.home, { id, video: chat.video, build: this.build, now: this.now() });
     this.answering(chat, true);
-    if (!chat.run.say(message, words)) this.wrong("say", id, "not-open");
+    if (!chat.run.say(message, words)) no("not-open");
     return undefined;
   }
 
@@ -627,8 +649,22 @@ class Host {
 
   history({ id }) {
     if (!isId(id)) return this.wrong("read", id, "request");
-    const known = readChats(this.home).some((chat) => chat.id === id);
+    let record = readChats(this.home).find((chat) => chat.id === id);
+    const known = Boolean(record);
     if (!known && this.open?.id !== id) return this.wrong("read", id, "gone");
+    // No words of a chat whose day is past: it is looked at first, in case no one has marked it yet.
+    if (record) {
+      if (this.open?.id === id) this.lookHeld(this.open);
+      else {
+        try {
+          if (lookHeld({ home: this.home, id, now: this.now(), env: this.env })) this.sayChats();
+        } catch (e) {
+          return this.wrong("read", id, "unread");
+        }
+      }
+      record = readChats(this.home).find((chat) => chat.id === id);
+      if (record && this.whyNot(record) === "day-over") return this.wrong("read", id, "day-over");
+    }
     const history = historyOf(this.home, id, { env: this.env });
     if (!history && known) return this.wrong("read", id, "unread");
     return this.say("history", { id, ...(history ?? { messages: [], more: false }) });
@@ -760,8 +796,10 @@ export async function chatMain(argv, { home, env = process.env, stdin = process.
     else if (!(await host.clearLeft())) code = "fault";
     else {
       host.build = await buildId(host.checkout, { run: host.run, env: { HOME: host.claudeHome, PATH: CHAT_PATH }, limits: host.limits });
-      await host.sweep();
+      // What the first sweep takes is said once the app has been told the host is ready.
+      const swept = host.sweepStore();
       host.say("ready", { chats: host.chats() });
+      host.tellSwept(swept);
       sweeping = setInterval(() => {
         void host.inTurn(() => host.sweep()).catch(() => host.log("fault"));
       }, host.limits.sweep);

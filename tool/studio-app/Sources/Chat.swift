@@ -138,7 +138,7 @@ enum ChatEvent: Equatable {
     case turnEnd(id: String, code: String, words: String)
     case history(id: String, messages: [ChatSaid], more: Bool)
     case deleted(id: String)
-    case wrong(asked: String, id: String, code: String, words: String)
+    case wrong(asked: String, id: String, code: String, words: String, message: String?)
     case ended(code: String, words: String)
 }
 
@@ -242,7 +242,7 @@ func readChatLine(_ line: String) -> ChatEvent? {
         return .deleted(id: id)
     case "wrong":
         guard let code = f.string("code"), let words else { return nil }
-        return .wrong(asked: f.string("do") ?? "", id: id ?? "", code: code, words: words)
+        return .wrong(asked: f.string("do") ?? "", id: id ?? "", code: code, words: words, message: f.string("message"))
     case "ended":
         guard let code = f.string("code"), let words else { return nil }
         return .ended(code: code, words: words)
@@ -322,6 +322,9 @@ struct CardDraft: Equatable {
     /// Her words for a question, or nil until "Something else…" is chosen.
     func typed(_ question: Int) -> String? { words.indices.contains(question) ? words[question] : nil }
 
+    /// Every "Something else…" of hers with words in it, in the questions' order.
+    var ownWords: [String] { words.compactMap { $0 }.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+
     /// One answer a question, in order; nil until each has a pick or words that aren't blank.
     var answers: [ChatAnswer]? {
         var answers: [ChatAnswer] = []
@@ -354,6 +357,10 @@ func boxKey(command: String, shift: Bool) -> BoxKey {
     }
 }
 
+/// Whether a card has been still long enough for one click to answer it: 0.4 s since it appeared or moved, so that a click meant for
+/// what was there a moment before does not. Both times are the system's uptime.
+func cardSettled(since moved: Double, now: Double) -> Bool { now - moved >= 0.4 }
+
 /// Whether new words are followed: the thread's end is at most 80 points below what is in view.
 func followsEnd(below: Double) -> Bool { below <= 80 }
 
@@ -385,6 +392,8 @@ struct ChatCard: Equatable {
     let questions: [ChatQuestion]
     var answers: [ChatAnswer]?
     var gone: Bool
+    /// The host, or its turn, has put it away: her answer refused after that does not bring it back.
+    var went = false
 }
 
 /// One thing of a thread, in the order shown.
@@ -442,6 +451,11 @@ struct ChatState: Equatable {
             typed = now.isEmpty ? words : "\(now)\n\(words)"
         }
 
+        /// Her own words from elsewhere, after what is there.
+        mutating func append(_ words: [String]) {
+            for line in words { typed = typed.isEmpty ? line : "\(typed)\n\(line)" }
+        }
+
         mutating func join(_ other: Draft) {
             returned += other.returned
             if typed.isEmpty { typed = other.typed } else if !other.typed.isEmpty { typed += "\n\(other.typed)" }
@@ -492,6 +506,9 @@ struct ChatState: Equatable {
 
     private var threads: [String: Thread] = [:]
     private var drafts: [ChatTarget: Draft] = [:]
+    /// What she has picked or typed on each card not yet put away, by chat and item (`cardKey`), so that it lasts while she looks
+    /// elsewhere.
+    private var cardDrafts: [String: CardDraft] = [:]
     private var reading: Set<String> = []
     private var listAsked: Set<String> = []
     private var count = 0
@@ -768,12 +785,13 @@ struct ChatState: Equatable {
             entries.removeAll { $0.id == id }
             threads[id] = nil
             drafts[.chat(id)] = nil
+            forgetCards(id)
             if shown == .chat(id) {
                 shown = nil
                 phase = .none
             }
-        case .wrong(let asked, let id, let code, let words):
-            return refused(asked, id, code, words)
+        case .wrong(let asked, let id, let code, let words, let message):
+            return refused(asked, id, code, words, message)
         case .ended(_, let words):
             forgetHost()
             if !quitting { host = .ended(words.isEmpty ? LibraryWords.chatFailed : words) }
@@ -813,7 +831,7 @@ struct ChatState: Equatable {
     }
 
     /// A request of the app's that the host did not do.
-    private mutating func refused(_ asked: String, _ id: String, _ code: String, _ words: String) -> [ChatRequest] {
+    private mutating func refused(_ asked: String, _ id: String, _ code: String, _ words: String, _ message: String?) -> [ChatRequest] {
         switch asked {
         case "open":
             guard let was = opening else { return [] }
@@ -828,7 +846,8 @@ struct ChatState: Equatable {
                 jobNotice = words
                 return []
             }
-            if code == "day-over", let chat = was.id {
+            // One the host no longer has leaves as one whose day is past does: nothing of it stays on screen.
+            if code == "day-over" || code == "gone", let chat = was.id {
                 leave(chat, words)
                 return [.list] + next()
             }
@@ -838,12 +857,24 @@ struct ChatState: Equatable {
             }
             return next()
         case "say":
-            // With no chat open none of hers will be read; any other refusal is of the one message.
-            if code == "not-open" { giveBack(id) } else { giveBackRefused(id) }
+            // The host names the message it refused. One that names none: with no chat open none of hers will be read, and any other
+            // refusal is of one message.
+            if let message {
+                giveBack(id, message: message)
+            } else if code == "not-open" {
+                giveBack(id)
+            } else {
+                giveBackRefused(id)
+            }
             if !words.isEmpty { notice = words }
             if code == "day-over" { dayOver[id] = words }
         case "read":
             reading.remove(id)
+            // No words of a chat whose day is past are given: it leaves.
+            if code == "day-over" {
+                dayOver[id] = words
+                break
+            }
             if threads[id]?.loaded != true {
                 var thread = threads[id] ?? Thread()
                 thread.readFailed = true
@@ -857,6 +888,15 @@ struct ChatState: Equatable {
                 if case .card(let card) = item.kind { return card.answers != nil }
                 return false
             }), case .card(var card)? = threads[id]?.items[at].kind else { return [] }
+            // A card that went while her answer was on its way stays gone, and what she typed waits in the box.
+            if card.went {
+                card.gone = true
+                drafts[.chat(id), default: Draft()].append(
+                    (card.answers ?? []).compactMap { answer in
+                        if case .typed(let typed) = answer { return typed }
+                        return nil
+                    })
+            }
             card.answers = nil
             threads[id]?.items[at].kind = .card(card)
         default:
@@ -908,6 +948,39 @@ struct ChatState: Equatable {
     }
 
     mutating func cancelAsk() { ask = nil }
+
+    /// Talk to Claude's sentence into the box of `video`'s chat, or a new one's, as it stands: nothing is chosen, opened or shown.
+    mutating func suggest(_ words: String, video: String?) {
+        add(words, to: resolved(video.map(ChatTarget.video) ?? .new))
+    }
+
+    /// What she has on the card `item` of the chat shown.
+    func cardDraft(_ item: String, _ questions: [ChatQuestion]) -> CardDraft {
+        shownID.flatMap { cardDrafts[cardKey($0, item)] } ?? CardDraft(questions)
+    }
+
+    mutating func pickCard(_ item: String, _ question: Int, _ option: Int) {
+        filling(item) { $0.pick(question, option) }
+    }
+
+    mutating func typeCard(_ item: String, _ question: Int, _ words: String) {
+        filling(item) { $0.typing(question, words) }
+    }
+
+    private func cardKey(_ id: String, _ item: String) -> String { "\(id)/\(item)" }
+
+    /// Changes what she has on a card of the chat shown that still waits for her.
+    private mutating func filling(_ item: String, _ change: (inout CardDraft) -> Void) {
+        guard let id = shownID, let held = threads[id]?.items.first(where: { $0.id == item }), case .card(let card) = held.kind,
+              card.answers == nil, !card.gone else { return }
+        var draft = cardDraft(item, card.questions)
+        change(&draft)
+        cardDrafts[cardKey(id, item)] = draft
+    }
+
+    private mutating func forgetCards(_ id: String) {
+        cardDrafts = cardDrafts.filter { !$0.key.hasPrefix(cardKey(id, "")) }
+    }
 
     mutating func type(_ words: String) {
         guard let shown else { return }
@@ -972,9 +1045,11 @@ struct ChatState: Equatable {
         guard !gone.contains(id) else { return }
         let kind = (entry(id)?.video ?? videos[id]).map(ChatTarget.video) ?? .new
         giveBack(id)
+        dropCards(id)
         gone.insert(id)
         entries.removeAll { $0.id == id }
         threads[id] = nil
+        forgetCards(id)
         move(.chat(id), to: kind)
         if wanted == .chat(id) { wanted = nil }
         guard shown == .chat(id) else { return }
@@ -1120,9 +1195,15 @@ struct ChatState: Equatable {
         drafts[.chat(id), default: Draft()].returned += held
     }
 
-    /// The message the host refused goes back to its box: the newest it has not said it took. Those before it stay to be read.
+    /// The message the host refused, when it names none: the newest it has not said it took. Those before it stay to be read.
     private mutating func giveBackRefused(_ id: String) {
-        guard var thread = threads[id], let at = thread.held.lastIndex(where: { !$0.taken }) else { return }
+        guard let held = threads[id]?.held.last(where: { !$0.taken }) else { return }
+        giveBack(id, message: held.message)
+    }
+
+    /// One message of `id` still held goes back to its box and out of the thread.
+    private mutating func giveBack(_ id: String, message: String) {
+        guard var thread = threads[id], let at = thread.held.firstIndex(where: { $0.message == message }) else { return }
         let held = thread.held.remove(at: at)
         thread.items.removeAll { $0.id == held.message }
         threads[id] = thread
@@ -1133,12 +1214,18 @@ struct ChatState: Equatable {
         for id in threads.keys { giveBack(id) }
     }
 
-    /// Cards with no answer are gone, those `which` picks.
+    /// The cards `which` picks are put away. One with no answer is gone, and what she had typed on it goes into the chat's box.
     private mutating func dropCards(_ id: String, _ which: (ChatCard) -> Bool = { _ in true }) {
         guard var thread = threads[id] else { return }
         for at in thread.items.indices {
-            guard case .card(var card) = thread.items[at].kind, card.answers == nil, which(card) else { continue }
-            card.gone = true
+            guard case .card(var card) = thread.items[at].kind, !card.gone, which(card) else { continue }
+            card.went = true
+            if card.answers == nil {
+                card.gone = true
+                if let draft = cardDrafts.removeValue(forKey: cardKey(id, thread.items[at].id)), !draft.ownWords.isEmpty {
+                    drafts[.chat(id), default: Draft()].append(draft.ownWords)
+                }
+            }
             thread.items[at].kind = .card(card)
         }
         threads[id] = thread
