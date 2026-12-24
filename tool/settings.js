@@ -20,10 +20,10 @@
 // in BRIMM Marketing Assets › 2026 BRIMM design, beside BRIMM Video.
 //
 //   node settings.js write --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-//                          [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
+//                          [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"] [--claude-app timed|keep]
 //   node settings.js plan --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-//                         [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
-//   node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
+//                         [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"] [--claude-app timed|keep]
+//   node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"] [--claude-app timed|keep]
 //   node settings.js sessions --teachings on --cli-account <email> --app-account <email>
 //   node settings.js sessions --teachings off
 //   node settings.js show
@@ -43,7 +43,8 @@ import { isMain } from "./is-main.js";
 import { waitingToCut } from "./cuts.js";
 import { textWriter } from "./dropbox.js";
 import { homeRefusal, programHome, studioHome } from "./home.js";
-import { ALLOW_DEFAULT, OPEN_LOCK_CLAUDE, gatedReadRules, quotingFault, studioFiles, studioFolder, workshopFolder, writeStudio } from "./studio.js";
+import { ALLOW_DEFAULT, OPEN_LOCK_CLAUDE, gatedReadRules, quotingFault, studioFiles, studioFolder, workshopFolder, writeHerSkill, writeStudio } from "./studio.js";
+import { oldChat } from "./chat-move.js";
 import { isConnector, neverCaught } from "./never.js";
 import { claudeDirName, fold, realOf } from "./places.js";
 import { clearStrictSeen, strictSeen, untiedMark } from "./held.js";
@@ -212,6 +213,7 @@ export function settingsFault(s) {
   if (s.appHandover !== undefined && typeof s.appHandover !== "boolean") return "whether her chat is handed to the app must be true or false";
   if (s.mode !== undefined && s.mode !== "dev" && s.mode !== "off") return 'the mode must be "dev" or "off"';
   if (s.updates !== undefined && s.updates !== "early" && s.updates !== "proven") return 'updates must be "early" or "proven"';
+  if (s.claudeApp !== undefined && s.claudeApp !== "timed" && s.claudeApp !== "keep") return 'the chat in the Claude app must be "timed" or "keep"';
   return "";
 }
 
@@ -352,7 +354,7 @@ export function writeSettings(home, fields, remove = []) {
 const HELP = `This Mac's settings for episodes, kept in ~/Library/Application Support/BRIMM Video/settings.json.
 
   node settings.js write --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
+                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"] [--claude-app timed|keep]
                                write them, as install.sh --machine does, and say where. The settings of the switch that it
                                is told are written with them, read as set reads them, and any setting it is not told is
                                kept. It refuses a value that will not do. Unlike set it changes the drop folder watched
@@ -377,7 +379,7 @@ const HELP = `This Mac's settings for episodes, kept in ~/Library/Application Su
                                a Mac has marked, nor a folder inside one. On a Mac with a drop folder of its own, --drop goes
                                back to one in Dropbox only with --switch-back
   node settings.js plan --machine "<this Mac>" --root "<path to BRIMM Video>" --checkout "<path to BRIMM Video Studio>"
-                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
+                               [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--drop-folder "<path>"] [--exports-folder "<whole path>"] [--switch-back] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"] [--claude-app timed|keep]
                                say what write would write, whole, as JSON, but for the emails of the accounts of the
                                teachings from sessions, shown as (not shown), and then the import it will be (always light),
                                the drop folder as it is now and as it will be, and the exports folder it will be, a line
@@ -385,7 +387,7 @@ const HELP = `This Mac's settings for episodes, kept in ~/Library/Application Su
                                which) and whether macOS may ask about reading it; and, when the folder watched changes, the
                                old one's whole path; or why it would refuse it. Nothing is written. install.sh asks this
                                before it changes anything
-  node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"]
+  node settings.js set [--import light] [--readings on|off] [--handoff 1|2] [--drop Drop|"Unedited Video"] [--exports-folder "<whole path>"] [--app hyperframes|off] [--app-handover on|off] [--mode dev|off] [--updates early|proven] [--design-file "<whole path to a .md file>"] [--claude-app timed|keep]
                                change the settings of the switch to the light import, and say what changed. Any other
                                setting is kept. It does not change the drop folder: it is switched by the installer, which
                                makes the new folder, marks it and points the import at it, after it has checked the old one.
@@ -395,7 +397,9 @@ const HELP = `This Mac's settings for episodes, kept in ~/Library/Application Su
                                version as soon as it is published, and proven once it is promoted. --design-file names the
                                design file Studio takes the style from: a whole path to a .md file, which need not be there
                                yet (Dropbox may not have it). With none named, it is DESIGN-2026.md in
-                               BRIMM Marketing Assets › 2026 BRIMM design, beside BRIMM Video.
+                               BRIMM Marketing Assets › 2026 BRIMM design, beside BRIMM Video. --claude-app keep leaves
+                               her chat in the Claude app working on this Mac; timed (the default) ends it two weeks after
+                               the chat in BRIMM Video Studio first answers. Either is written into her folder at once.
   node settings.js sessions --teachings on --cli-account <email> --app-account <email>
                                record that Jason has checked that the setting letting Anthropic train on chats is off on
                                both accounts that touch a session, the one the claude command is signed in to and the one
@@ -947,6 +951,10 @@ export const SETTABLE = {
     field: "updates", takes: "early or proven", read: (v) => (v === "early" || v === "proven" ? v : undefined), said: String,
     otherwise: "proven", subject: "This Mac's updates", be: "are", was: "they were"
   },
+  "--claude-app": {
+    field: "claudeApp", takes: "timed or keep", read: (v) => (v === "timed" || v === "keep" ? v : undefined), said: String,
+    otherwise: "timed", subject: "The Studio chat in the Claude app", be: "is", was: "it was"
+  },
   // Only the path is checked, never the file: it need not be there yet (Dropbox may not have it).
   "--design-file": {
     field: "designFile", takes: '"<whole path to a .md file>"', read: (v) => (isAbsolute(v) && v.endsWith(".md") ? v : undefined), said: String,
@@ -968,6 +976,10 @@ export const appHandoverOn = (s) => Boolean(s && s.appHandover === true);
     written for an app's copy (Studio app phase 5). */
 export const devMarked = (s) => s?.mode === "dev";
 
+/** Whether this Mac keeps her chat in the Claude app working, two weeks after the app chat began or not (`node settings.js set
+    --claude-app keep`; chat-move.js). */
+export const keepsClaudeApp = (s) => s?.claudeApp === "keep";
+
 /** Which releases this Mac takes: early takes a release when it is published, proven once it is promoted; only "early" makes a Mac early. */
 export const updatesOf = (settings) => (settings?.updates === "early" ? "early" : "proven");
 
@@ -985,7 +997,7 @@ function localTime(d) {
 
 /** `set`: the settings of the switch it is told, changed and checked, each change said. A setting that is as it is told is
     left, and said to be. A change of the drop folder is refused, since the installer makes it: nothing is changed. */
-function set(home, rest, say, plutil = spawnSync, build) {
+function set(home, rest, say, plutil = spawnSync, build, { openMinimum, now, chatShipped } = {}) {
   const told = pairsOf(rest, { ...OF_SET(), "--drop-folder": "--drop-folder" });
   if (!told || !Object.keys(told).length) {
     say(HELP);
@@ -1056,6 +1068,16 @@ function set(home, rest, say, plutil = spawnSync, build) {
     return 1;
   }
   for (const line of lines) say(line);
+  // Her folder's skill follows the setting at once, without waiting for the installer to write the folder again.
+  if (values["--claude-app"] !== undefined) {
+    const after = { ...got.settings, ...changes };
+    try {
+      writeHerSkill(home, { checkout: after.checkout, lock: effectiveLock(after, openMinimum), moved: oldChat(home, { installed: isInstalled(build), keep: keepsClaudeApp(after), now: Number(now), shipped: chatShipped }).over });
+    } catch (e) {
+      say(`The folder for Claude could not be written (${e.code || e.message}).`);
+      return 1;
+    }
+  }
   return 0;
 }
 
@@ -1228,7 +1250,7 @@ function clearChatOutput(tmp, uid, folder) {
     effect, or for the lock --lock names, whatever `openMinimum` is, so that the open shape can be tried by hand before it is
     named; with the port this Mac's settings store, or NO_PORT, never one picked for it. Gives the number it ends with, or a
     promise of it while a port is picked. */
-function studio(home, rest, say, { openMinimum, freePort, tmp, uid, now, build }) {
+function studio(home, rest, say, { openMinimum, freePort, tmp, uid, now, build, chatShipped }) {
   const told = studioToldBy(rest);
   if (!told) {
     say(HELP);
@@ -1256,6 +1278,8 @@ function studio(home, rest, say, { openMinimum, freePort, tmp, uid, now, build }
   }
   const lock = told.print ? (told.lock ?? effectiveLock(would, openMinimum)) : effectiveLock(would, openMinimum);
   const open = lock === "open";
+  // Once the two weeks of the move are over, her folder's skill only says where the chat is now (chat-move.js).
+  const moved = oldChat(home, { installed: isInstalled(build), keep: keepsClaudeApp(would), now: Number(now), shipped: chatShipped }).over;
   const write = (port) => {
     const changes = open ? { ...given, studioNode: told.node, proxyPort: port } : given;
     const facts = open ? factsOf(home, { ...would, ...changes }, { tmp, uid }) : undefined;
@@ -1283,7 +1307,7 @@ function studio(home, rest, say, { openMinimum, freePort, tmp, uid, now, build }
       return 1;
     }
     try {
-      const folder = writeStudio(home, { checkout: would.checkout, node: told.node, lock, facts });
+      const folder = writeStudio(home, { checkout: would.checkout, node: told.node, lock, facts, moved });
       say(open ? `Written: ${folder} (the open lock)` : `Written: ${folder}`);
       return 0;
     } catch (e) {
@@ -1447,7 +1471,7 @@ function mark(rest, say, clone, home) {
     `tmp` and `uid` Claude Code's temp folder and this Mac user's id, which a test gives as its own. The home folder is the one HOME names, as for the
     launch agent and in a shell, and the Mac's own word for it when HOME names none; or the one BRIMM_VIDEO_HOME names (home.js), and a
     BRIMM_VIDEO_HOME that is not a whole path ends it with 2. */
-export function settingsMain(argv, { home, say = (line) => process.stdout.write(`${line}\n`), clone, now = new Date(), openMinimum = OPEN_LOCK_CLAUDE, freePort = freeLocalPort, tmp, uid, env = process.env, plutil = spawnSync, build = buildOf(dirname(dirname(fileURLToPath(import.meta.url)))) } = {}) {
+export function settingsMain(argv, { home, say = (line) => process.stdout.write(`${line}\n`), clone, now = new Date(), openMinimum = OPEN_LOCK_CLAUDE, freePort = freeLocalPort, tmp, uid, env = process.env, plutil = spawnSync, build = buildOf(dirname(dirname(fileURLToPath(import.meta.url)))), chatShipped } = {}) {
   const [command, ...rest] = argv;
   if (command === "--help" || command === "-h") {
     say(HELP);
@@ -1463,11 +1487,11 @@ export function settingsMain(argv, { home, say = (line) => process.stdout.write(
   }
   if (command === "write") return write(home, rest, say, now, plutil, build);
   if (command === "plan") return plan(home, rest, say, now, plutil, build);
-  if (command === "set") return set(home, rest, say, plutil, build);
+  if (command === "set") return set(home, rest, say, plutil, build, { openMinimum, now, chatShipped });
   if (command === "sessions") return sessions(home, rest, say, now, build);
   if (command === "show" && !rest.length) return show(home, say, now, build);
   if (command === "marker") return mark(rest, say, clone, home);
-  if (command === "studio") return studio(home, rest, say, { openMinimum, freePort, tmp, uid, now, build });
+  if (command === "studio") return studio(home, rest, say, { openMinimum, freePort, tmp, uid, now, build, chatShipped });
   if (command === "user-deny") return userDeny(home, rest, say, { tmp, uid, openMinimum, env, build });
   say(HELP);
   return 2;

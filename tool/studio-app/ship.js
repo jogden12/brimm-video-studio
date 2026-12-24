@@ -66,6 +66,7 @@ export const LOCK_FILES = [
   "tool/chat-host.js",
   "tool/chat-lock.js",
   "tool/chat-model.js",
+  "tool/chat-move.js",
   "tool/chat-run.js",
   "tool/chat-selftest.js",
   "tool/chat-store.js",

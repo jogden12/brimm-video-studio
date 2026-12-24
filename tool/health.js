@@ -12,6 +12,7 @@ import { readAccess } from "./access.js";
 import { buildOf, isInstalled } from "./build.js";
 import { AGENT_LABEL } from "./busy.js";
 import { appVersionOf } from "./chain.js";
+import { oldChat } from "./chat-move.js";
 import { lastTried } from "./chat-selftest.js";
 import { currentDesign } from "./design-store.js";
 import { isWhole, textWriter } from "./dropbox.js";
@@ -29,7 +30,7 @@ import { readUpkeep, updateFault } from "./upkeep-record.js";
 import { claudeState, copyFault } from "./setup/checks.js";
 import {
   designFileOf, dropFolderOf, episodesFolder, readSettings, rootGone, runsFolder, settingsFile, statusFileName, studioNodeOf, studioStatusFolder,
-  updatesOf
+  updatesOf, keepsClaudeApp
 } from "./settings.js";
 import { lockBroken, studioFiles, studioFolder } from "./studio.js";
 import { findPrograms } from "./unedited.js";
@@ -217,6 +218,10 @@ export function folderCheck({ home, checkout, node, deps = {} }) {
   const lock = lockFor(own, deps.loosened);
   const facts = lock === "open" ? factsFor(home, own, deps.loosened) : undefined;
   const want = studioFiles({ checkout, node, folder, lock, facts });
+  // Once the two weeks of the move are over, the short skill is as good as today's (chat-move.js): her chat in the app writes it then.
+  const installed = isInstalled(deps.build ?? buildOf(checkout));
+  const { over } = oldChat(home, { installed, keep: keepsClaudeApp(own), now: deps.now ?? Date.now(), shipped: deps.chatShipped });
+  const short = over ? studioFiles({ checkout, node, folder, lock, facts, moved: true })[".claude/skills/brimm-edit/SKILL.md"] : null;
   const have = {};
   for (const [name] of FOLDER_FILES) {
     try {
@@ -239,7 +244,8 @@ export function folderCheck({ home, checkout, node, deps = {} }) {
   const [[, user], ...managed] = sources({ home, deps: deps.loosened });
   if (user?.disableAllHooks === true) return "fail:user-hooks";
   if (managed.some(([, set]) => set?.disableAllHooks === true || set?.allowManagedHooksOnly === true)) return "fail:managed-hooks";
-  for (const [name, code] of FOLDER_FILES) if (!have[name].equals(Buffer.from(want[name]))) return `fail:${code}`;
+  const asWritten = (name, text) => text !== null && have[name].equals(Buffer.from(text));
+  for (const [name, code] of FOLDER_FILES) if (!asWritten(name, want[name]) && !(code === "skill" && asWritten(name, short))) return `fail:${code}`;
   return "ok";
 }
 
@@ -416,7 +422,7 @@ export async function runHealth({ home, app, build, now = Date.now(), tools, cop
   const claude = claudeCheck({ realHome, tools, home, build: isInstalled(copy) && !copy.broken ? `b${copy.build}` : null, deps: d });
   // The installer leaves her folder unwritten only when Claude Code is missing or too old. With any other claude result it wrote her
   // folder, so one that is not there now is missing, not a check that could not be made.
-  const folder = folderCheck({ home, checkout, node, deps: d });
+  const folder = folderCheck({ home, checkout, node, deps: { ...d, now } });
   const checks = {
     copy: copyChecked ? "ok" : copyCheck({ app, tools, checkout, deps: d }),
     notarized: notarizedCheck({ app, deps: d }),

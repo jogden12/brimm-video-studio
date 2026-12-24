@@ -84,7 +84,8 @@ import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.js";
 import { stamp, localDay } from "./shared/text.js";
 import { readEpisode, filesProblems, fileProblems, fileProblemWords, undone, writeEpisode, localStamp, acceptRev, shown as shownAt, claimed, heldElsewhere, heldText, conflictedCopies, conflictedOf, conflictedBy, recordFile, recordNumbers, otherNames, RECORD_DIR, isAnswered, isFromPlan, isPart, isPlannedRecord, shownName, currentReading, answerOf, kindOf as recordKind, namedByFile } from "./episode.js";
-import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName } from "./settings.js";
+import { appOf, effectiveLock, readSettings, teachingsOn, teachingsLapsed, lightImport, episodesFolder, workFolder, episodeWork, runsFolder, dropFolder, dropFolderOf, exportsFolderOf, exportsWords, folderWords, isLocal, studioAllowOf, importingFolderOf, statusFoldersOf, downloadsFolder, needsFilesAccess, settingsFile, devMarked, rootGone, statusFileName, keepsClaudeApp } from "./settings.js";
+import { MOVE_WORDS, isOldChat, oldChat } from "./chat-move.js";
 import { HELD, MATCHED_SESSION, NOT_FOR_SESSION, SESSION as SESSION_COMMANDS, SESSION_TAUGHT, gateFor, namesNoEpisode, heldGateFor, printWhy, noFootageWhy, gated, leftAlone, sessionNotCleared, heldName, gatedName, gatedAsOf, withShortId } from "./gate.js";
 import { isSeenLine, isZoomName, namesOf, sessionLabel, sizeText, spokenMac, unlabelled, withoutNames } from "./kinds.js";
 import { FOLDER_NAME, OTHER_PLACES, REVEAL_ROLES, STAGES as LIBRARY_STAGES, VIEWS as LIBRARY_VIEWS, WORDS as LIBRARY_WORDS, archiveAction, freeAction, filesAction, buttonOf, countsOf, dayWords, dropKey, fileRow, isLibraryGated, isSessionRecord, kindWords, lineDetail, lineOf, linePlace, macViewId, macViews, nameOf, notesOf, opsOf, orderRows, otherMacStage, playAction, projectRows, reelKitRows, revealAction, rowKey, stageOf, tileOf, trailFor, unreadName, viewsOf } from "./library.js";
@@ -119,7 +120,7 @@ import { readEpisodeNow, accountOf, askReelCues, askedAt, READ_KINDS, READ_HOLD_
 import { approve, EDITS } from "./sessions.js";
 import { ITEM_LISTS, CHECK_NAMES, SESSION_LABEL, SESSION_NAME_MOST, accountWhy, teachingsWhy, sessionReading, readTeachings, itemsOf, seenFrom, sessionSeen, herWordsName, isFilesName, isTeachingsName, isTeachingsFile, principleLines, recurringLine, ideaLines, takenLines } from "./teachings.js";
 import { isMedia } from "./lib.js";
-import { quotable, shellWord, studioFiles, studioFolder } from "./studio.js";
+import { folderNode, quotable, shellWord, studioFiles, studioFolder } from "./studio.js";
 import { NEWER_REACHES, brokenLine, buildOf, forThisMac, isInstalled, repairLine } from "./build.js";
 import { AGENT_LABEL, KICK_TIMEOUT_MS, launchdPid, noteChat, updatingWaitedFile, updatingWhy } from "./busy.js";
 import { UNFINISHED, unfinished } from "./set-up.js";
@@ -3209,6 +3210,9 @@ async function behind(ctx) {
   const kicked = lookAfterUpdate(ctx);
   // An installed Mac whose app is another build than the one that last set it up has an update to finish: that is said first.
   if (unfinished(ctx.home, ctx.build)) ctx.say(UNFINISHED);
+  // In the chat in the Claude app, while it still works: where her chat is now, and until when this one works.
+  const { line: moving } = oldChatOf(ctx);
+  if (moving) ctx.say(moving);
   const open = lockFor(ctx.settings, ctx.deps) === "open";
   if (open) {
     let folder = null;
@@ -3298,15 +3302,16 @@ function studioStale(ctx) {
       return null;
     }
   };
-  let node = HOMEBREW_NODE;
-  try {
-    node = JSON.parse(read(".claude/settings.json")).hooks.PreToolUse[0].hooks[0].args[1] || node;
-  } catch (e) {
-    // Settings that cannot be read are out of date too, and Homebrew's node is the one the installer finds.
-  }
+  // Settings that cannot be read are out of date too, and Homebrew's node is the one the installer finds.
+  const node = folderNode(folder) ?? HOMEBREW_NODE;
   const lock = lockFor(ctx.settings, ctx.deps);
-  const want = studioFiles({ checkout: ctx.settings.checkout, node, folder, lock, facts: lock === "open" ? factsFor(ctx.home, ctx.settings, ctx.deps) : undefined });
-  return Object.entries(want).every(([name, text]) => read(name) === text) ? null : { node: nameableNode(node) };
+  const given = { checkout: ctx.settings.checkout, node, folder, lock, facts: lock === "open" ? factsFor(ctx.home, ctx.settings, ctx.deps) : undefined };
+  const want = studioFiles(given);
+  // Once the two weeks of the move are over, the short skill is as current as today's: Studio writes it at the end of them.
+  const skill = ".claude/skills/brimm-edit/SKILL.md";
+  const { over } = oldChat(ctx.home, moveOf(ctx));
+  const short = over ? studioFiles({ ...given, moved: true })[skill] : null;
+  return Object.entries(want).every(([name, text]) => read(name) === text || (name === skill && short !== null && read(name) === short)) ? null : { node: nameableNode(node) };
 }
 
 /** Homebrew's node, which the installer finds, and which is named when her folder's settings name none that can be run. */
@@ -9088,6 +9093,15 @@ export async function editMain(argv, deps = {}) {
   return code;
 }
 
+/** How the move stands for this run (chat-move.js oldChat): { over, line } in the chat in the Claude app, and neither elsewhere. */
+function oldChatOf(ctx) {
+  if (!isOldChat({ home: ctx.home, env: ctx.deps.env || process.env, cwd: ctx.deps.cwd })) return { over: false, line: "" };
+  return oldChat(ctx.home, moveOf(ctx));
+}
+
+/** What chat-move.js oldChat is asked of this Mac; `chatShipped` is a test's own. */
+const moveOf = (ctx) => ({ installed: isInstalled(ctx.build), keep: keepsClaudeApp(ctx.settings), now: ctx.now(), shipped: ctx.deps.chatShipped });
+
 /** editMain's work, for `argv` without `--json`; `json` is whether it was given. */
 async function runMain(argv, deps, json) {
   const say = deps.say || ((line) => process.stdout.write(`${line}\n`));
@@ -9126,6 +9140,13 @@ async function runMain(argv, deps, json) {
   // The command and its words are on ctx, so that findEpisode, which every command finds its episode by, asks the gate (gate.js)
   // before the command goes on: the folder a detached run is given by `--now` is found by it too.
   const ctx = { ...made, asked: { command, words: rest }, json };
+  // Once the two weeks of the move are over, the chat in the Claude app is told where her chat is now and nothing runs for it, `library`
+  // among the commands (chat-move.js). It is noted as a chat's run first, as any refused command is.
+  if (oldChatOf(ctx).over) {
+    noteChat({ home: ctx.home, now: ctx.now() });
+    ctx.say(MOVE_WORDS.moved);
+    return 1;
+  }
   // `library` and its listings only read and start no work (library window design 5.2): they run while an update is under way, and a chat's
   // run of it notes no chat and clears no words files, so it goes before all three, and its words are never handed over (handOverWords).
   // `library places hyperframes open` does start work, and refuses itself while an update is under way (libraryPlaces), as this would.

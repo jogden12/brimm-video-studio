@@ -287,14 +287,14 @@ function openBroken(settings, { checkout, folder, facts, node }) {
     which asks the card exactly as `episodes` prints it and reads a session's words from the file `edit.js` names. The strict lock's
     CLAUDE.md and skill are kept as they are, so that a Mac with the strict lock keeps today's folder. `place` says where the skill is
     read (PLACE): her folder in the Claude app ("claude"), or her chat in the app ("app"), whose rules are CLAUDE-app.md (chat-lock.js). */
-export function studioFiles({ checkout, node, folder, lock = "strict", facts, place = "claude" }) {
+export function studioFiles({ checkout, node, folder, lock = "strict", facts, place = "claude", moved = false }) {
   const open = lock === "open";
   if (!Object.hasOwn(PLACE, place)) throw new Error(`no such place for her skill: ${place}`);
   const here = PLACE[place];
   return {
     "CLAUDE.md": filled(open ? "CLAUDE-open.md" : "CLAUDE.md", { checkout, node }),
     ".claude/settings.json": JSON.stringify(open ? openSettingsOf({ checkout, node, folder, facts }) : settingsOf({ checkout, node, folder }), null, 2) + "\n",
-    ".claude/skills/brimm-edit/SKILL.md": filled(open ? "SKILL-open.md" : "SKILL.md", { checkout, node }, here),
+    ".claude/skills/brimm-edit/SKILL.md": skillText({ checkout, node, lock, place, moved }),
     // The route from a script she has to a plan (PR H4): the skill's rows send Claude to read it, beside SKILL.md. The same file under either lock.
     ".claude/skills/brimm-edit/script.md": filled("script.md", { checkout, node }),
     // Her prompt guide (spec 2026-12-10-prompt-guide-design): help, the guide page and what matches no row. One row of the skill sends
@@ -304,12 +304,63 @@ export function studioFiles({ checkout, node, folder, lock = "strict", facts, pl
   };
 }
 
+/** The text of SKILL.md: the lock's own template filled for `place`, or, when `moved` (chat-move.js: her chat is in the app now), the one
+    that says so and does no more. */
+const skillText = ({ checkout, node, lock, place, moved }) => filled(moved ? "SKILL-moved.md" : lock === "open" ? "SKILL-open.md" : "SKILL.md", { checkout, node }, PLACE[place]);
+
+/** The node her folder's settings run the guard with, or null when the folder `folder` has no settings that name one. */
+export function folderNode(folder) {
+  try {
+    return JSON.parse(readFileSync(join(folder, ".claude", "settings.json"), "utf8")).hooks.PreToolUse[0].hooks[0].args[1] || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Writes her folder's SKILL.md alone, the one the lock and `moved` call for, whole then renamed, and only when it differs: the two
+    weeks of the move end while Studio runs, with no one to run the installer. It makes no folder, and does nothing where her folder, its
+    skill's folder or the node its settings name is not there. Gives back whether it wrote. */
+export function writeHerSkill(home, { checkout, lock = "strict", moved = false }) {
+  let folder;
+  try {
+    folder = realpathSync.native(studioFolder(home));
+  } catch (e) {
+    return false;
+  }
+  const node = folderNode(folder);
+  if (!node || quotingFault({ checkout, node })) return false;
+  const target = join(folder, ".claude", "skills", "brimm-edit", "SKILL.md");
+  const text = skillText({ checkout, node, lock, place: "claude", moved });
+  try {
+    if (readFileSync(target, "utf8") === text) return false;
+  } catch (e) {
+    if (e.code !== "ENOENT") return false;
+  }
+  return writeWhole(target, text);
+}
+
+/** `text` written to a name beside `target` and renamed into place, so a chat that starts meanwhile never reads half a file. The rename
+    replaces the name itself: a link put there becomes a plain file, and what it led to is not written. False, with nothing left beside it,
+    when the folder it goes in is not there; any other failure is thrown. */
+function writeWhole(target, text) {
+  const temp = join(dirname(target), `.${basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    writeFileSync(temp, text);
+    renameSync(temp, target);
+    return true;
+  } catch (error) {
+    rmSync(temp, { force: true });
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 /** Write her folder in `home`: its files, each written to a name beside it and renamed into place, so a chat that starts meanwhile
     never reads half a file, and Pictures/ and Scripts/. Nothing else in it is touched. The hook is given the folder as the disk spells it,
     which is the folder Claude Code runs in, even when it was made by hand in another case. With the open lock it also makes
     the workshop, readable by her alone. A node or a checkout that cannot go inside double quotes (quotable) makes it throw before
     it makes anything. Gives back the folder. */
-export function writeStudio(home, { checkout, node, lock = "strict", facts }) {
+export function writeStudio(home, { checkout, node, lock = "strict", facts, moved = false }) {
   const fault = quotingFault({ checkout, node });
   if (fault) throw new Error(fault);
   if (lock === "open") {
@@ -318,19 +369,11 @@ export function writeStudio(home, { checkout, node, lock = "strict", facts }) {
   }
   mkdirSync(studioFolder(home), { recursive: true });
   const folder = realpathSync.native(studioFolder(home));
-  for (const [name, text] of Object.entries(studioFiles({ checkout, node, folder, lock, facts }))) {
+  for (const [name, text] of Object.entries(studioFiles({ checkout, node, folder, lock, facts, moved }))) {
     const target = join(folder, name);
     mkdirSync(dirname(target), { recursive: true });
-    const temp = join(dirname(target), `.${basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
-    // The rename replaces the name itself: a link put at one of these names becomes a plain file, and what it led to is not
-    // written, and a file whose mode was changed by hand takes a new file's mode. Studio never puts either in her folder.
-    try {
-      writeFileSync(temp, text);
-      renameSync(temp, target);
-    } catch (error) {
-      rmSync(temp, { force: true });
-      throw error;
-    }
+    // A file whose mode was changed by hand takes a new file's mode. Studio never puts one in her folder.
+    writeWhole(target, text);
   }
   mkdirSync(join(folder, "Pictures"), { recursive: true });
   // The scripts she puts in her folder to have a plan made of: a Read inside her folder passes the guard, so Scripts/ needs no change to it.

@@ -593,7 +593,11 @@
   ],
   "move": {
     "whichBeat": "Which beat, and what should change?",
-    "kitItself": "Reel Kit sets itself up. If it hasn't, ask Jason."
+    "kitItself": "Reel Kit sets itself up. If it hasn't, ask Jason.",
+    "soon": "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat.",
+    "until": "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat. This chat works until <day>.",
+    "moved": "Your videos' chat is in Studio now. Open BRIMM Video Studio and choose Chat.",
+    "wayBack": "Until it works, use your Studio chat in the Claude app."
   },
   "pending": [
     "Getting Claude ready…",
@@ -658,6 +662,10 @@
     "Delete",
     "Its words are deleted from this Mac. Your videos and what Studio keeps of them stay.",
     "Which beat, and what should change?",
-    "Reel Kit sets itself up. If it hasn't, ask Jason."
+    "Reel Kit sets itself up. If it hasn't, ask Jason.",
+    "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat.",
+    "You can talk to Claude in Studio now: open BRIMM Video Studio and choose Chat. This chat works until <day>.",
+    "Your videos' chat is in Studio now. Open BRIMM Video Studio and choose Chat.",
+    "Until it works, use your Studio chat in the Claude app."
   ]
 }
