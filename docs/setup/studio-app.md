@@ -16,10 +16,11 @@ The Mac Studio is the development Mac. It runs Studio from its git checkout, and
 - the import's access to its folders, BRIMM Video and its Episodes folder in Dropbox, and at least 10 GB free;
 - the last update: finished, ended well, and no step back to an older build.
 
-From the build that carries the style from one file, it also looks, only reading, at two things that are advisory: they are said, but never hold a build back.
+From the build that carries the style from one file, it also looks, only reading, at two things that are advisory: they are said, but never hold a build back. From the build with Chat in the app there is a third, `seat`.
 
 - `design`: whether the design file the Mac's settings name (`DESIGN-2026.md` in `BRIMM Marketing Assets/2026 BRIMM design/` in Dropbox, unless its `designFile` names another) can be reached (`fail:unread`) and passes Studio's check (`fail:bad`). On a Mac whose Dropbox does not see that folder, each new project takes the Mac's last good copy, or Studio's built-in one, and her chat says so. A folder Dropbox keeps online only is brought down when a chat reads the file, but upkeep's Studio Check cannot bring it down, so it reports `fail:unread` all the same. To put `fail:unread` right: share the `2026 BRIMM design` folder with her Dropbox, or make it available offline (in Finder, Dropbox's Make available offline on the folder), or set `designFile` on that Mac to a copy she has.
 - `kit`: whether HyperFrames' brand kit, as that Mac's app last fetched it, holds an older copy of the design file (`fail:behind`). It is put right by hand on that Mac, as the line Studio says in a chat there: in HyperFrames, open the brand kit, remove the old `DESIGN-2026.md`, then add the one from Dropbox. `skipped:unknown` says nothing: no kit there holds the file, or the design file itself cannot be used.
+- `seat`: whether Claude Code on that Mac is signed in on a Team plan, which the chat in the app is meant to use (`fail:other` for any other plan). It is put right by signing in with the Team account (`claude auth login`), by a person at that Mac. `skipped:unknown` says nothing: it is not signed in, which `claude` says, or gives no plan.
 
 **The status file.** Studio Check writes what it found in two places: on the Mac, as `status.json` in `~/Library/Application Support/BRIMM Video/`, and in Dropbox, as `.studio-status/<this Mac>.json` in the BRIMM Video folder, where Finder does not show it. The Dropbox copy is written only when that folder is there: each time something in it but the hour has changed, and once a day when nothing has. Its time is to the hour. It holds codes only: each check is `ok`, `fail:` and a short code, or `skipped:` and why. It never holds a path, a file's or an episode's name, a person's name, an email or a line of a log. The Mac's own name is the one name in it.
 
@@ -30,7 +31,7 @@ From the build that carries the style from one file, it also looks, only reading
 - **behind**: an older build, reported more than a day after the newer one reached its channel;
 - **quiet**: no report for three days. A shut laptop is quiet, not broken.
 
-A failed advisory check (`kit behind`, `design unread`) never sets the verdict: it is listed after the Mac's line as a note ("Jason's MacBook: healthy, build 11. Note: kit behind."), so a Mac whose design folder is not shared still shows healthy or behind. Neither the canary nor a promotion looks at it, and the canary's line names it as a note too (Jason, 16 Dec 2026: "No, just list it").
+A failed advisory check (`kit behind`, `design unread`, `seat other`) never sets the verdict: it is listed after the Mac's line as a note ("Jason's MacBook: healthy, build 11. Note: kit behind."), so a Mac whose design folder is not shared still shows healthy or behind. Neither the canary nor a promotion looks at it, and the canary's line names it as a note too (Jason, 16 Dec 2026: "No, just list it").
 
 `fleet.js` knows the Macs by a list on the Mac Studio, `fleet.json` in the releases folder (`~/BRIMM Video Work/App releases`), with each Mac's name and whether it is early or proven. It reads the status file of no Mac that is not on that list, and prints nothing from a file but the names on it and the checked codes.
 
@@ -101,6 +102,31 @@ A run that stops before its record prints neither. If it stopped before the feed
 **What Terminal shows.** "Downloading BRIMM Video Studio, build <n>.", "Handing over to the new copy.", then the new copy's lines as they come ("Waiting for this Mac to be free: something is at work on it.", "Putting the new copy in place.", "The older copy in Applications was put in the Trash.", "Finishing the install on this Mac. This can take a few minutes."), and last one sentence. On a Mac set up from the app, it is "BRIMM Video Studio <version>, build <n>, is installed and set up. Start a new chat in Claude so it reads this version." When a download fails, the line's own fetch of the script included, curl's own error line, such as `curl: (6) Could not resolve host: …`, can show above the sentence that says what to do. When the line ends any other way, its last sentence says what happened and what to do next. Something at work on the Mac for half an hour ends it with nothing changed, to be pasted again later. Two more endings ask for Jason: "BRIMM Video Studio's install folder on this Mac could not be made ready, so nothing was changed. Ask Jason.", and, when an earlier install stopped part way and this Mac will not let the older copy be put back, "The older copy of BRIMM Video Studio is hidden in Applications, and this Mac did not let it be put back, so nothing was changed. Ask Jason." (or "your own Applications folder"). Closing the window, or Control-C, before Terminal says "Handing over to the new copy." changes nothing in Applications; a moment after that line the install goes on by itself, whatever the window does. If macOS will not let the new copy replace the old one, the sentence names the way through: "update Studio" in a chat on that Mac, then Install Update, then Install and Relaunch, with an administrator's name and password where the Mac's account may not change Applications. After two hours Terminal says "BRIMM Video Studio is still being installed, and goes on by itself. This window can be closed."
 
 **Jason's MacBook tries it first**, with release 2 (the design's Trial 6). Before release 2 is published, the MacBook is set to proven (by Jason, or by a session on it on his yes), so that upkeep cannot take release 2 first; then it is pasted its own line, which names release 2's build. The steps, with a box for each answer, are on release 2's by-hand page. How Sallie's laptop moves from 1.0.0-beta.4 is Jason's to say (the design's section 9).
+
+## What the release with the chat says and checks
+
+The release that turns on Chat inside Studio (L5; `docs/superpowers/plans/2026-12-23-chat-in-the-app-3-move.md`). When Claude asks for Jason's yes it says:
+
+> This release turns on Chat inside Studio. Nothing new runs in the background: no launch agent is added or changed. It changes the lock's files, so promoting it needs your lock pass or your word to skip it. On her laptop her old chat keeps working for two weeks after her first good chat in Studio, then sends her there.
+
+| # | Check | Who |
+|---|---|---|
+| 1 | The self-test on the real Claude Code, on the Mac Studio: `node tool/chat-selftest.js` says `passed`. It has never been run. It uses a made-up model, so it costs nothing. If it fails, there is no release | Claude, on his yes, since it runs the real `claude` |
+| 2 | One real chat, in the app built from the merged commit, on the Mac Studio: "what's waiting?" answers; "show me the guide" opens it beside the chat; one real storyboard shows whole and its cut plays; `chat-move.json` is there | Claude, on the same yes, by operating the app. It uses his plan |
+| 3 | Published to early Macs. The MacBook's status is healthy, with no `fail:chat` | Claude, by `fleet.js` |
+| 4 | Her laptop is on the Team account | Jason, at her laptop |
+| 5 | Promoted, with `--lock-checked` on his word. Then The BRIMM Guide is published again, not before | Claude, on his yes |
+| 6 | Within a day, her laptop's status is healthy with no `seat` note | Claude, by `fleet.js` |
+
+**If the new chat fails for her** there is nothing to do at first: the old chat works again by itself. If Studio can't tell that it failed (its chat never starts at all), Jason runs this on her laptop, in Terminal:
+
+```
+"/Applications/BRIMM Video Studio.app/Contents/Resources/node/bin/node" "/Applications/BRIMM Video Studio.app/Contents/Resources/Studio/tool/settings.js" set --claude-app keep
+```
+
+The same line with `--claude-app timed` ends it. The whole release is undone as any other: the last good commit is released again as the next build, and its set-up writes today's folder back.
+
+**The Mac Studio:** once merged, the live checkout is pulled on Jason's yes and her folder there is written again, as after any change to the skill. Its app's copy is replaced only for check 2. Its old chat does not end.
 
 ## What stays by hand
 

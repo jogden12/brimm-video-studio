@@ -24,6 +24,7 @@ How it works: `docs/setup/studio-app.md`; the code: `architecture.md`, "Releases
 - **Since 2026-11-03 its launch agent, `com.thebrimm.unedited`, runs from Studio's main checkout, `~/Claude Code/brimm-video-studio`** (check 40, Jason's "Yes, switch it"). Studio's installer kept that label and replaced brimm-video's agent in place, on Jason's yes. Its settings name that checkout, `"app": "hyperframes"` and the light import.
 - **Its drop folder is `~/BRIMM Video Work/Drop`** and its exports go to `~/Downloads` (since check 93, 2026-11-07); the old Dropbox `Drop/Mac Studio` is no longer watched.
 - **The HyperFrames app's own projects folder** is `HyperFrames`, in `BRIMM Video`, in The BRIMM DB in Dropbox (Jason, 2026-11-05; set in `~/Library/Application Support/HyperFrames/projects-folder.json`, which has the full path). It is not a watched folder. Projects started in the app live there. When Studio opens one of its projects in the app, the app puts a link to it in that folder, and the project's files stay in `~/BRIMM Video Work`. The app's old folder, `~/.hyperframes-studio`, keeps the links it held before the change.
+- **Its chat in the Claude app does not end** with the release that puts Chat in the app (L5): the two weeks count only on a Mac the app installed (`build.json`), and this one runs the git checkout.
 - **The Mac app keeps it a git checkout** (`"mode": "dev"`); every other Mac runs the app's own copy. It has no upkeep agent, runs no Studio Check and writes no status file.
 
 ## Sallie's laptop

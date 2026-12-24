@@ -480,3 +480,14 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** `CFFIXED_USER_HOME` does not move a stand-in app's saved preferences: its window frame is written under the real home. Give it the frame as an argument (`"-NSWindow Frame Library" "<frame>"`) and put the saved one back afterwards.
   - **Source:** The L5 part 2 pictures, 23 Dec. **Times:** 1.
 
+## Her chat becomes the app's (L5 part 3)
+
+- **Lesson:** `WKWebView.loadFileURL(_:allowingReadAccessTo:)` does not hold a page in its folder: one drew a picture from the folder beside its own. A content rule that lets through only the page's folder does.
+  - **Source:** The L5 part 3 plan's trial, 23 Dec. **Times:** 1.
+- **Lesson:** WebKit opens a connection to a clicked link's host before it asks the app whether to go there, past the content rule. Sending the view's connections to a port where nothing listens (macOS 14+) stops it, except for this Mac's own addresses.
+  - **Source:** The L5 part 3 page test, 23 Dec. **Times:** 1.
+- **Lesson:** Caching a view's display leaves a `WKWebView` empty: a picture of a window with one needs the view's own snapshot.
+  - **Source:** The L5 part 3 pictures, 23 Dec. **Times:** 1.
+- **Lesson:** A new sign-in to Claude Code turns teachings from sessions off on that Mac until the training check is done again. Say so before asking for one.
+  - **Source:** The L5 part 3 plan, 23 Dec. **Times:** 1.
+

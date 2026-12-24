@@ -523,3 +523,13 @@ Claude's rulings in the plan (`docs/superpowers/plans/2026-12-23-chat-in-the-app
 - **W7: a card with one single-choice question is answered by one click; any other by "Send answer".**
 - **W11: a link shows its words and then its whole address, and only the address can be clicked**, only `http` or `https` to a plain-ASCII host with no user name. Why: what she sees is where it goes.
 
+## Her chat becomes the app's (L5 part 3, 23 Dec 2026)
+
+The plan's questions for Jason (`docs/superpowers/plans/2026-12-23-chat-in-the-app-3-move.md`, For Jason). He has not answered them; the build takes each default:
+
+- **J1: notes on a storyboard are said in the chat** ("Beat 3, make the title bigger"); "open it in my browser" still has Reel Kit's note boxes. No boxes on the page in the app.
+- **J2: the old chat comes back by itself while the new one fails**, until the next good reply in the app.
+- **J3: the two weeks do not end on the Mac Studio.**
+- **J4: she is told in her old chat from the first day**, one line at the start of each new chat.
+- **J5: the words as drafted**, marked pending.
+

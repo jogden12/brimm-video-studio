@@ -127,6 +127,12 @@ Studio's own consent dialogs (`dialog.js`) are unchanged, and consent is still r
 - **The overlap.** The first good chat on a Mac writes the date. Fourteen days later, `writeStudio` puts a short skill in her folder that says to use Chat in Studio. One setting, for Jason, brings the old way back.
 - **BRIMM Ops' guide** quotes about sixty of her phrases. They stay the same; only where she says them changes, in step with that repository.
 
+**Note, 23 Dec 2026, from part 3's build** (`../plans/2026-12-23-chat-in-the-app-3-move.md`, "Where the design needed settling"):
+
+- **The overlap.** `writeStudio` runs only at a set-up, so it cannot act on the day. The chat's host writes her folder's skill again when it starts and each hour. A skill reaches only chats started after it, so the stop is also in `edit.js`, which every Studio command goes through.
+- **The page beside the chat.** `loadFileURL(_:allowingReadAccessTo:)` does not keep a page inside its folder: tried with a made-up page, it drew a picture from the folder beside its own. A content rule that lets through only the page's own folder does. Scripts are off.
+- **Her notes on a storyboard.** They were the web page's own comments, which a page in the app cannot take. She says them in the chat; "open it in my browser" still opens Reel Kit's own page with its note boxes.
+
 ### If Anthropic objects: an API key
 
 Everything about signing in is in one function. A setting, off by default, makes it use a key that Jason puts into the Mac's Keychain himself. Studio never shows, logs or copies it. It is billed by use. Turning it on needs Jason's yes, a change to CLAUDE.md's one-secret rule, and a fresh look at the training gate.

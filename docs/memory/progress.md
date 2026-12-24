@@ -2,6 +2,12 @@
 
 Where Studio stands. Last brought up to date on 2026-12-02 (the distribution, cutout, effects, C11 and RK21 sections only, and the final render's follow-up), and their merges and release 1 that evening, at main 2d81651, and the review's fix pull request after it (merged as #83 on 3 December) and its follow-up's branch; the release 2 section, and #83's merge, were brought up to date on 2026-12-03, and so was the #85 section (its merge, and release 2's taking it in), and the worker's sign-in section (RK7-11) was added, and later its merge (#86); the 2026-11-24 section was written at main 2570bf1, and those below it on 2026-11-15. Dated lines say what was true then; check `git log` and the By-Hand Checks page before relying on them.
 
+## 2026-12-23: her chat in the app, L5 part 3 (the move) built, on
+
+- Plan `docs/superpowers/plans/2026-12-23-chat-in-the-app-3-move.md`, Tasks 1-8, on `claude/library-l5-move` (local), with parts 1 and 2 under it. `chatShipped` is on. The guide's change is on `claude/l5-guide` in brimm-operations (local), to be published on the day of the promotion, not before.
+- Waiting on Jason: the words in `library-words.json` `pending` (parts 1 to 3), J1 to J5 (the build takes the defaults), the pictures, checks 1 and 2 with the real `claude` (never run), and his yes to the merge, the release and the promotion. The text for his one step at her laptop and for the two checks is in `.superpowers/sdd/2026-12-23-chat-in-the-app-3-move/`.
+- Not tried: the page's view inside the built app by hand (a dropped file, the menu, a cut's playing), a real Reel Kit storyboard, and macOS 13.
+
 ## 2026-12-23: her chat in the app, L5 part 2 (the window) built, off
 
 - Plan `docs/superpowers/plans/2026-12-23-chat-in-the-app-2-window.md`, Tasks 1-9, on `claude/library-l5-window` (local). `chatShipped` is false: a real build shows no chat and starts no host.

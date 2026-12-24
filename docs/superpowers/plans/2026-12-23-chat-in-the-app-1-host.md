@@ -34,7 +34,7 @@ What the design left open, settled with the smallest safe choice.
 | R4 | **"Match the build"** is `codesign --verify --strict` on the app; on a git checkout, no tracked file under `tool/` changed | A new, untracked file in the live checkout is not seen. A builder's edit there shuts her chat until it is undone, which is right |
 | R5 | Checks 1 to 3 are kept for as long as the host runs and the program's file (real path, inode, size, time) is the same. Sign-in, check 5 and check 6 are made at every start | A change to Studio's own files while the app is open shows at the next launch |
 | R6 | **A pass is kept for a Claude Code version and a Studio build together** | One more self-test, some seconds, after each Studio update |
-| R7 | A failed self-test is kept, except one that ran out of time or couldn't start, which is tried again at the next launch | A one-off fault of any other kind keeps the chat shut until Claude Code or Studio updates |
+| R7 | **A version counts as failed only when its newest two self-tests with that build both failed.** One that ran out of time is not kept. (Changed by part 1's review.) | One unlucky run costs one more self-test; a fault that comes twice in a row keeps the chat shut until Claude Code or Studio updates |
 | R8 | The status file gets it as `claude: "fail:chat"`. It is an existing check, so no schema change | A failed version holds a release's promotion back, as any failed check does. `--without-canary` is the way past |
 | R9 | **`TMPDIR` stays the Mac's own;** only `CLAUDE_CODE_TMPDIR` is private to the run. `edit.js` starts jobs that outlive the chat, and import locks live in `TMPDIR` | None found |
 | R10 | The run's private folder is `/private/tmp/claude-<uid>/c??????`, removed when `claude` ends. Claude Code keeps its own temp folder only up to 44 bytes, so it must be short | A background command's saved output is gone after the chat ends |
@@ -184,6 +184,7 @@ As `add.js` has it: JSON, one object a line, over stdin and stdout. Every line, 
 | `{do:"read", id}` | gives `history`; starts nothing |
 | `{do:"delete", id}` | |
 | `{do:"end"}` | |
+| `{do:"page-shown", id, at, shown}` | the window's word on a `page` it was given: `at` as the event had it, `shown` true or false (part 3) |
 
 **From the host** (`event`):
 
@@ -204,6 +205,7 @@ As `add.js` has it: JSON, one object a line, over stdin and stdout. Every line, 
 | `card-gone` | `id`, `card` |
 | `jobs` | `id`, `jobs: ["<task id>", …]` |
 | `turn-end` | `id`, `code: "done" \| "stopped" \| "limit" \| "signed-out" \| "offline" \| "failed"`, `words` ("" for `done`) |
+| `page` | `id`, `at`, `kind: "guide" \| "storyboard" \| "style-board"`, `title`, `folder`, `file`: a page a command of the open chat asked to show beside it, once for each asking (part 3) |
 | `history` | `id`, `messages: [{ by: "her" \| "claude" \| "card", at, text }]`, `more`: the newest 500 |
 | `deleted` | `id` |
 | `wrong` | `do`, `id`, `code`, `words`, and for a refused `say` its `message`: a request it did not do. Codes: `request` (`words` ""), `long`, `busy`, `gone`, `before`, `unread`, `kept`, `not-open` (`words` ""), `day-over` (a `say`, an `open` or a `read` of a chat whose day is past: no words of it are given). A sweep says, for each chat it deletes, `shut` `day-over` first if the chat held a session's words, then `deleted`, and `chats` once after them |
@@ -226,7 +228,7 @@ All beside `settings.json` in Studio's support folder, mode 600, written to a na
 1. **A new chat, no transcript yet, on a Mac with any session mark.** `chatHeld` fails closed when it can't read one, so every new chat would count as held. It is asked only once the transcript is there (Task 4).
 2. **She types while a card is open or Claude is answering, then presses Stop.** Her words come back as `dropped`, and never run later by themselves (Task 6).
 3. **`claude` dies with a card open.** The card goes, and a click that arrives afterwards is refused, never sent on after a resume (Task 6).
-4. **A held chat still open past midnight.** The sweep leaves the open chat alone until it ends (Task 4, Task 8).
+4. **A held chat still open past midnight.** It takes no more words. Once no reply is under way the host ends it, says `shut` `day-over`, deletes it, and says `deleted` and `chats`. The sweep itself still leaves the open chat alone (Task 4, Task 8; changed by part 1's review).
 5. **The app sends a broken or unknown line.** `wrong`, and the chat goes on (Task 8).
 
 ## Files
@@ -463,7 +465,7 @@ assert.deepEqual(signals(await endOf({ deaf: ["SIGINT", "SIGTERM"] })), ["SIGINT
   5. says "Made-up words two."; the model starts a reply and hangs; `stop()`; `turn-end` `stopped` → `stop`;
   6. `end()`; gone without SIGKILL → `end`;
   7. all within `selfTest` ms → `time`.
-- `lastTried(home, { claude, build })` → `"passed"`, `"failed"` or `null`, and `noteTried(home, …)`, over `chat-claude.json`. R7: a kept `time` or `start` gives `null`.
+- `lastTried(home, { claude, build })` → `"passed"`, `"failed"` or `null`, and `noteTried(home, …)`, over `chat-claude.json`. R7: a `time` is not kept, and one failure alone gives `null` (changed by part 1's review).
 - `node tool/chat-selftest.js` runs it against the program the finder gives, keeps nothing, prints `passed` or `failed: <code>`, and exits 0 or 1. It is for the one run of "For Jason" 1. Any argument exits 2.
 
 - [ ] **Step 1: Write the failing tests.** The model by `fetch`: a scripted reply streams `message_start` to `message_stop` in order, and a CONNECT gets 403. The self-test with the stand-in `claude`:
@@ -489,7 +491,7 @@ assert.equal(lastTried(home, { claude: "2.1.355", build: "b14" }), null);   // p
 **Interfaces:**
 - Consumes everything above; `readProcesses`, `underClaude`, `takeEpisodeLock`, `releaseEpisodeLock`, `updatingWhy`, `readerOf`, `jsonLine`, `homeRefusal`, `studioHome`, `isMain`.
 - Produces: `CHAT_WORDS`; `chatMain(argv, { home, env, stdin, stdout, deps })` → the exit code. The finder is given `first: [dirname(process.execPath)]` and the lock `node: process.execPath`; **`deps.first`, `deps.brew`, `deps.ps`, `deps.kill`, `deps.run`, `deps.tmp`, `deps.limits` and `deps.now` replace this Mac's own, and every test gives `first: []` and `brew: false`**, since node's own folder on the Mac Studio may hold the real program; `chatLog(home, code, facts)`.
-- **Start:** the refusals of "Exit codes", with the table read once and `null` refusing, as `app-only.js` `claudeOrUntold`; the lock, waiting up to `other` ms, else `ended` `second`; what an earlier run left: `endLeft` for its `claude` when `sameProcess` says so, then its private folder removed (only one directly in `/private/tmp/claude-<uid>/` whose name is `c` and six characters, a folder and no link) and the record cleared. A `chat-run.json` that can't be read, or a leftover that won't end, is `ended` `fault`. Then the sweep, then `ready`. The sweep runs again every `sweep` ms, never on the open chat.
+- **Start:** the refusals of "Exit codes", with the table read once and `null` refusing, as `app-only.js` `claudeOrUntold`; the lock, waiting up to `other` ms, else `ended` `second`; what an earlier run left: `endLeft` for its `claude` when `sameProcess` says so, then its private folder removed (only one directly in `/private/tmp/claude-<uid>/` whose name is `c` and six characters, a folder and no link) and the record cleared. A `chat-run.json` that can't be read, or a leftover that won't end, is `ended` `fault`. Then the sweep, then `ready`. The sweep runs again every `sweep` ms, never on the open chat; the open chat whose day is past is then ended and deleted by itself once no reply is under way (changed by part 1's review).
 - **`open`:** refused `busy` while a reply is under way. For an `id`: no record → `gone`; `goesOn` false → `before`. The chat already open: `opened` again. An idle other one is ended first. Then the checks; the run record is written as soon as `claude` has a pid; then `opened`.
 - **`say`** writes the record first, then the message; `answering` is set in `chat-run.json` when the message is written and cleared at the `turn-end` with nothing waiting. A `job` turn sets it too.
 - After each `turn-end`, and once as `claude` ends: `heldNow` with this `claude`'s `{ pid, start }`; the first yes marks it and says `chats`.
