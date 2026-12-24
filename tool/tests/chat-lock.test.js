@@ -233,6 +233,7 @@ describe("which build of Studio this is, and whether it is as built", () => {
   it("names a checkout by its commit, and asks git whether a tracked file under tool/ changed, writing nothing", async () => {
     const w = world();
     try {
+      mkdirSync(join(w.dir, ".git"));
       const head = said({ stdout: `${COMMIT}\n` });
       assert.equal(await buildId(w.dir, head), `g${COMMIT}`);
       assert.deepEqual([head.calls[0].command, head.calls[0].args], ["/usr/bin/git", ["-C", w.dir, "rev-parse", "HEAD"]]);
@@ -242,6 +243,18 @@ describe("which build of Studio this is, and whether it is as built", () => {
       assert.deepEqual([calls[0].command, calls[0].args], ["/usr/bin/git", ["-C", w.dir, "status", "--porcelain", "--untracked-files=no", "--", "tool"]]);
       assert.equal(calls[0].options.env.GIT_OPTIONAL_LOCKS, "0");
       for (const answer of [{ stdout: " M tool/edit.js\n" }, { code: 128 }, { code: null, outOfTime: true }]) assert.equal(await buildFault(w.dir, said(answer)), "build");
+    } finally {
+      w.done();
+    }
+  });
+
+  it("asks no git of a copy that is no checkout: on a Mac without Xcode's tools, asking would offer to install them", async () => {
+    const w = world();
+    try {
+      const { calls, run } = said({ stdout: `${COMMIT}\n` });
+      assert.equal(await buildId(w.dir, { run }), null);
+      assert.equal(await buildFault(w.dir, { run }), "build");
+      assert.equal(calls.length, 0);
     } finally {
       w.done();
     }

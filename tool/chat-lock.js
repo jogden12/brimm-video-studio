@@ -1,7 +1,7 @@
 // What her chat in the app is started with (design 2026-12-23-chat-in-the-app; plan part 1): the lock given by --settings, the start
 // line, the environment, the folder its skill is in, and whether this copy of Studio is as it was built. Her folder's own settings
 // are the lock's base and are not changed by it (studio.js settingsOf), so her folder is not out of date for it.
-import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { buildOf, isInstalled } from "./build.js";
@@ -119,9 +119,13 @@ export function skillFault(at, given) {
 }
 
 const GIT = "/usr/bin/git";
-/** git in the checkout, taking no lock it needs not: status would else write the index of the live checkout. */
-const git = (checkout, args, { run = runShort, env = { HOME: homedir(), PATH: CHAT_PATH }, limits = {} }) =>
-  run(GIT, ["-C", checkout, ...args], { env: { ...env, GIT_OPTIONAL_LOCKS: "0" }, cwd: checkout, limit: limits.git ?? 10000 });
+/** git in the checkout, taking no lock it needs not: status would else write the index of the live checkout. Only a checkout is
+    asked, and any other copy is answered as git's failure: /usr/bin/git on a Mac without Xcode's command line tools asks to
+    install them. */
+const git = async (checkout, args, { run = runShort, env = { HOME: homedir(), PATH: CHAT_PATH }, limits = {} }) => {
+  if (!existsSync(join(checkout, ".git"))) return { code: null, stdout: "" };
+  return run(GIT, ["-C", checkout, ...args], { env: { ...env, GIT_OPTIONAL_LOCKS: "0" }, cwd: checkout, limit: limits.git ?? 10000 });
+};
 
 /** Which build of Studio `checkout` holds, so that a chat is gone on with only by the build that had it (ruling R3): "b<number>" on
     an installed Mac, "g<commit>" on a git checkout, or null when it cannot be told. */

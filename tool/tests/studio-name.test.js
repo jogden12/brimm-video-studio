@@ -94,7 +94,8 @@ const ALLOWED = [
   { file: "places.js", has: "brimm-video-claude-check.log", why: "the check's log file name" },
   { file: "edit.js", has: "brimm-video.log", why: "the tool's log file name" },
   { file: "filing.js", has: "brimm-video.log", why: "the tool's log file name, as edit.js toolLog writes it (logTo)" },
-  { file: "access.js", has: "brimm-video.log", why: "the tool's log file name, as her chat's lines name it for Jason" }
+  { file: "access.js", has: "brimm-video.log", why: "the tool's log file name, as her chat's lines name it for Jason" },
+  { file: "chat-host.js", has: "brimm-video-chat.log", why: "the chat's log file name, beside the tool's other logs" }
 ];
 
 // The contract with BRIMM Ops (the hand-off files and their `madeBy`) and the copies from brimm-operations: not walked.
