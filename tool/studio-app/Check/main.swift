@@ -1829,6 +1829,17 @@ func checkChatRun(_ args: [String]) -> Never {
     emit(["sent": sent, "state": value])
 }
 
+func checkBoxKey(_ args: [String]) -> Never {
+    let words = exactly(2, args, "box-key")
+    emit(boxKey(command: words[0], shift: words[1] == "true").rawValue)
+}
+
+func checkFollowsEnd(_ args: [String]) -> Never {
+    let words = exactly(1, args, "follows-end")
+    guard let below = Double(words[0]) else { fail("follows-end takes a number.") }
+    emit(followsEnd(below: below))
+}
+
 // MARK: ChatText.swift
 
 private func chatSpanValue(_ span: ChatSpan) -> Any {
@@ -2010,6 +2021,8 @@ case "chat-titles": checkChatTitles(rest)
 case "chat-card": checkChatCard(rest)
 case "chat-run": checkChatRun(rest)
 case "chat-text": checkChatText(rest)
+case "box-key": checkBoxKey(rest)
+case "follows-end": checkFollowsEnd(rest)
 case "chat-link": checkChatLink(rest)
 case "chat-client": checkChatClient(rest)
 default: fail("studio-check does not know the command \"\(command)\".")

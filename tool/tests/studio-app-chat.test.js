@@ -485,3 +485,42 @@ describe("the chat in the window", () => {
   it("no string literal is a Text or a label in the chat's views, so no Markdown is read", () =>
     assert.doesNotMatch(code("ChatViews.swift"), /Text\("|\.accessibility(Label|Hint|Value)\("/));
 });
+
+// MARK: The thread, the cards and the box (ChatViews.swift)
+
+describe("the box's keys and the thread's end", { skip: noChecker }, () => {
+  const key = (command, shift) => ask("box-key", [command, String(shift)]);
+  const follows = (below) => ask("follows-end", [String(below)]);
+
+  it("sends on Return, makes a line on ⇧Return and ⌥Return, and leaves every other key", () => {
+    assert.deepEqual([key("insertNewline:", false), key("insertNewline:", true), key("insertNewlineIgnoringFieldEditor:", false), key("insertLineBreak:", false), key("cancelOperation:", false), key("moveUp:", false)],
+      ["send", "line", "line", "line", "pass", "pass"]);
+  });
+
+  it("follows the end within 80 points of it", () => assert.deepEqual([follows(0), follows(80), follows(81)], [true, true, false]));
+});
+
+describe("the thread, the cards and the box", () => {
+  const views = () => code("ChatViews.swift");
+
+  it("nothing in a message can load or run", () => {
+    // append(contentsOf:) and write(contentsOf:) load nothing; a type made from contentsOf would.
+    for (const name of ["Chat.swift", "ChatText.swift", "ChatClient.swift", "ChatModel.swift", "ChatViews.swift"]) {
+      assert.doesNotMatch(code(name), /markdown:|\(html:|\.html\b|WebKit|WKWebView|AsyncImage|[A-Z]\w*\(contentsOf|contentsOfFile|contentsOfURL|URLSession|LocalizedStringKey/, name);
+    }
+    assert.equal((views().match(/NSWorkspace\.shared\.open\(/g) ?? []).length, 1);
+    assert.match(views(), /OpenURLAction \{ url in\s*if let safe = chatLink\(url\.absoluteString\) \{ NSWorkspace\.shared\.open\(safe\) \}\s*return \.handled/);
+  });
+
+  it("the box is plain text, takes no drop, and hands Return to boxKey", () => {
+    for (const want of ["isRichText = false", "importsGraphics = false", "isAutomaticQuoteSubstitutionEnabled = false", "isAutomaticDashSubstitutionEnabled = false", "isAutomaticLinkDetectionEnabled = false", "isAutomaticDataDetectionEnabled = false", "override var acceptableDragTypes", "override func updateDragTypeRegistration()", "writingToolsBehavior = .none", "boxKey(command:"]) {
+      assert.ok(views().includes(want), want);
+    }
+  });
+
+  it("a card's buttons are buttons with their words for VoiceOver, and no key is given one", () => {
+    const cardView = topLevel(views(), "struct ChatCardView");
+    for (const want of [".accessibilityLabel(option.label)", ".accessibilityHint(option.description)", ".accessibilityAddTraits(", "LibraryWords.asks("]) assert.ok(cardView.includes(want), want);
+    assert.doesNotMatch(views(), /\.keyboardShortcut|\.onTapGesture|\.onSubmit/);
+  });
+});

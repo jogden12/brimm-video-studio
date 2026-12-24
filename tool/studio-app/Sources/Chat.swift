@@ -338,6 +338,25 @@ struct CardDraft: Equatable {
     }
 }
 
+// MARK: The box and the thread's end
+
+/// What a key command in the message box does.
+enum BoxKey: String {
+    case send, line, pass
+}
+
+/// `command` is the text view's own ("insertNewline:"), which never comes while an input method is composing.
+func boxKey(command: String, shift: Bool) -> BoxKey {
+    switch command {
+    case "insertNewline:": return shift ? .line : .send
+    case "insertNewlineIgnoringFieldEditor:", "insertLineBreak:": return .line
+    default: return .pass
+    }
+}
+
+/// Whether new words are followed: the thread's end is at most 80 points below what is in view.
+func followsEnd(below: Double) -> Bool { below <= 80 }
+
 // MARK: The state one window holds
 
 /// The host's process: none begun, begun and not yet `ready`, `ready`, or ended, with the words the window says.
