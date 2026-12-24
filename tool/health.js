@@ -135,16 +135,22 @@ function upkeepOf({ app, realHome, deps }) {
   });
 }
 
-/** Whether Claude Code is here, new enough for her folder's guard, and signed in, with its version (or null). Its email and plan are
-    never read out of what is known of it. With `home` and the copy's `build` (b and its number), one that passes those is `fail:chat`
+/** Whether Claude Code is here, new enough for her folder's guard, and signed in, with its version (or null). Its email is never
+    read out of what is known of it, and its plan only by seatCheck. `state` is claudeState's, when the caller has asked already. With `home` and the copy's `build` (b and its number), one that passes those is `fail:chat`
     when the last test of that version with that build failed (chat-selftest.js): her chat in the app is shut on it. A Mac whose
     chat was never opened has no test, and a git checkout is not asked. */
-export function claudeCheck({ realHome, tools, home, build, deps = {} }) {
-  const state = claudeState({ home: realHome, tools, run: withDefaults(deps).run });
+export function claudeCheck({ realHome, tools, home, build, deps = {}, state = claudeState({ home: realHome, tools, run: withDefaults(deps).run }) }) {
   const version = typeof state.version === "string" ? state.version : null;
   const result = !state.here ? "fail:missing" : !state.enough ? "fail:old" : !state.signedIn ? "fail:signed-out" : "ok";
   const shut = result === "ok" && Boolean(home) && Boolean(build) && lastTried(home, { claude: version, build }) === "failed";
   return { result: shut ? "fail:chat" : result, version };
+}
+
+/** The seat: whether this Mac's Claude, as claudeState found it, is signed in on the Team plan. "ok" on it, "fail:other" on another,
+    "skipped:unknown" when it is not signed in or says no plan. The plan's name goes no further. */
+export function seatCheck({ signedIn, plan }) {
+  if (!signedIn || !plan) return "skipped:unknown";
+  return plan === "team" ? "ok" : "fail:other";
 }
 
 const SHUT = ["refused", "locked", "missing", "error"];
@@ -392,7 +398,8 @@ const realOr = (path) => {
 /** A version of digits and dots, or null. */
 const dottedOrNull = (version) => (typeof version === "string" && DOTTED.test(version) ? version : null);
 
-/** Runs every check of this Mac and gives the status, its checks in CHECKS order and then the advisory ones (ADVISORY, designChecks).
+/** Runs every check of this Mac and gives the status, its checks in CHECKS order and then the advisory ones (ADVISORY, designChecks
+    and seatCheck).
     The app's and the tools' real paths are taken first, as the installer takes them, and every path after that is from these. The guard
     and the pipeline, the slow ones, run last. With `copyChecked`, the engine has just run the deep copy check itself, so copy is "ok" and
     is not run again. Throws when this Mac's settings cannot be read. Writes nothing. */
@@ -419,7 +426,9 @@ export async function runHealth({ home, app, build, now = Date.now(), tools, cop
   const { checkout } = appPaths(app);
   const node = join(tools, "node");
   const copy = buildOf(checkout);
-  const claude = claudeCheck({ realHome, tools, home, build: isInstalled(copy) && !copy.broken ? `b${copy.build}` : null, deps: d });
+  // Claude Code is asked who is signed in once, for its check and for the seat's.
+  const signed = claudeState({ home: realHome, tools, run: withDefaults(d).run });
+  const claude = claudeCheck({ realHome, tools, home, build: isInstalled(copy) && !copy.broken ? `b${copy.build}` : null, deps: d, state: signed });
   // The installer leaves her folder unwritten only when Claude Code is missing or too old. With any other claude result it wrote her
   // folder, so one that is not there now is missing, not a check that could not be made.
   const folder = folderCheck({ home, checkout, node, deps: { ...d, now } });
@@ -435,7 +444,8 @@ export async function runHealth({ home, app, build, now = Date.now(), tools, cop
     root: rootCheck({ settings }),
     disk: diskCheck({ home, deps: d }),
     update: updateCheck({ home, build }),
-    ...designChecks({ home, settings, deps: d })
+    ...designChecks({ home, settings, deps: d }),
+    seat: seatCheck(signed)
   };
   // Neither of the two may stop the status: one that throws is its check's could-not-run.
   checks.guard = await Promise.resolve().then(() => d.guard({ checkout, node })).catch(() => "fail:could-not-run");

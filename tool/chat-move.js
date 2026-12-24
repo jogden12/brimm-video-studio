@@ -9,7 +9,7 @@ import { CHAT_MARK, studioFolder } from "./studio.js";
 
 /** Whether the app this copy of Studio is in shows her chat. It is flipped with `chatShipped` (studio-app/Sources/Chat.swift), which a
     test holds it to: until then nothing of the move is said or done, and the chat in the Claude app works as it did. */
-export const CHAT_SHIPPED = false;
+export const CHAT_SHIPPED = true;
 
 /** How long the chat in the Claude app still works after the app chat's first good reply. */
 export const MOVE_MS = 14 * 86400000;

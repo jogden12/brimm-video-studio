@@ -521,11 +521,12 @@ describe("the chat host as the app's child", { skip: noChecker }, () => {
 // MARK: The model, and Talk to Claude (ChatModel.swift, AppModel.swift)
 
 describe("the chat in the app's model", () => {
-  it("starts no chat host and copies as today unless the chat is offered", () => {
+  // A stand-in build runs its own stand-in host even on a Mac it takes for a development Mac, never a checkout's chat-host.js.
+  it("starts no chat host and copies as today unless the chat is offered, and no checkout's host in a stand-in build", () => {
     const model = code("AppModel.swift");
     assert.match(model, /var chatOn: Bool \{ chatOffered\(shipped: chatShipped, fake: fake\) \}/);
     assert.equal((model.match(/chat\.begin\(/g) ?? []).length, 1);
-    assert.match(member(model, "    private func libraryTick()"), /if chatOn, let command = chatCommand\(app: app, dev: onDevMac, checkout: checkout\)/);
+    assert.match(member(model, "    private func libraryTick()"), /if chatOn, let command = chatCommand\(app: app, dev: onDevMac && !fake, checkout: checkout\)/);
     const talk = member(model, "    func talk(_ sentence: String, video: String?)");
     assert.match(talk, /guard chatOn else \{\s*say\(sentence\)\s*return\s*\}/);
     assert.match(talk, /show\(\.chat\)/);

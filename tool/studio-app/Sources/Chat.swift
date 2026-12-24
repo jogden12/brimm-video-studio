@@ -3,8 +3,9 @@
 // state of one window's chat. It imports only Foundation, so studio-check is compiled from it and node's tests drive it.
 import Foundation
 
-/// Part 3 makes this true (plan L5 part 2, "What is off until part 3 lands"). Until then a real build shows no chat and starts no host.
-let chatShipped = false
+/// Whether a real build shows the chat and starts its host: it does (L5, part 3). chat-move.js CHAT_SHIPPED says the same to Studio,
+/// and a test holds the two equal.
+let chatShipped = true
 
 /// Whether the app has a chat: once it is shipped, and in a stand-in build.
 func chatOffered(shipped: Bool, fake: Bool) -> Bool { shipped || fake }

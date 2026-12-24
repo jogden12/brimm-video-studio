@@ -611,7 +611,7 @@ describe("runHealth", () => {
     writeSetUp(w.home, WHOLE);
     const thrown = () => { throw new Error("Studio's built-in copy of DESIGN-2026.md fails its own check"); };
     const status = await runHealth({ home: w.home, app: w.app, build: buildOf(w.checkout), tools: w.tools, deps: { ...w.deps, design: thrown } });
-    assert.deepEqual(Object.entries(status.checks), [...CHECKS.map((c) => [c, "ok"]), ["design", "fail:unread"], ["kit", "skipped:unknown"]]);
+    assert.deepEqual(Object.entries(status.checks), [...CHECKS.map((c) => [c, "ok"]), ["design", "fail:unread"], ["kit", "skipped:unknown"], ["seat", "fail:other"]]);
     assert.equal(statusFault(status), "");
   }));
 

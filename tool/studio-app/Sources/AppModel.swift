@@ -548,7 +548,7 @@ final class AppModel: ObservableObject {
         screen = .library
     }
 
-    /// Whether the app has a chat: a stand-in build only, until part 3 ships it.
+    /// Whether the app has a chat: in a real build and a stand-in one.
     var chatOn: Bool { chatOffered(shipped: chatShipped, fake: fake) }
 
     /// Shows the library or the chat in the window's middle; the chat only where the app has one.
@@ -1085,8 +1085,9 @@ final class AppModel: ObservableObject {
         guard screen == .library, !quitting else { return }
         // An added row goes once the library lists it, or after a minute: the list is drawn again then.
         if addingShown(adding, list: libraryState.list, now: clock) != adding { adds.keepShown(list: libraryState.list, now: clock) }
-        // The chat's host starts when the library is first shown, on the Mac Studio once its checkout is known, and once only.
-        if chatOn, let command = chatCommand(app: app, dev: onDevMac, checkout: checkout) {
+        // The chat's host starts when the library is first shown, on the Mac Studio once its checkout is known, and once only. A
+        // stand-in build starts its own stand-in wherever it is, never a checkout's host.
+        if chatOn, let command = chatCommand(app: app, dev: onDevMac && !fake, checkout: checkout) {
             chat.begin(command: command, environment: childEnvironment(from: ProcessInfo.processInfo.environment, home: home, app: app))
         }
         if refresh.due(now: clock, visible: libraryVisible) { libraryLook() }
