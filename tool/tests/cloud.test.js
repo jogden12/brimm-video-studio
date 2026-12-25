@@ -261,7 +261,8 @@ describe("Download: the original brought down from Dropbox", () => {
       assert.deepEqual([read.started.length, read.started[0].at(-1), read.killed], [1, one.path, []], why);
       t.done();
     }
-    assert.equal(BRINGING(64 * MiB, total).words, "Bringing it from Dropbox · 64 of 200 MB");
+    // A step is every 64 MiB, and is said in thousands, as every size is: 67 of the 210 MB that 200 MiB and 5 bytes are.
+    assert.equal(BRINGING(64 * MiB, total).words, "Bringing it from Dropbox · 67 of 210 MB");
   });
 
   it("reads each number the reader prints, one split between two chunks too, and passes over a line that is none", async () => {

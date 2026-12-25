@@ -3,12 +3,13 @@
 // and asks the lock's own guard, so the script, the model, the guard and the host run together. No real one is run.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { startModel } from "../chat-model.js";
+import * as claudeTmp from "../claude-tmp.js";
 import { chatTriedFile, failureWords, lastTried, noteTried, selfTest } from "../chat-selftest.js";
 import { chatRunFile } from "../chat-run.js";
 import { CHECKOUT, SHORT, running, standIn } from "./chat-world.js";
@@ -129,6 +130,47 @@ describe("the self-test", () => {
       assert.deepEqual(left, GONE);
     });
   }
+
+  it("gives its claude a folder of its own from which a command of the chat still reads this Mac's base, where a Reel Kit worker's folder is made", async () => {
+    // The fault of 25 Dec 2026: the first edit started from her chat in the app made no worker, since the chat's own folder was read as
+    // the Mac's base and the worker's was to be made inside it, longer than Claude Code keeps. The self-test ran no command of Studio's,
+    // so it passed. Now it holds the very environment it starts claude with to Studio's own reading (claude-tmp.js macTmpOf).
+    const dir = mkdtempSync(join(tmpdir(), "brimm-selftest-test-"));
+    const short = mkdtempSync("/tmp/t");
+    const uid = process.getuid();
+    try {
+      const { claude, log } = standIn(dir, { asks: true });
+      const result = await selfTest({ program: claude, version: "2.1.354", checkout: CHECKOUT, node: process.execPath, tmp: short, uid, limits: { ...SHORT, selfTest: 40000 } });
+      assert.deepEqual(result, { ok: true });
+      const { env } = log();
+      assert.equal(dirname(env.CLAUDE_CODE_TMPDIR), join(short, `claude-${uid}`));
+      assert.match(basename(env.CLAUDE_CODE_TMPDIR), /^c[A-Za-z0-9]{6}$/);
+      assert.equal(claudeTmp.macTmpOf(env), short);
+      assert.ok(Buffer.byteLength(claudeTmp.claudeTmpOf({ tmp: claudeTmp.macTmpOf(env), uid })) <= claudeTmp.CLAUDE_TMP_MOST);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(short, { recursive: true, force: true });
+    }
+  });
+
+  it("gives temp, and starts no claude, when a command the chat runs would not read this Mac's base from the folder the chat is given", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "brimm-selftest-test-"));
+    const short = mkdtempSync("/tmp/t");
+    // A folder made for another user id than the one the chat's commands run as is not read as a run's own: this Mac's facts would
+    // take it for the Mac's base, as they took every chat's before.
+    const other = process.getuid() === 501 ? 502 : 501;
+    try {
+      const { claude, log } = standIn(dir, { asks: true });
+      const result = await selfTest({ program: claude, version: "2.1.354", checkout: CHECKOUT, node: process.execPath, tmp: short, uid: other, limits: { ...SHORT, selfTest: 40000 } });
+      assert.deepEqual(result, { ok: false, code: "temp" });
+      assert.deepEqual(log().starts, [], "no claude was started");
+      assert.deepEqual(readdirSync(join(short, `claude-${other}`)), [], "the folder made for it is gone");
+      assert.equal(failureWords(result), "failed: temp\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(short, { recursive: true, force: true });
+    }
+  });
 
   it("says which part of the settings differed and in which keys, never a value", async () => {
     for (const [settings, lines] of [

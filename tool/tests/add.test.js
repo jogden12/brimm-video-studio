@@ -24,7 +24,7 @@ import { watched } from "./watched-fs.js";
 const MAC = "Mac Studio";
 const ANSWERED = { state: "answered", guess: null, seen: "", came: "camera", by: MAC, on: MAC, at: "2026-10-20T08:00:00-05:00", private: "no" };
 const READ = (kind) => ({ kind, model: "m", at: "2026-10-20T08:05:00-05:00", on: MAC, account: "a", outcome: "read" });
-const GB = 1024 ** 3;
+const GB = 1000 ** 3;
 const HALF = /^\.brimm-adding-\d+-\d+$/;
 
 /** A Stats like `s`, of `size` bytes: the same methods, device and inode. */
@@ -208,7 +208,7 @@ describe("add: each video whole in the drop folder", () => {
     const small = t.put("drive", "Small.mov", 64);
     const run = await addOn(t, requestFor(t, [small]));
     const first = run.events[0];
-    assert.deepEqual(first, { event: "progress", index: 0, done: 0, total: 64, words: "Adding · 0 of 64 bytes" });
+    assert.deepEqual(first, { event: "progress", index: 0, done: 0, total: 64, words: "Adding · 0 of 64 B" });
 
     // A 4.2 GB video, not whole here, read 1.2 GB of the way: its row says so.
     const big = t.put("downloads", "Big.mov");
@@ -237,8 +237,8 @@ describe("add: each video whole in the drop folder", () => {
     const run = await addOn(t, files, { deps: { readAll: reader.readAll, spawn: reader.spawn, progressBytes: 16 } });
     assert.deepEqual(t.read.map(realOf), [realOf(src)]);
     const words = run.events.filter((e) => e.event === "progress").map((e) => e.words);
-    assert.ok(words.includes("Bringing it from Dropbox · 32 of 64 bytes"), JSON.stringify(words));
-    assert.ok(words.includes("Bringing it from Dropbox · 64 of 64 bytes"), JSON.stringify(words));
+    assert.ok(words.includes("Bringing it from Dropbox · 32 of 64 B"), JSON.stringify(words));
+    assert.ok(words.includes("Bringing it from Dropbox · 64 of 64 B"), JSON.stringify(words));
     assert.equal(run.events.filter((e) => e.event === "added").length, 1);
     assert.deepEqual(listing(t.drop), ["Cut.mov"]);
     assert.deepEqual(stateOf(src), before, "the Dropbox file is only copied");

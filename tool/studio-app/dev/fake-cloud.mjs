@@ -56,10 +56,10 @@ const WORDS = {
 /** What any script says when it is stopped before it has a request (app-only.js appMain). */
 const STOPPED_EARLY = "Stopped. Nothing was left behind.";
 
-/** The size of the video a download brings down, and its words, "1.2 of 2.6 GB". */
-const TOTAL = Math.round(2.6 * 1024 ** 3);
+/** The size of the video a download brings down, and its words, "1.2 of 2.6 GB", as add.js partWords says them: in thousands, to one decimal. */
+const TOTAL = Math.round(2.6 * 1000 ** 3);
 const part = (done) => {
-  const gb = (bytes) => (bytes / 1024 ** 3).toFixed(1);
+  const gb = (bytes) => Math.round((bytes / 1000 / 1000 / 1000) * 10) / 10;
   return `${gb(done)} of ${gb(TOTAL)} GB`;
 };
 

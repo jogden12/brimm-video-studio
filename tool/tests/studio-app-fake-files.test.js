@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { partWords } from "../add.js";
 import { FILES_WORDS } from "../app-only.js";
 import { check, noChecker } from "./studio-app-check.js";
 
@@ -92,7 +93,7 @@ function ran(verb, scenario, { id = ID, stop = null } = {}) {
 
 /** An approval-list line of `files` as a pattern, its markers standing for what they mark. */
 function patternOf(words) {
-  const MARKERS = { "<name>": ".+", "<part>": "[\\d.]+ of [\\d.]+ (bytes|KB|MB|GB|TB)", "<n>": "\\d+", "<ending>": "\\.\\w+" };
+  const MARKERS = { "<name>": ".+", "<part>": "[\\d.]+ of [\\d.]+ (B|KB|MB|GB|TB)", "<n>": "\\d+", "<ending>": "\\.\\w+" };
   const escaped = words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`^${Object.entries(MARKERS).reduce((text, [marker, re]) => text.split(marker).join(re), escaped)}$`);
 }
@@ -120,7 +121,8 @@ function heldToTheScripts(verb, lines, name = NAME) {
     } else {
       assert.notEqual(verb, "online", "online says no step");
       assert.ok(Number.isInteger(line.done) && Number.isInteger(line.total) && line.done >= 0 && line.done <= line.total && line.total > 0);
-      const part = line.words.match(/[\d.]+ of [\d.]+ \w+$/)?.[0];
+      // How far it has got is said as the scripts say it (add.js partWords), by the one rule for a size (size-words.test.js).
+      const part = partWords(line.done, line.total);
       assert.equal(line.words, verb === "down" ? FILES_WORDS.down.bringing(part) : FILES_WORDS.copy.copying(name, part));
     }
   }
@@ -237,7 +239,7 @@ describe("the stand-in for trash.js", () => {
     const r = spawnSync(process.execPath, [TRASH, verb], { env: { ...process.env, TMPDIR: temp }, input: `${JSON.stringify(request)}\n`, encoding: "utf8", timeout: 20000 });
     return { status: r.status, stderr: r.stderr, line: JSON.parse(r.stdout.trim().split("\n").at(-1)), lines: r.stdout.trim().split("\n").length, temp };
   };
-  const listed = (words) => [...APPROVAL.files.map((one) => new RegExp(`^${one.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("<name>", ".+").replace("<size>", "[\\d.]+ (bytes|KB|MB|GB|TB)").replace("<n>", "\\d+")}$`))].some((re) => re.test(words));
+  const listed = (words) => [...APPROVAL.files.map((one) => new RegExp(`^${one.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("<name>", ".+").replace("<size>", "[\\d.]+ (B|KB|MB|GB|TB)").replace("<n>", "\\d+")}$`))].some((re) => re.test(words));
 
   it("imports only node's own modules", () => {
     const named = [...readFileSync(TRASH, "utf8").matchAll(/\bfrom\s+["']([^"']+)["']|^\s*import\s+["']([^"']+)["']/gm)].map((m) => m[1] ?? m[2]);
@@ -298,7 +300,7 @@ describe("the stand-in for dropdelete.js", () => {
     const r = spawnSync(process.execPath, [DELETE, verb], { env, input: `${JSON.stringify(request)}\n`, encoding: "utf8", timeout: 20000 });
     return { status: r.status, stderr: r.stderr, line: JSON.parse(r.stdout.trim().split("\n").at(-1)), lines: r.stdout.trim().split("\n").length, temp };
   };
-  const listed = (words) => APPROVAL.files.some((one) => new RegExp(`^${one.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("<name>", ".+").replace("<size>", "[\\d.]+ (bytes|KB|MB|GB|TB)")}$`).test(words));
+  const listed = (words) => APPROVAL.files.some((one) => new RegExp(`^${one.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("<name>", ".+").replace("<size>", "[\\d.]+ (B|KB|MB|GB|TB)")}$`).test(words));
 
   /** Whether `text` is whole lines of the list, one after another, as dropdelete.js joins them. */
   const madeOf = (text) => APPROVAL.files.some((one) => text === one || (text.startsWith(`${one} `) && madeOf(text.slice(one.length + 1))));

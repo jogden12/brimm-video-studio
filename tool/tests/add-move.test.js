@@ -198,7 +198,7 @@ describe("add: Move", () => {
       { event: "added", index: 0, key: seenKey, words: ADD_WORDS.added },
       { event: "done", added: 1, failed: 0, stopped: false }
     ]);
-    assert.deepEqual(run.events[0], { event: "progress", index: 0, done: 0, total: before.bytes.length, words: `Adding · 0 of ${before.bytes.length} bytes` });
+    assert.deepEqual(run.events[0], { event: "progress", index: 0, done: 0, total: before.bytes.length, words: `Adding · 0 of ${before.bytes.length} B` });
     assert.equal(dropKey(lstatSync(final)), seenKey);
 
     // The Desktop is the same, and a name taken in the drop folder is passed over.

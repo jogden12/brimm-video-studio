@@ -214,7 +214,7 @@ const PLAN = Object.freeze({ ...newPlannedEpisode({ id: "e-20261104-3fa9c1", mac
 const BY_FILE = Object.freeze({ ...ANSWERED, video: { file: "IMG_1234.mov" }, name: { text: "IMG_1234", placeholder: false }, app: { projects: [] } });
 const KNOWN = new Set([statusFileName("Mac Studio"), statusFileName("Sallie's laptop")]);
 const KINDS = ["video", "session", "plan"];
-const GB = Math.round(1.2 * 1024 ** 3);
+const GB = Math.round(1.2 * 1000 ** 3);
 
 describe("the name rule", () => {
   it("names a session by its label even when she gave it a name", () => {

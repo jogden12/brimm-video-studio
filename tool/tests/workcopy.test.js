@@ -479,12 +479,12 @@ describe("a video that cannot be made into a working copy", () => {
     assert.equal(workCopyFault({ ...good(), ...factsFrom(printedOf({ picture: UPRIGHT })), filters: undefined, hwaccels: undefined }), null);
   });
   it("refuses a video when less than twice its size is free on the disk, and says how much is wanted and how much there is", () => {
-    const sized = (freeBytes) => workCopyFault({ ...good(), rawBytes: 3 * 1024 ** 3, freeBytes });
-    assert.equal(sized(5.5 * 1024 ** 3), "there is not enough room on this Mac to make it: 6.0 GB must be free, and 5.5 GB is");
-    assert.equal(sized(0), "there is not enough room on this Mac to make it: 6.0 GB must be free, and 0 bytes is");
+    const sized = (freeBytes) => workCopyFault({ ...good(), rawBytes: 3 * 1000 ** 3, freeBytes });
+    assert.equal(sized(5.5 * 1000 ** 3), "there is not enough room on this Mac to make it: 6 GB must be free, and 5.5 GB is");
+    assert.equal(sized(0), "there is not enough room on this Mac to make it: 6 GB must be free, and 0 B is");
     // Exactly twice is enough, and a byte under it is not.
-    assert.equal(sized(6 * 1024 ** 3), null);
-    assert.match(sized(6 * 1024 ** 3 - 1), /^there is not enough room on this Mac to make it: /);
+    assert.equal(sized(6 * 1000 ** 3), null);
+    assert.match(sized(6 * 1000 ** 3 - 1), /^there is not enough room on this Mac to make it: /);
   });
   it("does not refuse a video for room it cannot measure: a full disk is found out when the copy is written", () => {
     assert.equal(workCopyFault({ ...good(), freeBytes: Number.NaN }), null);
@@ -1023,7 +1023,7 @@ describe("making the working copy", () => {
     c.after(short.done);
     const result = await short.job();
     assert.equal(result.ok, false);
-    assert.equal(result.failed[0], "It can't be used: there is not enough room on this Mac to make it: 8.0 KB must be free, and 6.0 KB is.");
+    assert.equal(result.failed[0], "It can't be used: there is not enough room on this Mac to make it: 8 KB must be free, and 6 KB is.");
     assert.deepEqual([short.guarded, short.inWork()], [[], []]);
     // A byte under twice is not enough, and twice is.
     const almost = setup({ bytes: 4096, free: 8191 });

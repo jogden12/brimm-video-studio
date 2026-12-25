@@ -7,9 +7,9 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, editMain } from "../edit.js";
 import { byReelKit, isMain, projectOnAnotherMac } from "../app.js";
@@ -17,6 +17,8 @@ import { madeInApp } from "../app-reel.js";
 import { HELD, NOT_FOR_SESSION, gateFor, heldGateFor, namesNoEpisode } from "../gate.js";
 import { kitDir, reelKitHome, venvPython } from "../reel-kit.js";
 import { markReady, standInClaudeTmp, standInSandbox } from "./reel-kit-ready.js";
+import { appChat, withEnv } from "./app-chat-env.js";
+import { CLAUDE_TMP_MOST, freshClaudeTmp } from "../claude-tmp.js";
 import { installLockFile, installUnfinishedFile } from "../reel-kit-install.js";
 import { EDIT_SAY, FOR_CLAUDE, NOTE_MOST, notesFile, readNotes } from "../reel-kit-commands.js";
 import { compositionFingerprint, entryOf, readState, writeState } from "../reel-kit-project.js";
@@ -1060,6 +1062,86 @@ describe("the worker's sign-in (RK7-11)", () => {
       assert.equal(one.env.LANG, "en_US.UTF-8", JSON.stringify(env));
       assert.ok(!("OTHER" in one.env) && !("CLAUDE_CODE_SESSION_ID" in one.env), JSON.stringify(Object.keys(one.env)));
     }
+  });
+});
+
+describe("an edit started from her chat in the app (the first real run, 25 Dec 2026)", () => {
+  // She chose Make a Reel Kit edit, Lo-fi, Send: `reelkit start` queued the job, and twenty seconds later it had failed at intake with
+  // why "tmp". Her chat's claude is given a short folder of its own as Claude Code's temp base (chat-lock.js chatEnv), every command the
+  // chat runs inherits it, the detached half too (detached.js spawnDetached takes only CLAUDECODE out), and this Mac's facts took it
+  // for the Mac's base: the worker's own folder was to be made inside the chat's, longer than Claude Code keeps. Here both halves run
+  // with the chat's environment (app-chat-env.js), nothing stands in for this Mac's facts, and the worker's folder is made by the real
+  // freshClaudeTmp, held to Claude Code's limit as it would be in the Mac's own /private/tmp.
+  const uid = process.getuid();
+  /** A program for runJob to start as `claude` that keeps, in its log, what it was started with: { program, runs }. */
+  function loggedClaude(w) {
+    const log = join(w.t.dir, `claude-${Math.random().toString(36).slice(2)}.log`);
+    const program = join(w.t.dir, `claude-${Math.random().toString(36).slice(2)}`);
+    writeFileSync(program, `#!/bin/sh\nCLAUDE_WORKER_STANDIN='' CLAUDE_WORKER_LOG='${log}' exec '${process.execPath}' '${STAND_IN}' "$@"\n`);
+    chmodSync(program, 0o755);
+    return { program, runs: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []) };
+  }
+  /** Start an edit of Reel 1 from her chat's environment `asked`, run its detached half with `detached`, and give what the worker's
+      claude was started with and how the half ended. */
+  async function started(w, chat, asked, detached) {
+    const first = await withEnv(asked, () => reelkit(w, ["start", FOLDER, "reel", "1", "--mode", "lofi", "--yes"], { env: asked }));
+    assert.equal(first.code, 0, first.said.join("\n"));
+    assert.deepEqual(queuedOf(w.t.home, ID, w.t.ctx.deps.alive).map((j) => [j.key, j.mode, j.job]), [["reel 1", "lofi", "edit"]]);
+    const [words] = startedWords(w);
+    const scaffold = async (ctx, make) => {
+      mkdirSync(join(w.dirOf(1), "work"), { recursive: true });
+      writeState(w.dirOf(1), { slug: slugOf(1), key: make.key, mode: make.mode, version: 1, title: make.title, name: nameOf(1) });
+      return { dir: w.dirOf(1), slug: slugOf(1), name: nameOf(1), version: 1, from: FROM, workingCopy: COPY };
+    };
+    w.live.clear();
+    const claude = loggedClaude(w);
+    const facts = [];
+    const reelKit = {
+      scaffold, claude: claude.program, run, every: 20, wait: (ms) => new Promise((done) => setTimeout(done, Math.min(ms, 20))),
+      claudeTmp: (given) => {
+        facts.push(given);
+        return freshClaudeTmp(given, chat.most);
+      }
+    };
+    // The half is no command of Claude Code's (CLAUDECODE is taken out), whatever these tests themselves are run from.
+    const ran = await withEnv({ CLAUDECODE: undefined, ...detached }, () => reelkit(w, words, { env: detached, reelKit }));
+    return { ran, runs: claude.runs(), facts, state: readState(w.dirOf(1)) };
+  }
+
+  it("starts its worker as one started from the Claude app's chat does: the worker's folder in the Mac's shared folder, short enough for Claude Code", async () => {
+    const w = world();
+    const base = realpathSync(mkdtempSync(join(w.t.dir, "tmp-")));
+    const chat = appChat({ tmp: base, uid, home: w.t.home });
+    // What her chat's claude gives a command, and what the detached half is started with: the same but CLAUDECODE.
+    const asked = { ...chat.env, CLAUDECODE: "1" };
+    const { ran, runs, facts, state } = await started(w, chat, asked, chat.env);
+    assert.equal(ran.code, 0, `${ran.said.join("\n")} (the edit's state: ${JSON.stringify([state?.state, state?.step, state?.why])})`);
+    assert.equal(state.state, "storyboard");
+    assert.equal(runs.length, 1);
+    assert.equal(facts[0].tmp, chat.base, "this Mac's base, never the chat's own folder");
+    const own = runs[0].env.CLAUDE_CODE_TMPDIR;
+    assert.equal(dirname(own), chat.shared);
+    assert.match(basename(own), /^r[A-Za-z0-9]{6}$/);
+    assert.ok(!own.startsWith(`${chat.folder}/`));
+    assert.deepEqual(readdirSync(chat.folder), [], "nothing was made in the chat's own folder");
+    assert.ok(chat.inMac(join(own, `claude-${uid}`)) <= CLAUDE_TMP_MOST, own);
+    // Nothing of her chat reaches the worker: not its mark, not its id.
+    assert.ok(!("BRIMM_STUDIO_CHAT" in runs[0].env) && !("CLAUDE_CODE_SESSION_ID" in runs[0].env), JSON.stringify(Object.keys(runs[0].env)));
+  });
+
+  it("starts it as before from a chat that is not the app's, where the temp base named is the Mac's own and no run's folder: read as it is", async () => {
+    const w = world();
+    const base = realpathSync(mkdtempSync(join(w.t.dir, "tmp-")));
+    // The Claude app's chat names no temp base, and this Mac's is then /tmp, which no test writes in (every other test here runs so, with
+    // a stand-in for the worker's folder; claude-tmp.test.js holds the reading itself). This base stands in for it, named as a Mac that
+    // sets one of its own names it. The chat made in it is only for the limit and the measure.
+    const chat = appChat({ tmp: base, uid, home: w.t.home });
+    const session = { CLAUDE_CODE_SESSION_ID: chat.env.CLAUDE_CODE_SESSION_ID, CLAUDE_CODE_TMPDIR: base };
+    const { ran, runs, facts } = await started(w, chat, { ...session, CLAUDECODE: "1" }, session);
+    assert.equal(ran.code, 0, ran.said.join("\n"));
+    assert.equal(facts[0].tmp, chat.base);
+    assert.equal(dirname(runs[0].env.CLAUDE_CODE_TMPDIR), chat.shared);
+    assert.match(basename(runs[0].env.CLAUDE_CODE_TMPDIR), /^r[A-Za-z0-9]{6}$/);
   });
 });
 

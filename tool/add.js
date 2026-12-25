@@ -22,7 +22,7 @@ import { ZOOM_HELD, holdsZoom } from "./filing.js";
 import { linksOf } from "./finish.js";
 import { homeRefusal, studioHome } from "./home.js";
 import { isMain } from "./is-main.js";
-import { sizeText, unlabelled } from "./kinds.js";
+import { partText, sizeText, unlabelled } from "./kinds.js";
 import { isMedia } from "./lib.js";
 import { lengthWords, nameOf, rowKey } from "./library.js";
 import { realOf } from "./places.js";
@@ -314,17 +314,9 @@ const WORK = /^add-(\d+)$/;
 /** The code of the error addFiles throws when another add holds adding.lock. */
 const BUSY = "EADDBUSY";
 
-/** How far a copy has got, as a row says it: "1.2 of 4.2 GB", both in the unit of the total, each as kinds.js sizeText writes a size. */
-export function partWords(done, total) {
-  const units = ["bytes", "KB", "MB", "GB", "TB"];
-  let u = 0;
-  for (let n = total; n >= 1024 && u < units.length - 1; n /= 1024) u += 1;
-  const number = (bytes) => {
-    const n = bytes / 1024 ** u;
-    return u === 0 ? `${n}` : `${n < 10 ? n.toFixed(1) : Math.round(n)}`;
-  };
-  return `${number(done)} of ${number(total)} ${units[u]}`;
-}
+/** How far a copy has got, as a row says it: "1.2 of 4.2 GB", both in the unit of the total, each as kinds.js sizeText writes a size
+    (kinds.js partText, which keeps the one rule for a size). */
+export const partWords = (done, total) => partText(done, total);
 
 /** The folder at `dir` as add.js writes in it: { dir, id }, its device and inode, when lstat shows a folder and no link at its path; else
     null (not there, a link, or no folder). */

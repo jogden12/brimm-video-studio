@@ -20,7 +20,8 @@
 // files.json names and, on a storyboard, the worker's copy of the cut (cut.mp4, RK7) are copied, the page's notes cleaned of markup, each a regular file reached by no link, and each copy's size, identity (device and inode) and SHA-256 go
 // into the registry, `~/Library/Application Support/BRIMM Video/storyboards.json`, which a sandboxed command can't write (a gated place in
 // both locks). The guard reads it the safe way, and any trouble reading it refuses. At each publish it looks again at every file of the
-// one page named, so a file swapped for a link, edited, or replaced after staging is refused.
+// one page named, so a file swapped for a link, edited, or replaced after staging is refused. Of a file's identity only the inode is
+// held to the registry's: the device number is another after each restart of the Mac, and is good only within one look (pageStill).
 //
 // A page's URL is recorded once, by the PostToolUse hook after an Artifact call (studio/published.sh, recordPublished), from the tool's own
 // result, and only after a publish that is exactly the one printed for a page with none: never from words her chat says. Studio's own
@@ -636,24 +637,47 @@ export function stagePage(home, folder, { from, slug, version, kind = "storyboar
 }
 
 /** Whether every file of `page` is still as it was staged: its stage reached by no link from the top, and each file a plain file reached
-    by no link, of the size, device, inode and SHA-256 it was staged with. */
+    by no link, of the size, inode and SHA-256 it was staged with, and the file read the very file looked at (one device and one inode,
+    both asked in this look).
+
+    The device number the registry holds for a file (`dev`) is not compared with this look's. macOS gives a volume its device number
+    when it mounts it, so the number says where the disk is since the Mac last started, and nothing lasting about the file: on the Mac
+    Studio every file staged on 4-9 Dec 2026 was recorded on 16777229, and after the restart of 22 Dec the same files (by inode, size
+    and SHA-256) were on 16777231. Compared with the record, it made every staged page count as changed after each restart: its
+    publish refused, the page not shown beside her chat, and a whole new version staged the next time it was asked for.
+
+    Nothing takes its place in the record. Node says nothing of a volume that a restart keeps (lstat gives this number, statfs no id
+    of the volume), and this file runs no program, as the guard loads it for every call. `dev` is still written, and still part of
+    the registry's shape, since a Studio from before reads the same registry and refuses all of one it can't read whole; a registry
+    from before needs no change.
+
+    What that gives up: a file on another volume, at this very path with no link on the way, with the recorded inode number, the
+    recorded size and bytes of the recorded SHA-256, is no longer told from the staged one. What is read in this look is still, byte
+    for byte, what Studio staged. Such a file takes a volume mounted on the stage, on a folder of it or over a folder above it, which
+    writing files does not do: someone who can write in a worker's write root (its project and its temp folders) gains nothing, as a
+    worker can neither read nor write her folder, and no path leads from a stage to a worker's files but a link, refused as before.
+    And whoever can mount a volume there can mount it after this look, before the page is read for the publish, which the recorded
+    number never stopped. The one thing it did stop, and only until the next restart, is a volume mounted before the look that gives
+    other bytes after it by itself, as a share on another computer could: that takes the same mount. */
 function pageStill(page) {
   if (!noLinkOnTheWay(page.stage, "folder")) return false;
   for (const f of page.files) {
     const path = join(page.stage, f.rel);
     const parts = f.rel.split("/");
+    let looked;
     for (let i = 0; i < parts.length; i++) {
-      let seen;
       try {
-        seen = lstatSync(join(page.stage, ...parts.slice(0, i + 1)), { bigint: true });
+        looked = lstatSync(join(page.stage, ...parts.slice(0, i + 1)), { bigint: true });
       } catch {
         return false;
       }
-      if (seen.isSymbolicLink() || (i < parts.length - 1 ? !seen.isDirectory() : !seen.isFile())) return false;
-      if (i === parts.length - 1 && (Number(seen.size) !== f.size || String(seen.dev) !== f.dev || String(seen.ino) !== f.ino)) return false;
+      if (looked.isSymbolicLink() || (i < parts.length - 1 ? !looked.isDirectory() : !looked.isFile())) return false;
     }
+    // The file as it was looked at, the last part: the size and inode it was staged with.
+    if (Number(looked.size) !== f.size || String(looked.ino) !== f.ino) return false;
+    // And the file opened is that file, on the device it was looked at on: a device number is good for as long as one look takes.
     const read = readPlain(path, f.size);
-    if (read === null || read.dev !== f.dev || read.ino !== f.ino || read.bytes.length !== f.size || sha256(read.bytes) !== f.sha256) return false;
+    if (read === null || read.dev !== String(looked.dev) || read.ino !== f.ino || read.bytes.length !== f.size || sha256(read.bytes) !== f.sha256) return false;
   }
   return true;
 }
