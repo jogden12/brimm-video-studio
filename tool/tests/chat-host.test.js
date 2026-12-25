@@ -17,6 +17,7 @@ import { noteTried } from "../chat-selftest.js";
 import { MOVE_WORDS, moveFile, noteGoodChat } from "../chat-move.js";
 import { pageFile, showPage, readAnswer } from "../chat-page.js";
 import { stagePage } from "../storyboard-opening.js";
+import { afterRestart } from "./restarted.js";
 import { chatsFile, markHeld, noteChatSaid, transcriptOf } from "../chat-store.js";
 import { runShort } from "../claude-at.js";
 import { markChat } from "../held.js";
@@ -1167,6 +1168,20 @@ describe("the page beside the chat", () => {
     await h.next("page");
     assert.deepEqual(logged(w), [`page chat=${id}`, `page chat=${id}`]);
     assert.equal(readFileSync(chatLogFile(w.home), "utf8").includes("Studio guide"), false);
+    assert.equal(await h.end(), 0);
+  });
+
+  it("gives the window a page staged before the Mac restarted, when its disk has another device number", async (t) => {
+    // macOS gives a volume its device number when it mounts it: the registry's number for each file is then another than the file
+    // reports, and nothing of the page has changed (tests/restarted.js).
+    const { w, h, id } = await opened(t);
+    const { stage } = staged(w);
+    afterRestart(w.home);
+    assert.equal(showPage(w.home, { chat: id, page: "guide", now: NOW_AT }), true);
+    await until(() => logged(w).length, "the page's line");
+    assert.deepEqual(logged(w), [`page chat=${id}`]);
+    assert.equal((await h.next("page")).folder, stage);
+    assert.equal(readAnswer(w.home), null, "the command is not told that it is not shown");
     assert.equal(await h.end(), 0);
   });
 

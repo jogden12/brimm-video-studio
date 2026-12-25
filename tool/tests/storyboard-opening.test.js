@@ -7,15 +7,17 @@
 import { after, describe, it } from "node:test";
 import { standInWindow } from "./chat-window.js";
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, utimesSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, utimesSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CAPABILITIES, NARROW, OPENING_REFUSED, PUBLISH_EXACTLY, STORYBOARDS, isArtifactUrl, openingDecision, pageOf, publishInput, readRegistry,
-  STUDIO_PAGES, recordPublished, recordUrl, registryFile, stagePage, cleanNotes, publishLine, FOR_CLAUDE as SHARED_FOR_CLAUDE
+  STUDIO_PAGES, recordPublished, recordUrl, registryFile, stagePage, stagedPage, cleanNotes, publishLine, FOR_CLAUDE as SHARED_FOR_CLAUDE
 } from "../storyboard-opening.js";
+import { afterRestart } from "./restarted.js";
 import { pageHtml } from "../prompts-page.js";
 import { STEPS } from "../prompts.js";
 import { readShow } from "../chat-page.js";
@@ -623,6 +625,129 @@ describe("the URL a storyboard's first publish gives, recorded by the hook", () 
   });
 });
 
+// --- After a restart ---
+
+// macOS gives a volume its device number when it mounts it, so a staged file can report another number after a restart than the
+// registry holds for it, though nothing of the file has changed (tests/restarted.js: measured on the Mac Studio, 25 Dec 2026). A
+// restart alone must never make a staged page count as changed.
+describe("a staged page after the Mac restarts: its disk has another device number, and nothing of the page has changed", () => {
+  it("is still as staged, whatever number the registry holds for each file: shown, published in both locks, and never staged as a new version", async () => {
+    for (const each of [false, true]) {
+      const w = lockWorld();
+      const first = w.stage();
+      const kept = afterRestart(w.home, { each });
+      // The registry as the restart left it: every file recorded on another number than it reports now, and in every other way as it is.
+      const page = pageOf(w.home, SLUG);
+      assert.deepEqual(page.files.map((f) => f.rel), ["index.html", ...FILES]);
+      for (const f of page.files) {
+        const at = lstatSync(join(first.stage, f.rel), { bigint: true });
+        assert.notEqual(f.dev, String(at.dev), f.rel);
+        assert.deepEqual([f.size, f.ino], [Number(at.size), String(at.ino)], f.rel);
+      }
+      assert.equal(new Set(page.files.map((f) => f.dev)).size, each ? page.files.length : 1);
+      assert.equal(stagedPage(w.home, w.folder, SLUG)?.file, first.file, "still as staged");
+      const input = publish(w);
+      assert.deepEqual(await w.both("Artifact", input), ALLOW, "its first publish, as it was printed before the restart");
+      // Shown again: the version staged before the restart is still the page's, nothing new is staged, and the registry is not written.
+      const again = w.stage();
+      assert.deepEqual([again.stage, again.file, again.version, again.reused], [first.stage, first.file, 1, true]);
+      assert.deepEqual(readdirSync(join(realOf(w.folder), STORYBOARDS, SLUG)), ["v1"]);
+      assert.equal(readFileSync(registryFile(w.home), "utf8"), kept, "a registry from before is read as it is, and is not written again");
+      // Its URL, from its first publish's own result, and a later publish to it in each of its forms.
+      assert.equal(recordPublished(w.home, posted(input, { url: URL_1 }), { folder: w.folder }), "");
+      const later = publish(w);
+      assert.equal(later.url, URL_1);
+      const { title, description, icon, files, capabilities, ...bare } = later;
+      for (const form of [later, bare, { ...later, root: first.stage, files: Object.fromEntries(FILES.map((rel) => [rel, rel])) }]) assert.deepEqual(await w.both("Artifact", form), ALLOW, JSON.stringify(form));
+      assert.deepEqual([w.stage().reused, readdirSync(join(realOf(w.folder), STORYBOARDS, SLUG))], [true, ["v1"]], "and still the one version once it has its URL");
+    }
+  });
+
+  it("is still refused once anything of it has changed: a byte, its size, another file in a file's place, a link, a file gone", async () => {
+    const frame = (stage) => join(stage, "frames", "f002.jpg");
+    /** What of the file at `path`, links followed, is still as the registry holds it for `rel`: its inode, its size, its bytes. */
+    const asRecorded = (w, path, rel) => {
+      const f = pageOf(w.home, SLUG).files.find((x) => x.rel === rel);
+      const at = statSync(path, { bigint: true });
+      return { ino: String(at.ino) === f.ino, size: Number(at.size) === f.size, bytes: createHash("sha256").update(readFileSync(path)).digest("hex") === f.sha256 };
+    };
+    // Each change, and what it leaves as the registry holds it: so that each refusal is for the one thing changed.
+    const cases = [
+      ["a byte of a file changed, its size kept", (stage) => writeFileSync(frame(stage), "bytes of frames/f00X.jpg"), { ino: true, size: true, bytes: false }],
+      ["a file a byte longer", (stage) => appendFileSync(frame(stage), "x"), { ino: true, size: false, bytes: false }],
+      // The old file is kept elsewhere, so that the one put in its place is another file: on Linux a freed inode is given again at once.
+      ["another file in a file's place, with its bytes", (stage, w) => { renameSync(frame(stage), join(w.home, "old-f002.jpg")); writeFileSync(frame(stage), "bytes of frames/f002.jpg"); }, { ino: false, size: true, bytes: true }],
+      ["a link in a file's place, to the file itself", (stage, w) => { renameSync(frame(stage), join(w.home, "old-f002.jpg")); symlinkSync(join(w.home, "old-f002.jpg"), frame(stage)); }, { ino: true, size: true, bytes: true }],
+      ["a folder on the way made a link, to the folder itself", (stage, w) => { renameSync(join(stage, "frames"), join(w.home, "frames")); symlinkSync(join(w.home, "frames"), join(stage, "frames")); }, { ino: true, size: true, bytes: true }],
+      ["the stage made a link, to the stage itself", (stage, w) => { renameSync(stage, join(w.home, "v1")); symlinkSync(join(w.home, "v1"), stage); }, { ino: true, size: true, bytes: true }],
+      ["a file gone", (stage) => rmSync(frame(stage)), null]
+    ];
+    // A page with no URL yet is held by the first publish's rule, one with a URL by the later publish's: both look at every file.
+    for (const url of [null, URL_1]) {
+      for (const [what, change, left] of cases) {
+        const w = lockWorld();
+        const { stage } = w.stage();
+        if (url) assert.equal(recordUrl(w.home, SLUG, url), "");
+        afterRestart(w.home);
+        const p = publish(w);
+        assert.deepEqual(await w.both("Artifact", p), ALLOW, `${what}: as staged, before`);
+        assert.notEqual(stagedPage(w.home, w.folder, SLUG), null, `${what}: as staged, before`);
+        change(stage, w);
+        if (left) assert.deepEqual(asRecorded(w, frame(stage), "frames/f002.jpg"), left, what);
+        assert.deepEqual(await w.both("Artifact", p), DENY, what);
+        assert.equal(stagedPage(w.home, w.folder, SLUG), null, what);
+        // Shown again, it is staged anew, as the next version of the same page.
+        const again = w.stage();
+        assert.deepEqual([again.version, again.reused, pageOf(w.home, SLUG).url], [2, false, url], what);
+      }
+    }
+  });
+
+  it("is still refused when the file read is not on the device it was looked at on, though its inode, size and bytes are the record's", async () => {
+    // What a device number is still for: within one look, the file opened must be the very file looked at, and both are asked in the
+    // same moment. A folder that leads to another volume by the time the file is opened (no test can mount one) gives a file on
+    // another device, which may hold the recorded inode number: the open file says so here.
+    for (const restarted of [false, true]) {
+      const w = lockWorld();
+      const { stage } = w.stage();
+      if (restarted) afterRestart(w.home);
+      const p = publish(w);
+      assert.deepEqual(await w.both("Artifact", p), ALLOW, String(restarted));
+      const frame = join(stage, "frames", "f002.jpg");
+      const real = { openSync: fs.openSync, fstatSync: fs.fstatSync, closeSync: fs.closeSync };
+      const opened = new Set();
+      let told = 0;
+      fs.openSync = (path, ...rest) => {
+        const fd = real.openSync(path, ...rest);
+        if (path === frame) opened.add(fd);
+        return fd;
+      };
+      fs.fstatSync = (fd, ...rest) => {
+        const seen = real.fstatSync(fd, ...rest);
+        if (opened.has(fd)) {
+          told++;
+          seen.dev += typeof seen.dev === "bigint" ? 1n : 1;
+        }
+        return seen;
+      };
+      fs.closeSync = (fd) => {
+        opened.delete(fd);
+        return real.closeSync(fd);
+      };
+      syncBuiltinESMExports();
+      try {
+        assert.deepEqual(await w.both("Artifact", p), DENY, String(restarted));
+        assert.equal(stagedPage(w.home, w.folder, SLUG), null, String(restarted));
+        assert.equal(w.stage().reused, false, String(restarted));
+      } finally {
+        Object.assign(fs, real);
+        syncBuiltinESMExports();
+      }
+      assert.ok(told >= 4, "the open file was asked what it is at each look");
+    }
+  });
+});
+
 // --- Her words: reelkit storyboard ---
 
 const done = [];
@@ -762,6 +887,20 @@ describe("reelkit storyboard", () => {
     assert.equal(second.file_path, join(realOf(studioFolder(w.t.home)), STORYBOARDS, SLUG, "v2", "index.html"));
     assert.deepEqual(hers(again.said), [STORYBOARD_SAY.again("Reel 2 (lo-fi, version 1)")]);
     assert.ok(!again.said.some((line) => line.includes("published")));
+  });
+  it("stages nothing new after a restart, when the disk has another device number: the version staged before, printed again, to its same page", async () => {
+    const w = edited();
+    const first = await reelkit(w, ["storyboard", FOLDER, SLUG]);
+    assert.equal(first.code, 0, first.said.join("\n"));
+    const input = publishOf(first.said);
+    assert.equal(recordPublished(w.t.home, posted(input, { url: URL_1 }), { folder: studioFolder(w.t.home) }), "");
+    afterRestart(w.t.home);
+    const again = await reelkit(w, ["storyboard", FOLDER, SLUG]);
+    assert.equal(again.code, 0, again.said.join("\n"));
+    assert.deepEqual(publishOf(again.said), { ...input, url: URL_1 }, "the version staged before the restart, to the page's own URL");
+    assert.deepEqual(readdirSync(join(realOf(studioFolder(w.t.home)), STORYBOARDS, SLUG)), ["v1"], "no new version's folder");
+    assert.deepEqual(hers(again.said), [STORYBOARD_SAY.again("Reel 2 (lo-fi, version 1)")]);
+    assert.equal(guardDecision({ tool_name: "Artifact", tool_input: publishOf(again.said) }, { checkout: "/checkout", node: "/opt/homebrew/bin/node", folder: studioFolder(w.t.home) }).decision, "allow");
   });
   it("shows no storyboard while the edit is being made, and none of an edit it does not know", async () => {
     const w = edited({ state: "working" });
