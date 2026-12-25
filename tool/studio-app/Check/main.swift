@@ -1262,6 +1262,15 @@ func checkLibraryAllowed(_ args: [String]) -> Never {
     emit(allowedForms)
 }
 
+/// size-words: what the window says of each size given, a whole number of bytes, or null for one it says nothing of (sizeWords). The
+/// tests hold these and Node's kinds.js sizeText to one table of cases, tests/fixtures/size-words.json.
+func checkSizeWords(_ args: [String]) -> Never {
+    emit(atLeast(1, args, "size-words").map { word -> Any in
+        guard let bytes = Int(word) else { fail("\"\(word)\" is not a whole number of bytes.") }
+        return sizeWords(bytes) ?? NSNull()
+    })
+}
+
 /// checkout-of: stdin is what `settings.js show` printed. Prints the checkout its run-from line names, or null.
 func checkCheckoutOf(_ args: [String]) -> Never {
     _ = exactly(0, args, "checkout-of")
@@ -2117,6 +2126,7 @@ case "take-over-mark-due": checkTakeOverMarkDue(rest)
 case "fonts": checkFonts(rest)
 case "library": checkLibrary(rest)
 case "library-allowed": checkLibraryAllowed(rest)
+case "size-words": checkSizeWords(rest)
 case "library-place": checkLibraryPlace(rest)
 case "library-place-runs": checkLibraryPlaceRuns(rest)
 case "library-reply": checkLibraryReply(rest)

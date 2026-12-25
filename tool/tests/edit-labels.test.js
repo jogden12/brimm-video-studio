@@ -169,13 +169,19 @@ async function todaySays(setting) {
 const TODAY_FILE = new URL("./fixtures/today-says.json", import.meta.url);
 /** What has changed in it since, on purpose, while the file itself is left as it was. Since the rough-cut joins (spec
     2026-12-10) a cut keeps 0.3 seconds of quiet beside the kept words, where it kept 0.2: each Reel candidate takes a tenth of
-    a second more on each side, and its place in the rough cut comes later by what more is kept before it. */
+    a second more on each side, and its place in the rough cut comes later by what more is kept before it. Since the one rule
+    for a size (tests/fixtures/size-words.json) Node says a size as the library window does: a size under 1,000 bytes in B,
+    and the made-up disk's 300 x 2^30 free bytes counted in thousands. */
 const SINCE = [
   ['"The opening", 0:03.', '"The opening", 0:04.'],
   ['"Know your costs", 0:07.', '"Know your costs", 0:08.'],
   ["It is 3.971 seconds long", "It is 4.171 seconds long"],
   ["2. 0:13 to 0:21, 5 seconds. Picked.", "2. 0:13 to 0:21, 6 seconds. Picked."],
-  ["It is 5.204 seconds long", "It is 5.606 seconds long"]
+  ["It is 5.204 seconds long", "It is 5.606 seconds long"],
+  ["A video of 5 bytes", "A video of 5 B"],
+  ["a video of 5 bytes", "a video of 5 B"],
+  ["A video of 9 bytes", "A video of 9 B"],
+  ["Free on the disk: 300 GB", "Free on the disk: 322.1 GB"]
 ];
 const changedSince = (says) => JSON.parse(SINCE.reduce((text, [was, now]) => text.split(JSON.stringify(was).slice(1, -1)).join(JSON.stringify(now).slice(1, -1)), JSON.stringify(says)));
 
@@ -569,9 +575,9 @@ describe("episodes, on a Mac that does the light import", () => {
     const at = said.indexOf("Waiting in the drop folders:");
     assert.deepEqual(said.slice(at, at + 4), [
       "Waiting in the drop folders:",
-      "  A video of 19 bytes, in the Mac Studio's drop folder, for 0 minutes",
+      "  A video of 19 B, in the Mac Studio's drop folder, for 0 minutes",
       `  ${SECOND_LABEL}, in the Mac Studio's drop folder, for 0 minutes: its import failed on Mac Studio: the sound could not be read from the file (a file: Invalid data found when processing input). Say "try it again" to import it again.`,
-      "  A Zoom download of 4 bytes, in Sallie's laptop's drop folder, for 0 minutes"
+      "  A Zoom download of 4 B, in Sallie's laptop's drop folder, for 0 minutes"
     ]);
     assert.doesNotMatch(said.join("\n"), /Jane|Coaching|Bloggs/);
     t.done();
@@ -592,7 +598,7 @@ describe("episodes, on a Mac that does the light import", () => {
     mkdirSync(drop, { recursive: true });
     writeFileSync(join(drop, VIDEO), "video");
     const said = await listing(t);
-    assert.ok(said.includes(`  A video of 5 bytes, in the Mac Studio's drop folder, for 0 minutes: already imported as ${LABEL} (a1b2c3). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.`), said.join("\n"));
+    assert.ok(said.includes(`  A video of 5 B, in the Mac Studio's drop folder, for 0 minutes: already imported as ${LABEL} (a1b2c3). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.`), said.join("\n"));
     t.done();
   });
   it("lists no library on this Mac, whatever episode a .fcpbundle in its work folder would belong to, so no label or name of an episode is said there", async () => {
@@ -966,7 +972,7 @@ describe("a gated record with no label, named by its short id once", () => {
     mkdirSync(drop, { recursive: true });
     writeFileSync(join(drop, VIDEO), "video");
     const said = (await on(depsOf(t), "episodes")).said;
-    assert.ok(said.includes("  A video of 5 bytes, in the Mac Studio's drop folder, for 0 minutes: already imported as a client or group session (a1b2c3). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete."), said.join("\n"));
+    assert.ok(said.includes("  A video of 5 B, in the Mac Studio's drop folder, for 0 minutes: already imported as a client or group session (a1b2c3). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete."), said.join("\n"));
     assert.doesNotMatch(said.join("\n"), SECRET);
     t.done();
   });
@@ -996,12 +1002,12 @@ describe("a video in the drop folder whose episode has a conflicted copy, or can
     const t = setup();
     conflictedRecord(sessionHolding(t).folder);
     const said = (await on(depsOf(t), "episodes")).said;
-    assert.deepEqual(waitingIn(said), ["Waiting in the drop folders:", `  A video of 5 bytes, in the Mac Studio's drop folder, for 0 minutes: already imported as ${HELD}. It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.`]);
+    assert.deepEqual(waitingIn(said), ["Waiting in the drop folders:", `  A video of 5 B, in the Mac Studio's drop folder, for 0 minutes: already imported as ${HELD}. It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.`]);
     assert.doesNotMatch(said.join("\n"), SECRET);
     const none = await on(depsOf(t), "retry", "nothing fits this");
-    assert.deepEqual(none.said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 5 bytes.']);
+    assert.deepEqual(none.said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 5 B.']);
     const named = await on(depsOf(t), "retry", VIDEO);
-    assert.deepEqual([named.code, named.said], [1, [`A video of 5 bytes in this Mac's drop folder is already imported as ${HELD}. It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.`]]);
+    assert.deepEqual([named.code, named.said], [1, [`A video of 5 B in this Mac's drop folder is already imported as ${HELD}. It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.`]]);
     t.done();
   });
   it("episodes and retry name it by what it is and its size when the episode's records, or Episodes, cannot be read", async () => {
@@ -1012,9 +1018,9 @@ describe("a video in the drop folder whose episode has a conflicted copy, or can
       chmodSync(shut, 0o000);
       try {
         const said = (await on(depsOf(t), "episodes")).said;
-        assert.deepEqual(waitingIn(said), ["Waiting in the drop folders:", "  A video of 5 bytes, in the Mac Studio's drop folder, for 0 minutes"], which);
+        assert.deepEqual(waitingIn(said), ["Waiting in the drop folders:", "  A video of 5 B, in the Mac Studio's drop folder, for 0 minutes"], which);
         const none = await on(depsOf(t), "retry", "nothing fits this");
-        assert.deepEqual(none.said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 5 bytes.'], which);
+        assert.deepEqual(none.said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 5 B.'], which);
         assert.doesNotMatch([...waitingIn(said), ...none.said].join("\n"), SECRET);
       } finally {
         chmodSync(shut, 0o755);
@@ -1031,8 +1037,8 @@ describe("a video in the drop folder whose episode has a conflicted copy, or can
     const shut = join(e.folder, "record");
     chmodSync(shut, 0o000);
     try {
-      assert.deepEqual(waitingIn((await on(depsOf(t), "episodes")).said), ["Waiting in the drop folders:", "  A video of 5 bytes, in the Mac Studio's drop folder, for 0 minutes"]);
-      assert.deepEqual((await on(depsOf(t), "retry", "nothing fits this")).said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 5 bytes.']);
+      assert.deepEqual(waitingIn((await on(depsOf(t), "episodes")).said), ["Waiting in the drop folders:", "  A video of 5 B, in the Mac Studio's drop folder, for 0 minutes"]);
+      assert.deepEqual((await on(depsOf(t), "retry", "nothing fits this")).said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 5 B.']);
     } finally {
       chmodSync(shut, 0o755);
     }
@@ -1044,12 +1050,12 @@ describe("a video in the drop folder whose episode has a conflicted copy, or can
     mkdirSync(drop, { recursive: true });
     writeFileSync(join(drop, "Talk.mov"), "video");
     const said = (await on(depsOf(t), "episodes")).said;
-    assert.deepEqual(waitingIn(said), ["Waiting in the drop folders:", "  A video of 5 bytes, in the Mac Studio's drop folder, for 0 minutes"]);
+    assert.deepEqual(waitingIn(said), ["Waiting in the drop folders:", "  A video of 5 B, in the Mac Studio's drop folder, for 0 minutes"]);
     // Held by an answered episode, with a conflicted copy of its record: by what it is and its size, and the episode's folder with the video's name taken out.
     const e = clientEpisode(t, { folder: "2026-10-18 Talk (Mac Studio)", video: "Talk.mov", id: "e-20261018-0d0d0d", label: "", over: { kind: "finished", answer: ANSWERED } });
     conflictedRecord(e.folder);
     const held = (await on(depsOf(t), "episodes")).said;
-    assert.deepEqual(waitingIn(held), ["Waiting in the drop folders:", "  A video of 5 bytes, in the Mac Studio's drop folder, for 0 minutes: already imported as 2026-10-18 the video (Mac Studio). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete."]);
+    assert.deepEqual(waitingIn(held), ["Waiting in the drop folders:", "  A video of 5 B, in the Mac Studio's drop folder, for 0 minutes: already imported as 2026-10-18 the video (Mac Studio). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete."]);
     t.done();
   });
 });
@@ -1083,7 +1089,7 @@ describe("the import statuses, status and retry, of a light import", () => {
     writeFileSync(join(t.root, "Unedited Video", "Mac Studio", "Call with Joe Bloggs.mov"), "a video of a client");
     writeFileSync(join(t.root, "Unedited Video", "Mac Studio", "GMT20261013-142933_Recording_gvo_1280x720.mp4"), "zoom");
     const r = await on(depsOf(t), "retry", "nothing fits this");
-    assert.deepEqual(r.said, [`No video in this Mac's drop folder fits "nothing fits this". It holds: a video of 19 bytes, ${SECOND_LABEL} and a Zoom download of 4 bytes.`]);
+    assert.deepEqual(r.said, [`No video in this Mac's drop folder fits "nothing fits this". It holds: a video of 19 B, ${SECOND_LABEL} and a Zoom download of 4 B.`]);
     t.done();
   });
   it("retry names a Zoom download held in the drop folder as one, with why, and not by its file", async () => {
@@ -1095,7 +1101,7 @@ describe("the import statuses, status and retry, of a light import", () => {
     writeFileSync(join(drop, ZOOM), "zoom");
     writeStatusIn(importingFolder(t.root), { version: 1, machine: "Mac Studio", pid: 1, video: ZOOM, bytes: 4, seconds: null, step: "Held", at: AT, held: "Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer." }, writeText);
     const r = await on(depsOf(t), "retry", ZOOM);
-    assert.deepEqual([r.code, r.said], [1, ["A Zoom download of 4 bytes in this Mac's drop folder is held: Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer."]]);
+    assert.deepEqual([r.code, r.said], [1, ["A Zoom download of 4 B in this Mac's drop folder is held: Zoom downloads are taken from a later version. Put this one in BRIMM VIDEO Transfer."]]);
     t.done();
   });
   it("retry of a video a gated episode holds names that episode by its label, and the video by it too", async () => {
@@ -1111,7 +1117,7 @@ describe("the import statuses, status and retry, of a light import", () => {
     assert.deepEqual([r.code, r.said], [0, [`${LABEL} is imported, as ${LABEL} (a1b2c3). Its import stopped on this Mac, and has no check of its copies left to make here, so the status that held the episode is taken away.`]]);
     // With no status left, the video in the drop folder is named by what it is and its size, and the episode by its label.
     const again = await on(depsOf(t), "retry", VIDEO);
-    assert.deepEqual([again.code, again.said], [1, [`A video of 5 bytes in this Mac's drop folder is already imported as ${LABEL} (a1b2c3). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.`]]);
+    assert.deepEqual([again.code, again.said], [1, [`A video of 5 B in this Mac's drop folder is already imported as ${LABEL} (a1b2c3). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.`]]);
     t.done();
   });
 });
@@ -1454,10 +1460,10 @@ describe("a Mac whose own import is not light, beside one that imports lightly (
     const at = said.indexOf("Waiting in the drop folders:");
     assert.deepEqual(said.slice(at, at + 5), [
       "Waiting in the drop folders:",
-      "  A video of 5 bytes, in the Mac Studio's drop folder, for 0 minutes: already imported as Video of 19 Oct, 10:00 (Mac Studio) (0c0c0c). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.",
+      "  A video of 5 B, in the Mac Studio's drop folder, for 0 minutes: already imported as Video of 19 Oct, 10:00 (Mac Studio) (0c0c0c). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.",
       `  ${SECOND_LABEL}, in the Mac Studio's drop folder, for 0 minutes: its import failed on Mac Studio: the sound could not be read from the file (a file: Invalid data found when processing input). Say "try it again" to import it again.`,
       `  ${LABEL}, in the Mac Studio's drop folder, for 0 minutes: already imported as ${LABEL} (a1b2c3). It stays in the drop folder until Dropbox's check of its copies passes, or for a person to delete.`,
-      "  A video of 5 bytes, in the Mac Studio's drop folder, for 0 minutes"
+      "  A video of 5 B, in the Mac Studio's drop folder, for 0 minutes"
     ]);
     assert.doesNotMatch(said.join("\n"), /Jane|Coaching|Bloggs/);
     t.done();
@@ -1470,7 +1476,7 @@ describe("a Mac whose own import is not light, beside one that imports lightly (
     for (const name of [VIDEO, SECOND, "Pricing talk again.mov"]) writeFileSync(join(drop, name), "video");
     writeStatusIn(importingFolder(t.root), { version: 1, machine: "Sallie's laptop", pid: 1, import: "k3j9x", video: SECOND, bytes: 5, seconds: null, step: "Reading the sound", at: AT, label: SECOND_LABEL, failed: "the sound could not be read" }, writeText);
     const r = await on(depsOf(t), "retry", "nothing fits this");
-    assert.deepEqual(r.said, [`No video in this Mac's drop folder fits "nothing fits this". It holds: ${SECOND_LABEL}, a video of 5 bytes and a video of 5 bytes.`]);
+    assert.deepEqual(r.said, [`No video in this Mac's drop folder fits "nothing fits this". It holds: ${SECOND_LABEL}, a video of 5 B and a video of 5 B.`]);
     t.done();
   });
   it("walks every command there with nothing of the client's names in what it says or writes", async () => {
@@ -1526,9 +1532,9 @@ describe("a Mac with a drop folder of its own, whatever its file says of the imp
       writeFileSync(join(own, VIDEO), "video");
       const said = (await on(deps, "episodes")).said;
       const at = said.indexOf("Waiting in the drop folders:");
-      assert.deepEqual(said.slice(at, at + 2), ["Waiting in the drop folders:", "  A video of 5 bytes, in the Mac Studio's drop folder, for 0 minutes"], String(setting));
+      assert.deepEqual(said.slice(at, at + 2), ["Waiting in the drop folders:", "  A video of 5 B, in the Mac Studio's drop folder, for 0 minutes"], String(setting));
       const none = await on(deps, "retry", "nothing fits this");
-      assert.deepEqual(none.said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 5 bytes.'], String(setting));
+      assert.deepEqual(none.said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 5 B.'], String(setting));
       assert.doesNotMatch([...said, ...none.said].join("\n"), SECRET, String(setting));
       t.done();
     }
@@ -1573,9 +1579,9 @@ describe("every Mac names quietly, whatever its file says of the import, with it
       const deps = dropboxMac(t, setting);
       const said = (await on(deps, "episodes")).said;
       const at = said.indexOf("Waiting in the drop folders:");
-      assert.deepEqual(said.slice(at, at + 2), ["Waiting in the drop folders:", "  A video of 5 bytes, in the Mac Studio's drop folder, for 0 minutes"], String(setting));
+      assert.deepEqual(said.slice(at, at + 2), ["Waiting in the drop folders:", "  A video of 5 B, in the Mac Studio's drop folder, for 0 minutes"], String(setting));
       const none = await on(deps, "retry", "nothing fits this");
-      assert.deepEqual(none.said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 5 bytes.'], String(setting));
+      assert.deepEqual(none.said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 5 B.'], String(setting));
       assert.doesNotMatch([...said, ...none.said].join("\n"), SECRET, String(setting));
       t.done();
     }
@@ -1597,7 +1603,7 @@ describe("every Mac names quietly, whatever its file says of the import, with it
       writeStatusIn(importingFolder(t.root), { version: 1, machine: "Mac Studio", pid: 1, import: "k3j9x", video: zoom, bytes: 5, seconds: null, step: "Reading the sound", at: "2026-10-20T14:00:00-05:00", failed: `the sound could not be read from ${zoom}` }, writeText);
       for (const argv of [["episodes"], ["status"]]) {
         const said = (await on(dropboxMac(t, setting), ...argv)).said;
-        assert.ok(said.some((line) => line.startsWith("  A Zoom download of 5 bytes: its import failed on Mac Studio")), `${setting} ${argv}\n${said.join("\n")}`);
+        assert.ok(said.some((line) => line.startsWith("  A Zoom download of 5 B: its import failed on Mac Studio")), `${setting} ${argv}\n${said.join("\n")}`);
         assert.doesNotMatch(said.join("\n"), SECRET, `${setting} ${argv}`);
         assert.ok(!said.join("\n").includes(zoom), `${setting} ${argv}`);
       }

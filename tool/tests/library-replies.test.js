@@ -114,7 +114,7 @@ describe("the library's replies, on the approval list", () => {
     const label = labelFor({ seconds: 120, machine: "Mac Studio", at }).short;
     const names = [
       // A drop file, with its size and without.
-      unlabelled("Talk.mov", 12 * 1024 * 1024), unlabelled("GMT20261013-142933_Recording.mp4", 12 * 1024 * 1024), unlabelled("Talk.mov"), unlabelled("GMT20261013-142933_Recording.mp4"),
+      unlabelled("Talk.mov", 12 * 1000 * 1000), unlabelled("GMT20261013-142933_Recording.mp4", 12 * 1000 * 1000), unlabelled("Talk.mov"), unlabelled("GMT20261013-142933_Recording.mp4"),
       // A label, numbered and not, with a day and without.
       label, numbered(label, [label]), labelFor({ seconds: 120, machine: "Mac Studio", at: "" }).short,
       // Held beside a session with no label; a session, a video not yet answered and an episode with no name, by their short id.
@@ -317,7 +317,7 @@ describe("the library's replies, on the approval list", () => {
       if (typeof undo === "function") undo();
       t.done();
       assert.deepEqual(offList(["free"], got, ["Kept here"]), [], "on the list");
-      for (const line of got.words) heard.add(line.replaceAll("Kept here", "<name>").replace(/\d+ bytes/, "<size>"));
+      for (const line of got.words) heard.add(line.replaceAll("Kept here", "<name>").replace(/\d+ B\b/, "<size>"));
       return [got.code, got.words[0].slice(0, 24)];
     };
     const away = (path) => rmSync(path, { recursive: true });
@@ -349,7 +349,7 @@ describe("the library's replies, on the approval list", () => {
     assert.deepEqual(await ends(({ found }) => writeFileSync(found.recording, "another recording")), [1, "The recording of Kept he"]);
     assert.deepEqual(await ends(({ project }) => { away(join(project, "renders")); writeFileSync(join(project, "renders"), "a file"); }), [1, "The folder for Kept here"]);
     assert.deepEqual(await ends(({ project }) => shut(join(project, "media"))), [1, "Part of it could not be "]);
-    assert.deepEqual(await ends(({ project }) => shut(project)), [1, "Took away 9 bytes, but p"]);
+    assert.deepEqual(await ends(({ project }) => shut(project)), [1, "Took away 9 B, but part "]);
     // Every line free.js can say to the window was said, but the one of another Mac's video, which offers no Free up space.
     assert.equal(heard.size, 23, [...heard].join("\n"));
   });

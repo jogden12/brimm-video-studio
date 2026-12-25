@@ -1722,7 +1722,7 @@ describe("the drop folder the installer switches (--machine, --drop), asked what
     const before = d.held();
     refusedWith(ask("--print", "--machine", "Mac Studio", "--drop", "Drop", d.root), [
       "Not written: the drop folder would change from Unedited Video to Drop, and work is not finished in the old one:",
-      `  A video of 5 bytes: waits in ${old}.`,
+      `  A video of 5 B: waits in ${old}.`,
       ADVICE
     ]);
     assert.deepEqual(d.held(), before);
@@ -1762,10 +1762,10 @@ describe("the drop folder the installer switches (--machine, --drop), asked what
     const counted = askWith({ settings: light }, "--print", "--machine", "Mac Studio", "--drop", "Drop", d.root);
     assert.equal(counted.status, 2, counted.out);
     // Two alike are both said, so that each is one to take out.
-    assert.ok(counted.out.includes(`\n  A video of 5 bytes: waits in ${old}.\n  A video of 5 bytes: waits in ${old}.\n`), counted.out);
+    assert.ok(counted.out.includes(`\n  A video of 5 B: waits in ${old}.\n  A video of 5 B: waits in ${old}.\n`), counted.out);
     d.status("Coaching call Jane Doe.mp4", { bytes: 5, label: "Video of 22 Oct, 10:40 (Mac Studio)" });
     const labelled = askWith({ settings: light }, "--print", "--machine", "Mac Studio", "--drop", "Drop", d.root);
-    assert.ok(labelled.out.includes(`\n  Video of 22 Oct, 10:40 (Mac Studio): waits in ${old}.\n  A video of 5 bytes: waits in ${old}.\n`), labelled.out);
+    assert.ok(labelled.out.includes(`\n  Video of 22 Oct, 10:40 (Mac Studio): waits in ${old}.\n  A video of 5 B: waits in ${old}.\n`), labelled.out);
     for (const r of [counted, labelled]) assert.doesNotMatch(r.out, /Jane|Doe|Coaching|Sales call/);
     d.done();
   });

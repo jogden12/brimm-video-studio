@@ -994,7 +994,9 @@ func lengthWords(_ seconds: Int?) -> String? {
     return h > 0 ? "\(h):\(two(m)):\(two(s))" : "\(m):\(two(s))"
 }
 
-/// A size as layout A says it, in thousands: "999 B", "40 KB", "310 MB", "1.2 GB", "12.5 GB". Nil for none, or below 0.
+/// A size as layout A says it, in thousands: "999 B", "40 KB", "310 MB", "1.2 GB", "12.5 GB". Nil for none, or below 0. This is the one
+/// rule Studio says a size by: Node says each size by it too (kinds.js sizeText), in every dialog and message, and the tests hold the two
+/// to one table of cases (tests/fixtures/size-words.json, by tests/size-words.test.js). Change neither alone.
 func sizeWords(_ bytes: Int?) -> String? {
     guard let bytes, bytes >= 0 else { return nil }
     if bytes < 1000 { return "\(bytes) B" }

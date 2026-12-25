@@ -335,8 +335,8 @@ describe("guide, from the drop folders", () => {
     assert.equal(r.code, 0);
     assert.deepEqual(r.said.slice(0, 3), [DROP_LINE, "Under way:", '  Video of 20 Oct, 09:00 (Mac Studio) (aaaaaa): It is waiting for your answer. Say "what\'s waiting?" to see its card.']);
     assert.deepEqual(r.said.slice(3).sort(), [
-      '  A video of 11 bytes: It is in the drop folder of Sallie\'s laptop. Wait for the "Ready" notice on that Mac.',
-      '  A video of 5 bytes: It is coming into your drop folder. Wait for the "Ready" notice.',
+      '  A video of 11 B: It is in the drop folder of Sallie\'s laptop. Wait for the "Ready" notice on that Mac.',
+      '  A video of 5 B: It is coming into your drop folder. Wait for the "Ready" notice.',
       "  GMT20261020-140000_Recording: It is a Zoom download, and those go in Dropbox › The BRIMM DB › BRIMM VIDEO Transfer › Zoom Video Transfer. Move it there in Finder.",
       '  Video of 20 Oct, 14:00 (Mac Studio): Its import did not finish. Say "try it again".',
       `  Video of 20 Oct, 14:58 (Mac Studio): It is being imported, at writing the transcript, about 6 minutes left in all. Ready about ${clockAt(t.now() + 360000)}. Wait for the "Ready" notice.`
@@ -413,8 +413,8 @@ describe("guide, from the drop folders", () => {
     const r = await on(light(t), "guide");
     assert.equal(r.code, 0);
     assert.deepEqual(r.said.slice(2).sort(), [
-      '  A Zoom download of 14 bytes: It is coming into your drop folder. Wait for the "Ready" notice.',
-      '  A video of 14 bytes: It is coming into your drop folder. Wait for the "Ready" notice.',
+      '  A Zoom download of 14 B: It is coming into your drop folder. Wait for the "Ready" notice.',
+      '  A video of 14 B: It is coming into your drop folder. Wait for the "Ready" notice.',
       '  Video of 20 Oct, 12:00 (Mac Studio): Its import did not finish. Say "try it again".',
       '  Video of 20 Oct, 13:00 (Mac Studio): Its import did not finish. Say "try it again".'
     ]);
@@ -439,7 +439,7 @@ describe("guide, from the drop folders", () => {
     assert.equal(r.code, 0);
     assert.deepEqual(r.said.slice(0, 3), [DROP_LINE, "Under way:", '  Video of 20 Oct, 09:00 (Mac Studio) (aaaaaa): It is waiting for your answer. Say "what\'s waiting?" to see its card.']);
     assert.deepEqual(r.said.slice(3).sort(), [
-      '  A video of 14 bytes: It is coming into your drop folder. Wait for the "Ready" notice.',
+      '  A video of 14 B: It is coming into your drop folder. Wait for the "Ready" notice.',
       "  GMT20261020-140000_Recording: It is a Zoom download, and those go in Dropbox › The BRIMM DB › BRIMM VIDEO Transfer › Zoom Video Transfer. Move it there in Finder."
     ]);
     assert.doesNotMatch(r.said.join("\n"), /Renamed|Filed|14:40|already imported/);
@@ -452,8 +452,8 @@ describe("guide, from the drop folders", () => {
     noteSeen(t.home, dir, Date.parse("2026-10-20T14:50:00-05:00"));
     dropIn(t, "Mac Studio", "Client John.mov");
     noteSeen(t.home, dir, Date.parse("2026-10-20T14:55:00-05:00"));
-    const first = `A video of 5 bytes that came at ${clockAt(Date.parse("2026-10-20T14:50:00-05:00"))}`;
-    const second = `A video of 5 bytes that came at ${clockAt(Date.parse("2026-10-20T14:55:00-05:00"))}`;
+    const first = `A video of 5 B that came at ${clockAt(Date.parse("2026-10-20T14:50:00-05:00"))}`;
+    const second = `A video of 5 B that came at ${clockAt(Date.parse("2026-10-20T14:55:00-05:00"))}`;
     const COMING_IN = 'It is coming into your drop folder. Wait for the "Ready" notice.';
     const r = await on(light(t), "guide");
     assert.deepEqual(r.said.slice(2), [`  ${second}: ${COMING_IN}`, `  ${first}: ${COMING_IN}`]);
@@ -490,7 +490,7 @@ describe("guide opens a folder, the page, or a file's place in Finder", () => {
     writeFileSync(join(picked, "Mine.mov"), "video");
     const r = await on(own(), "guide");
     assert.equal(r.said[0], `Your drop folder: ${WORDS}`);
-    assert.deepEqual(r.said.slice(2), ['  A video of 5 bytes: It is coming into your drop folder. Wait for the "Ready" notice.']);
+    assert.deepEqual(r.said.slice(2), ['  A video of 5 B: It is coming into your drop folder. Wait for the "Ready" notice.']);
     t.done();
   });
   it("says when this Mac does not let it look in its drop folder, in the overview and in episodes, on a Mac with a drop folder of its own and on one whose drop folder is in Dropbox, and lists nothing from that folder; another Mac's folder, one not there, or one its own permissions shut, is passed over as before (L1c, finding 6)", async () => {
@@ -524,7 +524,7 @@ describe("guide opens a folder, the page, or a file's place in Finder", () => {
     }
     r = await run(own, [], "EPERM", "guide");
     assert.ok(!r.said.includes(SAID));
-    assert.deepEqual(r.said.slice(2), ['  A video of 5 bytes: It is coming into your drop folder. Wait for the "Ready" notice.']);
+    assert.deepEqual(r.said.slice(2), ['  A video of 5 B: It is coming into your drop folder. Wait for the "Ready" notice.']);
     // A Mac whose drop folder is in Dropbox: macOS shuts all of Dropbox at once, this Mac's folder first of all.
     mkdirSync(join(t.root, "Drop", "Mac Studio"), { recursive: true });
     mkdirSync(join(t.root, "Drop", "Sallie's laptop"), { recursive: true });
@@ -749,7 +749,7 @@ describe("guide tell", () => {
       if (n === 1) statusOf(t, { import: "e1", video: "Client Jane.mov", label: "Video of 20 Oct, 09:00 (Mac Studio)", at: "2026-10-20T15:00:10-05:00" });
       if (n === 3) episodeAs(t, { ...VIDEOS.waiting, record: { ...VIDEOS.waiting.record, video: { file: "Client Jane.mov", bytes: 5, seconds: 120, recorded: "2026-10-20", recordedFrom: "import" } } });
     };
-    const r = await on(light(t, { wait }), "guide", "A video of 5 bytes", "tell");
+    const r = await on(light(t, { wait }), "guide", "A video of 5 B", "tell");
     assert.deepEqual(r, { code: 0, said: ['Video of 20 Oct, 09:00 (Mac Studio) (aaaaaa): It is ready. It is waiting for your answer. Say "what\'s waiting?" to see its card.'] });
     assert.deepEqual(t.waits, [15000, 15000, 15000]);
     assert.doesNotMatch(r.said.join("\n"), /Jane|Client|\.mov/);
@@ -764,7 +764,7 @@ describe("guide tell", () => {
       writeFileSync(join(dir, "Client Jane.mov"), "the video");
       episodeAs(t, { ...VIDEOS.waiting, record: { ...VIDEOS.waiting.record, ...imported("15:00"), video: { file: "Client Jane.mov", bytes: 9, seconds: 5, recorded: "2026-10-20", recordedFrom: "import" } } });
     });
-    const r = await on(light(t, { wait: filed }), "guide", "A video of 5 bytes", "tell");
+    const r = await on(light(t, { wait: filed }), "guide", "A video of 5 B", "tell");
     assert.deepEqual(r, { code: 0, said: ['Video of 20 Oct, 09:00 (Mac Studio) (aaaaaa): It is ready. It is waiting for your answer. Say "what\'s waiting?" to see its card.'] });
     assert.deepEqual(t.waits, [15000]);
     t.done();
@@ -825,11 +825,11 @@ describe("guide tell", () => {
   it("gives up after 60 minutes, at the end of its twelfth round, with its next step, and says when the video is no longer under way", async () => {
     const t = setup();
     dropIn(t, "Mac Studio", "Client Jane.mov");
-    assert.deepEqual(await on(light(t), "guide", "A video of 5 bytes", "tell", "12"), { code: 0, said: ['A video of 5 bytes: It is still on its way after 60 minutes. It is coming into your drop folder. Wait for the "Ready" notice.'] });
+    assert.deepEqual(await on(light(t), "guide", "A video of 5 B", "tell", "12"), { code: 0, said: ['A video of 5 B: It is still on its way after 60 minutes. It is coming into your drop folder. Wait for the "Ready" notice.'] });
     // Its 5 minutes, even for a file with no label yet: no round comes after the twelfth, so it needs no name for one.
     assert.deepEqual(t.waits, Array(20).fill(15000));
     const gone = onWait(t, 2, () => rmSync(join(t.root, "Drop", "Mac Studio", "Client Jane.mov")));
-    assert.deepEqual(await on(light(t, { wait: gone }), "guide", "A video of 5 bytes", "tell"), { code: 0, said: ['A video of 5 bytes is not under way any more. Say "what\'s next?" to see the ones that are.'] });
+    assert.deepEqual(await on(light(t, { wait: gone }), "guide", "A video of 5 B", "tell"), { code: 0, said: ['A video of 5 B is not under way any more. Say "what\'s next?" to see the ones that are.'] });
     t.done();
   });
   /** A finished video whose reading has not come in, and is not over: on its way, at Claude's reading. */
@@ -869,7 +869,7 @@ describe("guide tell", () => {
     const t = setup();
     dropIn(t, "Mac Studio", "Client Jane.mov");
     // Found by the name its size gives it; its import starts at the first look, and is still at work at the end of the round.
-    const r = await on(light(t, { wait: onWait(t, 1, () => importStarts(t)) }), "guide", "A video of 5 bytes", "tell");
+    const r = await on(light(t, { wait: onWait(t, 1, () => importStarts(t)) }), "guide", "A video of 5 B", "tell");
     assert.deepEqual(r, { code: 0, said: [IMPORTING, RUN_AGAIN(LABEL, 2)] });
     assert.deepEqual(t.waits, Array(20).fill(15000));
     // The command it names finds it while it is still being imported,
@@ -894,7 +894,7 @@ describe("guide tell", () => {
       // In, at 15 bytes, the import takes it 6 minutes 30 seconds in.
       if (n === 26) importStarts(t, 15);
     };
-    const r = await on(light(t, { wait }), "guide", "A video of 5 bytes", "tell");
+    const r = await on(light(t, { wait }), "guide", "A video of 5 B", "tell");
     assert.deepEqual(r, { code: 0, said: [IMPORTING, RUN_AGAIN(LABEL, 2)] });
     assert.deepEqual(t.waits, Array(26).fill(15000));
     t.done();
@@ -942,8 +942,8 @@ describe("guide tell", () => {
   it("says a video still coming in with no label after 60 minutes is still on its way, by the name it has then, and has her chat run it no more", async () => {
     const t = setup();
     dropIn(t, "Mac Studio", "Client Jane.mov");
-    const r = await on(light(t, { wait: onWait(t, 100, () => dropIn(t, "Mac Studio", "Client Jane.mov", "the video")) }), "guide", "A video of 5 bytes", "tell");
-    assert.deepEqual(r, { code: 0, said: ['A video of 9 bytes: It is still on its way after 60 minutes. It is coming into your drop folder. Wait for the "Ready" notice.'] });
+    const r = await on(light(t, { wait: onWait(t, 100, () => dropIn(t, "Mac Studio", "Client Jane.mov", "the video")) }), "guide", "A video of 5 B", "tell");
+    assert.deepEqual(r, { code: 0, said: ['A video of 9 B: It is still on its way after 60 minutes. It is coming into your drop folder. Wait for the "Ready" notice.'] });
     assert.deepEqual(t.waits, Array(240).fill(15000));
     t.done();
   });
@@ -1044,7 +1044,7 @@ describe("guide notes her word", () => {
     assert.deepEqual(readGuideNotes(t.home).finished, { [found.record.id]: localStamp(new Date(t.now())) });
     assert.deepEqual((await on(light(t), "guide", "Pricing talk")).said, ["Pricing talk (bbbbbb) is done: nothing is left to do for it."]);
     dropIn(t, "Mac Studio", "Client Jane.mov");
-    assert.deepEqual(await on(light(t), "guide", "A video of 5 bytes", "finished"), { code: 1, said: ["A video of 5 bytes is not imported yet: there is nothing to set aside."] });
+    assert.deepEqual(await on(light(t), "guide", "A video of 5 B", "finished"), { code: 1, said: ["A video of 5 B is not imported yet: there is nothing to set aside."] });
     t.done();
   });
   it("refuses her word that she is done with a session after all before its withdrawal, and a word noted before does not hide it", async () => {

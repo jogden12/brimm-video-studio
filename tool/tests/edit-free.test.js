@@ -202,7 +202,8 @@ describe("free: the gate asks first, in its own words", () => {
       const { t, paths } = world({ record });
       const bytes = WORKING_COPY.length + readFileSync(paths.facts).length;
       const r = await plain(t.ctx.deps, "free", FOLDER);
-      assert.deepEqual([r.code, r.said], [0, [`Took away the video made for HyperFrames for ${NAME}. That gave back ${bytes} bytes on this Mac.`]], what);
+      assert.deepEqual([r.code, r.said], [0, [`Took away the video made for HyperFrames for ${NAME}. That gave back ${bytes} B on this Mac.`]], what);
+      assert.ok(bytes < 1000, "said in B, as a size under 1,000 bytes is");
       assert.equal(existsSync(paths.dir), false, what);
       t.done();
     }

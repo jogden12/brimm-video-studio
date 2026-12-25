@@ -54,27 +54,28 @@ const WORDS = {
 
 // --- Sizes and lengths, as kinds.js sizeText and library.js lengthWords say them ---
 
-const UNITS = ["bytes", "KB", "MB", "GB", "TB"];
-/** `bytes` in its unit, as kinds.js sizeText: [the number, the unit's index]. */
-function scaled(bytes) {
+const UNITS = ["B", "KB", "MB", "GB", "TB"];
+/** kinds.js sizeNumber: `bytes` as the number said of it in the unit at `u`, in thousands: whole in KB and MB, to one decimal in GB and TB. */
+function number(bytes, u) {
   let n = bytes;
-  let u = 0;
-  while (n >= 1024 && u < UNITS.length - 1) {
-    n /= 1024;
-    u += 1;
-  }
-  return [n, u];
+  for (let step = 0; step < u; step += 1) n /= 1000;
+  return u === 0 ? n : u < 3 ? Math.round(n) : Math.round(n * 10) / 10;
 }
-const number = (n, u) => (u === 0 ? `${n}` : `${n < 10 ? n.toFixed(1) : Math.round(n)}`);
+/** kinds.js sizeUnit: the first unit in which the number said is below 1000, and TB from there on. */
+function unitOf(bytes) {
+  let u = 0;
+  while (u < UNITS.length - 1 && number(bytes, u) >= 1000) u += 1;
+  return u;
+}
 /** kinds.js sizeText: "310 MB", "4.2 GB". */
 const sizeText = (bytes) => {
-  const [n, u] = scaled(bytes);
-  return `${number(n, u)} ${UNITS[u]}`;
+  const u = unitOf(bytes);
+  return `${number(bytes, u)} ${UNITS[u]}`;
 };
 /** add.js partWords: "1.2 of 4.2 GB", both in the total's unit. */
 const partWords = (done, total) => {
-  const [n, u] = scaled(total);
-  return `${number(done / 1024 ** u, u)} of ${number(n, u)} ${UNITS[u]}`;
+  const u = unitOf(total);
+  return `${number(done, u)} of ${number(total, u)} ${UNITS[u]}`;
 };
 /** library.js lengthWords: "0:48", "1:02:03". */
 function lengthWords(seconds) {
@@ -86,8 +87,8 @@ function lengthWords(seconds) {
 
 // --- The scenarios' made-up videos ---
 
-const MB = 1024 ** 2;
-const GB = 1024 ** 3;
+const MB = 1000 ** 2;
+const GB = 1000 ** 3;
 /** `n` of `unit`, in whole bytes, so that sizeText says it back. */
 const bytesOf = (n, unit) => Math.round(n * unit);
 
@@ -106,7 +107,7 @@ const VIDEOS = {
   ],
   refused: [
     { key: "1f6b9e3c7a40", place: "downloads", bytes: bytesOf(85, MB), seconds: null, zoom: true, refused: WORDS.zoom },
-    { key: "6d2a0c8f4e15", place: "desktop", bytes: bytesOf(1.6, MB), seconds: null, media: false, refused: WORDS.onlyVideos },
+    { key: "6d2a0c8f4e15", place: "desktop", bytes: bytesOf(2, MB), seconds: null, media: false, refused: WORDS.onlyVideos },
     { key: "b0e47a2d91c6", place: "other", bytes: bytesOf(1.1, GB), seconds: null, refused: WORDS.inStudio }
   ],
   progress: [

@@ -431,7 +431,7 @@ describe("library: the form", () => {
     const { code, said, line } = await libraryOn(t);
     assert.equal(code, 0);
     const drops = line.videos.filter((video) => video.id === null);
-    assert.deepEqual(drops.map((video) => [video.name, video.stage.id]), [["a Zoom download of 5 bytes", "zoom"]]);
+    assert.deepEqual(drops.map((video) => [video.name, video.stage.id]), [["a Zoom download of 5 B", "zoom"]]);
     assert.doesNotMatch(said[0], /ZZCLIENTZZ|14:40|already imported/);
     // The same name at another size is another recording: the hold was of the first, so it has a row, coming in.
     writeFileSync(join(t.root, "Drop", "Mac Studio", "ZZCLIENTZZ copy.mov"), "a longer video");
@@ -619,7 +619,7 @@ describe("library: this Mac's rows and the views", () => {
     assert.deepEqual([ids.waiting, ids.session, ids.cleared, ids.held].map((id) => byId[id] && byId[id].name), ["Video of 1 Dec, 10:00 (Mac Studio)", "Session, 2026-12-02", "Video of 3 Dec, 10:00 (Mac Studio)", "Video of 4 Dec, 10:00 (Mac Studio)"]);
     for (const id of [ids.waiting, ids.session, ids.cleared, ids.held]) assert.equal(byId[id].gated, true, id);
     const drop = result.line.videos.find((v) => v.id === null && v.problem === null);
-    assert.deepEqual([drop.name, drop.gated, drop.tile], ["a video of 5 bytes", true, { kind: "unanswered", words: "?" }]);
+    assert.deepEqual([drop.name, drop.gated, drop.tile], ["a video of 5 B", true, { kind: "unanswered", words: "?" }]);
     assert.match(drop.key, /^[0-9a-f]{12}$/);
     // Task 12's rows are there too, each by its label or its day: the laptop's session and its video waiting for an answer, the copied session's
     // two folders, the newer record, the session still arriving, and the two hand-made folders with no record yet, arriving too.

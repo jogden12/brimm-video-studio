@@ -101,10 +101,10 @@ describe("resolve", () => {
     const found = timelineConflict(t);
     const shown = await on(t.ctx.deps, "resolve", FOLDER);
     assert.equal(shown.code, 0);
-    assert.match(shown.text, new RegExp(`A: ${TIMELINE}, 19 bytes, `));
+    assert.match(shown.text, new RegExp(`A: ${TIMELINE}, 19 B, `));
     // Each side names where it came from, and the record says whose size it lists (the P2 check, R7).
-    assert.match(shown.text, new RegExp(`A: ${TIMELINE}, 19 bytes, written .*, the version Dropbox kept under the file's own name\\n`));
-    assert.match(shown.text, /\nB: the copy from Sallie's laptop, 27 bytes, /);
+    assert.match(shown.text, new RegExp(`A: ${TIMELINE}, 19 B, written .*, the version Dropbox kept under the file's own name\\n`));
+    assert.match(shown.text, /\nB: the copy from Sallie's laptop, 27 B, /);
     assert.match(shown.text, /\nThe record in force lists A's size for it\.\n/);
     const r = await on(t.ctx.deps, "resolve", FOLDER, "--keep", "B");
     assert.deepEqual([r.code, r.text], [0, `Kept B of ${TIMELINE}. The other is set aside in history/.`]);
@@ -113,6 +113,19 @@ describe("resolve", () => {
     assert.deepEqual([now.rev, now.files[TIMELINE]], [3, 27]);
     assert.deepEqual([conflictedCopies(found.folder), history(found).length], [[], 2]);
     assert.equal(readFileSync(join(found.folder, "history", history(found).find((n) => n.endsWith(" main.v2.mac-studio.fcpxml"))), "utf8"), "<fcpxml>A</fcpxml>\n");
+    t.done();
+  });
+  it("says each side's size as every size is said, with its bytes beside it from 1,000 on, where the size is rounded", async () => {
+    const t = setup();
+    const found = timelineConflict(t);
+    writeFileSync(join(found.folder, TIMELINE), "a".repeat(1010));
+    writeFileSync(join(found.folder, TIMELINE_COPY), "b".repeat(203950));
+    const shown = await on(t.ctx.deps, "resolve", FOLDER);
+    assert.equal(shown.code, 0, shown.text);
+    // 1,010 bytes are "1 KB" by the one rule for a size (tests/size-words.test.js), so the bytes are said too, as they are of 203,950.
+    assert.match(shown.text, new RegExp(`\\nA: ${TIMELINE}, 1 KB \\(1010 bytes\\), written .*, the version Dropbox kept under the file's own name\\n`));
+    assert.match(shown.text, /\nB: the copy from Sallie's laptop, 204 KB \(203950 bytes\), written /);
+    assert.match(shown.text, /\nThe record in force lists 19 bytes, neither side's size, for it\.\n/);
     t.done();
   });
   it("deletes nothing when a copy set aside is not whole there, and says so", async () => {
@@ -345,8 +358,8 @@ describe("resolve", () => {
     rmSync(join(found.folder, TIMELINE_COPY));
     const shown = await on(t.ctx.deps, "resolve", FOLDER);
     assert.equal(shown.code, 0, shown.text);
-    assert.match(shown.text, new RegExp(`A: ${literally(TIMELINE)}, 19 bytes, written .*, the version Dropbox kept under the file's own name\\n`));
-    assert.match(shown.text, /\nB: the copy from Sallie’s laptop, 27 bytes, /);
+    assert.match(shown.text, new RegExp(`A: ${literally(TIMELINE)}, 19 B, written .*, the version Dropbox kept under the file's own name\\n`));
+    assert.match(shown.text, /\nB: the copy from Sallie’s laptop, 27 B, /);
     t.done();
   });
 });
