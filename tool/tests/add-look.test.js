@@ -21,8 +21,8 @@ const MAC = "Mac Studio";
 const ANSWERED = { state: "answered", guess: null, seen: "", came: "camera", by: MAC, on: MAC, at: "2026-10-20T08:00:00-05:00", private: "no" };
 const READ = (kind) => ({ kind, model: "m", at: "2026-10-20T08:05:00-05:00", on: MAC, account: "a", outcome: "read" });
 const MARK = { marked: "2026-10-20T08:00:00-05:00", on: MAC, teachings: null, cleared: null };
-const MB = 1024 ** 2;
-const GB = 1024 ** 3;
+const MB = 1000 ** 2;
+const GB = 1000 ** 3;
 
 /** A Stats like `s`, of `size` bytes: the same methods, device and inode. */
 const sized = (s, size) => Object.assign(Object.create(Object.getPrototypeOf(s)), s, { size });
@@ -94,7 +94,7 @@ describe("look: the sheet's lines", () => {
     assert.deepEqual(got.items.map((item) => item && [item.key, item.name, item.bytes, item.seconds]), [
       [dropKey(statSync(downloads)), "a video of 310 MB", 310 * MB, 48],
       [dropKey(statSync(online)), "a video of 4.2 GB", Math.round(4.2 * GB), null],
-      [dropKey(statSync(copy)), "a video of 1.2 KB", 1200, 48]
+      [dropKey(statSync(copy)), "a video of 1 KB", 1200, 48]
     ]);
     assert.deepEqual(got.lines, [
       { place: "downloads", words: "From Downloads", detail: "1 video · 0:48 · 310 MB", note: "", how: "move", fixed: false, move: ADD_WORDS.moveNote.downloads, items: [0], duplicate: null, refused: false },
@@ -119,7 +119,7 @@ describe("look: the sheet's lines", () => {
       ["other", "From another folder", [0], "copy", false, ADD_WORDS.moveNote.other]
     ]);
     // Two videos of 90 bytes in all, running 1:30 in all.
-    assert.equal(got.lines[0].detail, "2 videos · 1:30 · 90 bytes");
+    assert.equal(got.lines[0].detail, "2 videos · 1:30 · 90 B");
     t.done();
   });
 
@@ -253,7 +253,7 @@ describe("look: the sheet's lines", () => {
     // The folder is no regular file, so it has no item; each file has one, with no length read.
     assert.equal(got.items[2], null);
     for (const i of [0, 1, 3, 4, 5, 6]) assert.equal(got.items[i].seconds, null, String(i));
-    assert.equal(got.items[0].name, "a Zoom download of 64 bytes");
+    assert.equal(got.items[0].name, "a Zoom download of 64 B");
     // The title counts only videos that can be added (Jason, 18 Dec 2026): every one here is turned away, so none.
     assert.equal(got.videos, 0);
     t.done();
@@ -361,7 +361,7 @@ describe("look: the sheet's lines", () => {
     assert.deepEqual(got.items.map((item) => item && item.key), [dropKey(statSync(file)), null, null]);
     assert.equal(got.lines.length, 1);
     assert.deepEqual(got.lines[0].items, [0]);
-    assert.equal(got.lines[0].detail, "1 video · 0:48 · 64 bytes");
+    assert.equal(got.lines[0].detail, "1 video · 0:48 · 64 B");
     assert.equal(got.videos, 1);
     assert.equal(t.probed.length, 1, "its length read once");
     t.done();

@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { partWords } from "../add.js";
 import { sizeText } from "../kinds.js";
 import { lengthWords } from "../library.js";
 
@@ -97,7 +98,7 @@ function listing(dir, at = "") {
 
 /** An `add` line of the approval list as a pattern, its markers standing for what they mark. */
 function patternOf(words) {
-  const MARKERS = { "<n>": "\\d+", "<name>": ".+", "<part>": "[\\d.]+ of [\\d.]+ (bytes|KB|MB|GB|TB)" };
+  const MARKERS = { "<n>": "\\d+", "<name>": ".+", "<part>": "[\\d.]+ of [\\d.]+ (B|KB|MB|GB|TB)" };
   const escaped = words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`^${Object.entries(MARKERS).reduce((text, [marker, re]) => text.split(marker).join(re), escaped)}$`);
 }
@@ -203,6 +204,8 @@ describe("the stand-in add.js", () => {
       for (const event of events) {
         assert.deepEqual(Object.keys(event), EVENT_KEYS[event.event], JSON.stringify(event));
         if (event.event === "failed") assert.ok(FAILED_CODES.includes(event.code), event.code);
+        // How far a file has got is said as add.js says it (partWords), by the one rule for a size (size-words.test.js).
+        if (event.event === "progress") assert.ok(event.words.endsWith(` · ${partWords(event.done, event.total)}`), event.words);
       }
       assert.equal(events.filter((e) => e.event === "done").length, 1);
       assert.equal(events.at(-1).event, "done");
@@ -308,6 +311,7 @@ describe("the stand-in add.js", () => {
       const progress = events.filter((e) => e.event === "progress");
       for (let i = 1; i < progress.length; i += 1) assert.ok(progress[i].done > progress[i - 1].done && progress[i].done < first.bytes);
       for (const e of progress) assert.match(e.words, /^Adding · [\d.]+ of 4\.2 GB$/);
+      for (const e of progress) assert.equal(e.words, `Adding · ${partWords(e.done, e.total)}`);
       assert.deepEqual(events.slice(-2), [
         { event: "stopped", index: first.index, words: "Stopped." },
         { event: "done", added: 0, failed: 0, stopped: true }
@@ -366,7 +370,7 @@ describe("the stand-in add.js", () => {
     const own = events.filter((e) => e.index === 1);
     assert.equal(own.at(-1).event, "added");
     assert.deepEqual(own.at(-2), { event: "progress", index: 1, done: look.items[1].bytes, total: look.items[1].bytes, words: "Adding · 4.2 of 4.2 GB" });
-    assert.match(own[0].words, /^Bringing it from Dropbox · 0\.0 of 4\.2 GB$/);
+    assert.match(own[0].words, /^Bringing it from Dropbox · 0 of 4\.2 GB$/);
   });
 
   it("shows mixed with no scenario, or one it does not know", () => {

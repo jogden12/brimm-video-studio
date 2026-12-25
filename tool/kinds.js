@@ -69,16 +69,36 @@ function whenIn(at) {
   return { day: `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]}`, time: `${m[4]}:${m[5]}` };
 }
 
-/** A size in bytes as a person reads it: "3.0 MB", "300 GB". */
-export function sizeText(bytes) {
-  const units = ["bytes", "KB", "MB", "GB", "TB"];
+/** The units a size is said in, the least first. */
+const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"];
+
+/** `bytes` as the number said of it in the unit at `unit` of SIZE_UNITS: as it is in B, whole in KB and MB, and to one decimal in GB and TB.
+    It divides by 1000 a step at a time and rounds as Library.swift sizeWords does, so that the two reach the same number. */
+function sizeNumber(bytes, unit) {
   let n = bytes;
-  let u = 0;
-  while (n >= 1024 && u < units.length - 1) {
-    n /= 1024;
-    u += 1;
-  }
-  return u === 0 ? `${n} bytes` : `${n < 10 ? n.toFixed(1) : Math.round(n)} ${units[u]}`;
+  for (let step = 0; step < unit; step += 1) n /= 1000;
+  return unit === 0 ? n : unit < 3 ? Math.round(n) : Math.round(n * 10) / 10;
+}
+
+/** The unit a size is said in, as its place in SIZE_UNITS: the first in which the number said is below 1000, and TB from there on. */
+function sizeUnit(bytes) {
+  let unit = 0;
+  while (unit < SIZE_UNITS.length - 1 && sizeNumber(bytes, unit) >= 1000) unit += 1;
+  return unit;
+}
+
+/** A size in bytes as a person reads it, by the one rule Studio says a size by, which is the library window's (Library.swift sizeWords):
+    in thousands, as Finder counts, "999 B", "204 KB", "310 MB", "1.2 GB", "12 GB". The window and this are held to one table of cases
+    (tests/fixtures/size-words.json, by tests/size-words.test.js): change neither alone. */
+export function sizeText(bytes) {
+  const unit = sizeUnit(bytes);
+  return `${sizeNumber(bytes, unit)} ${SIZE_UNITS[unit]}`;
+}
+
+/** How far `done` bytes are toward `total`: "1.2 of 4.2 GB", both in the unit `total` is said in, each as sizeText says a number in it. */
+export function partText(done, total) {
+  const unit = sizeUnit(total);
+  return `${sizeNumber(done, unit)} of ${sizeNumber(total, unit)} ${SIZE_UNITS[unit]}`;
 }
 
 /** A video in a drop folder that has no label, as it is named where its file's name is not to be said: by what it is and its size,

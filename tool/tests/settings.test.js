@@ -1556,7 +1556,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       const old = t.folder();
       put(old, "Talk.mov");
       put(old, "Budget.MP4");
-      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 bytes: waits in ${old}.`, `  A video of 5 bytes: waits in ${old}.`, ADVICE]);
+      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 B: waits in ${old}.`, `  A video of 5 B: waits in ${old}.`, ADVICE]);
       // Once it is taken out, the switch goes through, and write writes.
       rmSync(join(old, "Talk.mov"));
       rmSync(join(old, "Budget.MP4"));
@@ -1595,7 +1595,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       const t = mac({ drop: "Drop" });
       put(t.folder("Drop"), "Talk.mov");
       put(t.folder(), "Old.mov");
-      assert.deepEqual(await refused(t, "--drop", "Unedited Video"), [`Not written: the drop folder would change from Drop to Unedited Video, and work is not finished in the old one:`, `  A video of 5 bytes: waits in ${t.folder("Drop")}.`, ADVICE]);
+      assert.deepEqual(await refused(t, "--drop", "Unedited Video"), [`Not written: the drop folder would change from Drop to Unedited Video, and work is not finished in the old one:`, `  A video of 5 B: waits in ${t.folder("Drop")}.`, ADVICE]);
       t.done();
     });
     it("is the Unedited Video folder of a Mac with no settings file too, which a first run with --drop looks at", async () => {
@@ -1725,7 +1725,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       put(old, "Talk.mov", "12345");
       put(old, "Budget.mov", "123456");
       t.status("Budget.mov", { bytes: 6 });
-      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 bytes: waits in ${old}.`, ADVICE, "  1 video is being imported now.", RUNNING]);
+      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 B: waits in ${old}.`, ADVICE, "  1 video is being imported now.", RUNNING]);
       t.done();
     });
     it("leaves as they are a video whose import stopped, another Mac's import at work, and a video an episode holds, whatever its status says", async () => {
@@ -1734,16 +1734,16 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       // A stopped import (a crash left it) is a video that waits: this Mac's next run imports it again.
       put(old, "Talk.mov", "12345");
       t.status("Talk.mov", { bytes: 5, at: new Date(AT.getTime() - 30 * 60000).toISOString() });
-      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 bytes: waits in ${old}.`, ADVICE]);
+      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 B: waits in ${old}.`, ADVICE]);
       // Another Mac's import at work is not this Mac's, and a status of another recording of the name (another size) is not this video's.
       put(old, "Budget.mov", "123456");
       t.status("Budget.mov", { bytes: 6 }, "Sallie's laptop");
       t.status("Budget.mov", { bytes: 99 });
-      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 6 bytes: waits in ${old}.`, `  A video of 5 bytes: waits in ${old}.`, ADVICE]);
+      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 6 B: waits in ${old}.`, `  A video of 5 B: waits in ${old}.`, ADVICE]);
       // An episode that holds the video says what the video is: imported.
       t.episode("2026-10-20 Budget (Mac Studio)", "Budget.mov", 6);
       t.status("Budget.mov", { bytes: 6 });
-      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 bytes: waits in ${old}.`, ADVICE, KEPT_LINE("A video of 6 bytes"), KEPT]);
+      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 B: waits in ${old}.`, ADVICE, KEPT_LINE("A video of 6 B"), KEPT]);
       t.done();
     });
     it("says a video an episode holds, when this Mac owes it a late check, is imported and its late check is still to come, and to run the installer again after it", async () => {
@@ -1780,7 +1780,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       put(old, "Budget.mov", "123456");
       t.episode("2026-10-20 Budget (Mac Studio)", "Budget.mov", 6);
       const said = await refused(t, "--drop", "Drop");
-      assert.deepEqual(said, [HEAD, KEPT_LINE("A video of 6 bytes"), KEPT]);
+      assert.deepEqual(said, [HEAD, KEPT_LINE("A video of 6 B"), KEPT]);
       assert.ok(!said.some((line) => /still to come|retry/.test(line)), said.join("\n"));
       // Deleted by hand, the switch goes through.
       rmSync(join(old, "Budget.mov"));
@@ -1797,11 +1797,11 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       put(old, "Sales call Acme Ltd.mov", "123456");
       t.episode("2026-10-22 Sales call (Mac Studio)", "Sales call Acme Ltd.mov", 6);
       const said = await refused(t, "--drop", "Drop");
-      assert.deepEqual(said, [HEAD, "  1 video is already imported, and its late check is still to come.", LATE, KEPT_LINE("A video of 6 bytes"), KEPT]);
+      assert.deepEqual(said, [HEAD, "  1 video is already imported, and its late check is still to come.", LATE, KEPT_LINE("A video of 6 B"), KEPT]);
       put(old, "Pricing call Acme Ltd.mov", "1234567");
       t.episode("2026-10-22 Pricing call (Mac Studio)", "Pricing call Acme Ltd.mov", 7);
       const two = await refused(t, "--drop", "Drop");
-      assert.deepEqual(two, [HEAD, "  1 video is already imported, and its late check is still to come.", LATE, KEPT_LINE("A video of 7 bytes"), KEPT_LINE("A video of 6 bytes"), KEPT]);
+      assert.deepEqual(two, [HEAD, "  1 video is already imported, and its late check is still to come.", LATE, KEPT_LINE("A video of 7 B"), KEPT_LINE("A video of 6 B"), KEPT]);
       assert.ok(!/Jane|Doe|Acme|Coaching|Sales|Pricing/.test([...said, ...two].join("\n")), [...said, ...two].join("\n"));
       t.done();
     });
@@ -1893,7 +1893,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
         put(old, "Talk.mov", "12345");
         t.episode("2026-10-22 Talk (Mac Studio)", "Talk.mov", 5, "", FINISHED);
         if (beside) t.episode("2026-10-23 Talk again (Mac Studio)", "Talk again.mov", 9, "", beside);
-        assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, KEPT_LINE("A video of 5 bytes"), KEPT], beside ? "cleared" : "none");
+        assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, KEPT_LINE("A video of 5 B"), KEPT], beside ? "cleared" : "none");
         t.done();
       }
     });
@@ -1908,10 +1908,10 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       mkdirSync(join(elsewhere, "Episodes", ".importing"), { recursive: true });
       const moved = (root, machine) => `Not written: the drop folder would change from ${old} to ${dropFolder(root, machine, "Drop")}, and work is not finished in the old one:`;
       const movedSame = (root, machine) => `Not written: the drop folder would change from ${old} to ${dropFolder(root, machine)}, and work is not finished in the old one:`;
-      assert.deepEqual(await refused(t, "--root", elsewhere, "--drop", "Drop"), [moved(elsewhere, "Mac Studio"), `  A video of 5 bytes: waits in ${old}.`, ADVICE]);
-      assert.deepEqual(await refused(t, "--machine", "Mac Mini", "--drop", "Drop"), [moved(t.root, "Mac Mini"), `  A video of 5 bytes: waits in ${old}.`, ADVICE]);
-      assert.deepEqual(await refused(t, "--root", elsewhere), [movedSame(elsewhere, "Mac Studio"), `  A video of 5 bytes: waits in ${old}.`, ADVICE]);
-      assert.deepEqual(await refused(t, "--machine", "Mac Mini"), [movedSame(t.root, "Mac Mini"), `  A video of 5 bytes: waits in ${old}.`, ADVICE]);
+      assert.deepEqual(await refused(t, "--root", elsewhere, "--drop", "Drop"), [moved(elsewhere, "Mac Studio"), `  A video of 5 B: waits in ${old}.`, ADVICE]);
+      assert.deepEqual(await refused(t, "--machine", "Mac Mini", "--drop", "Drop"), [moved(t.root, "Mac Mini"), `  A video of 5 B: waits in ${old}.`, ADVICE]);
+      assert.deepEqual(await refused(t, "--root", elsewhere), [movedSame(elsewhere, "Mac Studio"), `  A video of 5 B: waits in ${old}.`, ADVICE]);
+      assert.deepEqual(await refused(t, "--machine", "Mac Mini"), [movedSame(t.root, "Mac Mini"), `  A video of 5 B: waits in ${old}.`, ADVICE]);
       // The new folder holding a video does not stop it, and the old one empty lets it through.
       mkdirSync(dropFolder(elsewhere, "Mac Studio", "Drop"), { recursive: true });
       put(dropFolder(elsewhere, "Mac Studio", "Drop"), "New.mov");
@@ -1930,7 +1930,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       t.said.length = 0;
       assert.equal(await t.run("plan", ...t.told, "--root", link), 0, t.said.join("\n"));
       // Told the link and Drop: a switch of the drop folder alone, said as one.
-      assert.deepEqual(await refused(t, "--root", link, "--drop", "Drop"), [HEAD, `  A video of 5 bytes: waits in ${old}.`, ADVICE]);
+      assert.deepEqual(await refused(t, "--root", link, "--drop", "Drop"), [HEAD, `  A video of 5 B: waits in ${old}.`, ADVICE]);
       t.done();
     });
     it("takes a link to the same BRIMM Video for the same though no drop folder is there yet: the Mac and the drop folder named the same, nothing moves", async () => {
@@ -1988,7 +1988,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
         const old = t.folder();
         put(old, JD, "12345");
         const said = await refused(t, "--drop", "Drop");
-        assert.deepEqual(said, [HEAD, `  A video of 5 bytes: waits in ${old}.`, ADVICE], JSON.stringify(held));
+        assert.deepEqual(said, [HEAD, `  A video of 5 B: waits in ${old}.`, ADVICE], JSON.stringify(held));
         assert.ok(!CLIENT.test(said.join("\n")), said.join("\n"));
         t.done();
       }
@@ -2004,10 +2004,10 @@ describe("node settings.js write and plan, with the settings of the switch", () 
         const said = [];
         try {
           said.push(...(await refused(t, "--drop", "Drop")));
-          assert.deepEqual(said, [HEAD, `  A video of 5 bytes: waits in ${old}.`, ADVICE], JSON.stringify(held));
+          assert.deepEqual(said, [HEAD, `  A video of 5 B: waits in ${old}.`, ADVICE], JSON.stringify(held));
           owe(t, JD_FOLDER, JD, 5, old);
           const owed = await refused(t, "--drop", "Drop");
-          assert.deepEqual(owed, [HEAD, `  A video of 5 bytes: already imported; its late check is still to come (due at ${due}).`, LATE], JSON.stringify(held));
+          assert.deepEqual(owed, [HEAD, `  A video of 5 B: already imported; its late check is still to come (due at ${due}).`, LATE], JSON.stringify(held));
           said.push(...owed);
         } finally {
           chmodSync(shut, 0o755);
@@ -2041,7 +2041,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       t.episode("2026-10-22 Pricing call Acme Ltd (Mac Studio)", "Pricing call Acme Ltd.mov", 6);
       t.episode("2026-10-22 Sales call Acme Ltd (Mac Studio)", "Sales call Acme Ltd.mov", 6);
       const said = await refused(t, "--drop", "Drop");
-      assert.deepEqual(said, [HEAD, `  A video of 5 bytes: waits in ${old}.`, ADVICE, KEPT_LINE("A video of 6 bytes"), KEPT_LINE("A video of 6 bytes"), KEPT]);
+      assert.deepEqual(said, [HEAD, `  A video of 5 B: waits in ${old}.`, ADVICE, KEPT_LINE("A video of 6 B"), KEPT_LINE("A video of 6 B"), KEPT]);
       assert.ok(!/Jane|Doe|Acme|Coaching|Pricing|Sales/.test(said.join("\n")), said.join("\n"));
       t.done();
     });
@@ -2062,7 +2062,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
     it("tells a video's holder unknown only when an episode that cannot be read is named for that video, by this Mac or another", async () => {
       // An episode that cannot be read, named for another video, does not stop this one being named quietly; one named for it,
       // by either Mac, could be a session's, and it is named by what it is and its size.
-      for (const [folder, said] of [["2026-10-19 Budget (Mac Studio)", "A video of 5 bytes"], ["2026-10-22 Talk (Sallie's laptop)", "A video of 5 bytes"], ["2026-10-22 Talk (Mac Studio)-2", "A video of 5 bytes"]]) {
+      for (const [folder, said] of [["2026-10-19 Budget (Mac Studio)", "A video of 5 B"], ["2026-10-22 Talk (Sallie's laptop)", "A video of 5 B"], ["2026-10-22 Talk (Mac Studio)-2", "A video of 5 B"]]) {
         const t = mac();
         const old = t.folder();
         put(old, "Talk.mov", "12345");
@@ -2113,7 +2113,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       const old = t.folder();
       put(old, "Budget.mov", "123456");
       t.episode("2026-10-20 Budget (Mac Studio)", "Budget.mov", 6, "", { version: 3, kind: "finished", answer: { ...ANSWER, private: "no" } });
-      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, KEPT_LINE("A video of 6 bytes"), KEPT]);
+      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, KEPT_LINE("A video of 6 B"), KEPT]);
       owe(t, "2026-10-20 Budget (Mac Studio)", "Budget.mov", 6, old);
       assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, "  1 video is already imported, and its late check is still to come.", LATE]);
       t.done();
@@ -2132,11 +2132,11 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       try {
         assert.deepEqual(await refused(t, "--drop", "Drop"), [
           HEAD,
-          `  A video of 5 bytes: waits in ${old}.`,
+          `  A video of 5 B: waits in ${old}.`,
           ADVICE,
           "  1 video is already imported, and its late check is still to come.",
           LATE,
-          KEPT_LINE("A video of 7 bytes"),
+          KEPT_LINE("A video of 7 B"),
           KEPT,
           `  The import status files, in ${importing}, could not be read (EACCES), so whether an import failed is not known.`,
           READABLE
@@ -2150,10 +2150,10 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       const t = mac({ import: "light" });
       const old = t.folder();
       put(old, "Coaching call Jane Doe.mp4");
-      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 bytes: waits in ${old}.`, ADVICE]);
+      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 B: waits in ${old}.`, ADVICE]);
       put(old, "Sales call Acme Ltd.mov");
       const two = await refused(t, "--drop", "Drop");
-      assert.deepEqual(two, [HEAD, `  A video of 5 bytes: waits in ${old}.`, `  A video of 5 bytes: waits in ${old}.`, ADVICE]);
+      assert.deepEqual(two, [HEAD, `  A video of 5 B: waits in ${old}.`, `  A video of 5 B: waits in ${old}.`, ADVICE]);
       // With a label, by the label: from this Mac's status, or from the episode that holds the video.
       t.status("Coaching call Jane Doe.mp4", { bytes: 5, label: "Video of 22 Oct, 10:40 (Mac Studio)", at: STOPPED });
       put(old, "Coaching call Jane Doe.mp4", "12345");
@@ -2212,7 +2212,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
         put(t.folder(), "Coaching call Jane Doe.mp4");
         const said = await refused(t, "--drop", "Drop", "--import", told);
         assert.ok(!said.join("\n").includes("Jane Doe"), said.join("\n"));
-        assert.equal(said[1], `  A video of 5 bytes: waits in ${t.folder()}.`, told);
+        assert.equal(said[1], `  A video of 5 B: waits in ${t.folder()}.`, told);
         t.done();
       }
     });
@@ -2274,7 +2274,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
         chmodSync(old, 0o755);
       }
       // Readable again, the video that is there is what stops it.
-      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 bytes: waits in ${old}.`, ADVICE]);
+      assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 B: waits in ${old}.`, ADVICE]);
       t.done();
     });
     it("refuses when the status files cannot be read: what is not known is not taken for none", async () => {
@@ -2296,7 +2296,7 @@ describe("node settings.js write and plan, with the settings of the switch", () 
       const importing = join(t.root, "Episodes", ".importing");
       chmodSync(importing, 0o000);
       try {
-        assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 bytes: waits in ${old}.`, ADVICE, `  The import status files, in ${importing}, could not be read (EACCES), so whether an import failed is not known.`, READABLE]);
+        assert.deepEqual(await refused(t, "--drop", "Drop"), [HEAD, `  A video of 5 B: waits in ${old}.`, ADVICE, `  The import status files, in ${importing}, could not be read (EACCES), so whether an import failed is not known.`, READABLE]);
       } finally {
         chmodSync(importing, 0o755);
       }
@@ -2903,7 +2903,7 @@ describe("a Mac's own drop folder, picked (Phase 3, L1)", () => {
         t.said.length = 0;
         assert.equal(await t.run(command, ...t.told, "--drop-folder", t.desktop), 1, command);
         assert.equal(t.said[0], `Not written: the drop folder would change from Drop to ${t.desktop}, and work is not finished in the old one:`);
-        assert.equal(t.said[1], `  A video of 5 bytes: waits in ${old}.`);
+        assert.equal(t.said[1], `  A video of 5 B: waits in ${old}.`);
         assert.equal(t.held(), before);
       }
       t.done();
@@ -3021,7 +3021,7 @@ describe("a Mac's own drop folder, picked (Phase 3, L1)", () => {
       t.said.length = 0;
       assert.equal(await t.run("write", ...t.told, "--drop", "Drop", "--switch-back"), 1);
       assert.equal(t.said[0], `Not written: the drop folder would change from ${t.desktop} to Drop, and work is not finished in the old one:`);
-      assert.equal(t.said[1], `  A video of 5 bytes: waits in ${t.desktop}.`);
+      assert.equal(t.said[1], `  A video of 5 B: waits in ${t.desktop}.`);
       assert.equal(t.held(), before);
       rmSync(join(t.desktop, "Talk.mov"));
       t.said.length = 0;
@@ -3195,7 +3195,7 @@ describe("a Mac's own drop folder, picked (Phase 3, L1)", () => {
           t.said.length = 0;
           assert.equal(await t.run(command, ...t.told, "--drop-folder", t.desktop), 1, `${command} ${setting}`);
           assert.equal(t.said[0], `Not written: the drop folder would change from Drop to ${t.desktop}, and work is not finished in the old one:`);
-          assert.equal(t.said[1], `  A video of 5 bytes: waits in ${old}.`, `${command} ${setting}`);
+          assert.equal(t.said[1], `  A video of 5 B: waits in ${old}.`, `${command} ${setting}`);
           assert.ok(!t.said.some((line) => /jane|coaching/i.test(line)), t.said.join("\n"));
           assert.equal(t.held(), before);
         }
@@ -3208,7 +3208,7 @@ describe("a Mac's own drop folder, picked (Phase 3, L1)", () => {
         for (const command of ["plan", "write"]) {
           t.said.length = 0;
           assert.equal(await t.run(command, ...t.told, "--drop", "Drop", "--switch-back"), 1, `${command} ${setting} back`);
-          assert.equal(t.said[1], `  A video of 5 bytes: waits in ${t.desktop}.`, `${command} ${setting} back`);
+          assert.equal(t.said[1], `  A video of 5 B: waits in ${t.desktop}.`, `${command} ${setting} back`);
           assert.ok(!t.said.some((line) => /jane|coaching/i.test(line)), t.said.join("\n"));
           assert.equal(t.held(), local);
         }
