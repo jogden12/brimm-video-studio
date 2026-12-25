@@ -31,6 +31,7 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { sessionTmpOf } from "./claude-tmp.js";
 import { neverDenyRules } from "./never.js";
 import { NARROW, openingDecision } from "./storyboard-opening.js";
 import { bothSpellings, gatedPlaces, readAllowed, realOf } from "./places.js";
@@ -415,8 +416,9 @@ const within = (path, dir) => {
     session, in its own tool-results folder beside the session's transcript; or of what a command this session ran in the
     background printed, in its own tasks folder, <Claude Code's temp folder>/claude-<uid>/<the transcript's folder>/
     <session>/tasks, as when edit.js asks a question from the background. A path is taken from the session's folder, with ~
-    as the home folder, and with its links followed, so neither .. nor a link leads out. `tmp` is Claude Code's temp
-    folder, which the hook is run with. */
+    as the home folder, and with its links followed, so neither .. nor a link leads out. `tmp` is the temp base of the session's
+    own Claude Code, which the hook is run with (claude-tmp.js sessionTmpOf): under her chat in the app the chat's own short folder,
+    so its tasks folder is in that folder, and nothing of the folder every session shares around it is read. */
 function readable(input, folder, tmp, uid) {
   const given = input.tool_input && input.tool_input.file_path;
   if (typeof given !== "string" || !given || !folder) return false;
@@ -521,7 +523,7 @@ export function editStart({ checkout, node }, { quotedOnly = false } = {}) {
     folder, `folder`; and "deny" for everything else, any other read, any other skill and any tool added later among them. Her chat in
     the app also names `skill`, the folder its skill is in: "allow" for a read of the three skill files there (skillRead), since they
     are outside her folder, where Claude Code would ask and her chat grants no request, and "allow" for that skill. */
-export function guardDecision(input, { checkout, node, folder = "", home, tmp = process.env.CLAUDE_CODE_TMPDIR || "/tmp", uid = process.getuid(), skill = "" }) {
+export function guardDecision(input, { checkout, node, folder = "", home, tmp = sessionTmpOf(), uid = process.getuid(), skill = "" }) {
   const name = input && input.tool_name;
   // The narrow opening answers first for its two tools (storyboard-opening.js): a storyboard Studio staged in her folder, its page and its
   // comments, and nothing else. The home is the folder above hers, as for the open guard (R25).

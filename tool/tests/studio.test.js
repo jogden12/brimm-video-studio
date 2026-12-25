@@ -7,9 +7,13 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHAT_MARK, PLACE, studioFiles, writeStudio, guardDecision, openSettingsOf, studioFolder } from "../studio.js";
+import { writeSkill } from "../chat-lock.js";
+import { freshClaudeTmp } from "../claude-tmp.js";
+import { claudeDirName } from "../places.js";
+import { appChat } from "./app-chat-env.js";
 import { OPENING_REFUSED } from "../storyboard-opening.js";
 import { COMMAND_NAMES, HELP, LOCK_CHANGED, editMain, wordsLine } from "../edit.js";
 import { HELD_NARROWED, HELD_REFUSED } from "../held.js";
@@ -1196,6 +1200,121 @@ describe("the guard and reading", () => {
     const home = homedir();
     assert.equal(guardDecision({ tool_name: "Read", tool_input: { file_path: "~/notes.txt" }, cwd: home }, { checkout: CHECKOUT, node: NODE, folder: home }).decision, "pass");
     p.done();
+  });
+});
+
+describe("the guard, asked by her chat in the app, whose claude has a short folder of its own as Claude Code's temp base (25 Dec 2026)", () => {
+  // Her chat's claude is given CLAUDE_CODE_TMPDIR = <the Mac's base>/claude-<uid>/c<six> (chat-lock.js chatEnv, ruling R10), and the hook
+  // is run with that environment. The guard reads the variable for one thing: where this session's own Claude Code keeps what a
+  // command it ran in the background printed (claude-tmp.js sessionTmpOf). So the chat's own folder is the right reading here, and
+  // the folder every Claude Code session shares, <the Mac's base>/claude-<uid>, with other sessions' files and every Reel Kit worker's
+  // own folder in it, is refused as everything else is: the gate did not move with the chat. The hook is run as Claude Code runs it,
+  // by /bin/sh and node, with the environment the chat's claude has; the base is a temp folder of the test's own.
+  const uid = process.getuid();
+  const OTHER = "99999999-8888-4777-8666-555555555555";
+  const world = () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "brimm-guard-app-chat-")));
+    const home = join(dir, "home");
+    const folder = join(home, "BRIMM Video Studio");
+    mkdirSync(join(folder, "Pictures"), { recursive: true });
+    writeFileSync(join(folder, "CLAUDE.md"), "hers");
+    const base = join(dir, "tmp");
+    mkdirSync(base);
+    const chat = appChat({ tmp: base, uid, home });
+    const session = chat.whole.CLAUDE_CODE_SESSION_ID;
+    // Its skill, in the run's own folder, as the host writes it (chat-host.js, chat-lock.js writeSkill).
+    const skill = join(chat.folder, "skill");
+    writeSkill(skill, { checkout: THIS_CHECKOUT, node: process.execPath, folder });
+    const projects = join(home, ".claude", "projects", claudeDirName(folder));
+    const transcript = join(projects, `${session}.jsonl`);
+    const put = (file, text = "made up") => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+      return file;
+    };
+    put(transcript, "");
+    const results = put(join(projects, session, "tool-results", "out.txt"), "a long answer");
+    // What a command the chat ran in the background printed: in the chat's own Claude Code temp folder, under its own base.
+    const tasks = put(join(chat.folder, `claude-${uid}`, claudeDirName(folder), session, "tasks", "b1.output"), "Sallie's laptop has it open.");
+    // In the shared folder: a chat of the Claude app's (its tasks are kept straight in it), the place this chat's own would be there, a
+    // Reel Kit worker's own folder with what its Claude Code keeps in it, and another chat of the app's.
+    const elsewhere = put(join(chat.shared, claudeDirName(folder), OTHER, "tasks", "b2.output"), "another session's");
+    const sameId = put(join(chat.shared, claudeDirName(folder), session, "tasks", "b3.output"), "not this chat's: its own is in its own folder");
+    const worker = freshClaudeTmp({ tmp: chat.base, uid }, Infinity);
+    const workers = [put(join(worker, "notes.txt")), put(join(worker, `claude-${uid}`, "-made-up-project", session, "tasks", "w.output"))];
+    const second = appChat({ tmp: base, uid, home });
+    const seconds = [put(join(second.folder, `claude-${uid}`, claudeDirName(folder), session, "tasks", "c.output")), put(join(second.folder, "skill", "skills", "brimm-edit", "SKILL.md"))];
+    /** What the hook answers, run with the environment the chat's claude has: "pass" when it says nothing. */
+    const ask = (tool_name, tool_input, env = chat.whole) => {
+      const input = { hook_event_name: "PreToolUse", tool_name, tool_input, cwd: folder, transcript_path: transcript, session_id: session };
+      const r = spawnSync("/bin/sh", [GUARD, process.execPath, folder, skill], { input: JSON.stringify(input), encoding: "utf8", env });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecision : "pass";
+    };
+    const read = (file_path, env) => ask("Read", { file_path }, env);
+    return { dir, home, folder, chat, session, skill, results, tasks, elsewhere, sameId, worker, workers, second, seconds, ask, read, done: () => rmSync(dir, { recursive: true, force: true }) };
+  };
+
+  it("refuses a read of the folder every Claude Code session shares, and of a Reel Kit worker's own folder in it", () => {
+    const w = world();
+    try {
+      assert.equal(dirname(w.worker), w.chat.shared);
+      assert.match(basename(w.worker), /^r[A-Za-z0-9]{6}$/);
+      for (const path of [
+        w.chat.shared, join(w.chat.shared, "anything.txt"), w.elsewhere, w.sameId, dirname(w.sameId), w.worker, ...w.workers, join(w.worker, `claude-${uid}`), w.second.folder, ...w.seconds,
+        // The same by another spelling of the path, and from inside the chat's own folder by ..
+        join(w.chat.folder, "..", basename(w.worker), "notes.txt"), join(w.tasks, "..", "..", "..", "..", "..", "..", basename(w.worker), "notes.txt"), join(w.chat.folder, "..", "anything.txt")
+      ]) assert.equal(w.read(path), "deny", path);
+      // On a real Mac that folder is /private/tmp/claude-<uid>. Asked by its name: the guard finds where a name leads and opens nothing.
+      for (const path of [`/private/tmp/claude-${uid}`, `/private/tmp/claude-${uid}/anything.output`, `/tmp/claude-${uid}/rABCDEF/claude-${uid}/x`, `/private/tmp/claude-${uid}/cABCDEF/skill/skills/brimm-edit/SKILL.md`, "/private/tmp", "/tmp"])
+        assert.equal(w.read(path), "deny", path);
+    } finally {
+      w.done();
+    }
+  });
+
+  it("refuses the rest of the chat's own folder too: only its tasks folder and its three skill files are read there", () => {
+    const w = world();
+    try {
+      for (const path of [w.chat.folder, join(w.chat.folder, `claude-${uid}`), join(w.chat.folder, `claude-${uid}`, "x.txt"), dirname(dirname(w.tasks)), join(dirname(w.tasks), "..", "x.txt"), w.skill, join(w.skill, ".claude-plugin", "plugin.json"), join(w.skill, "skills", "brimm-edit")])
+        assert.equal(w.read(path), "deny", path);
+      // Another chat's id names another folder: its tasks there are not this chat's.
+      assert.equal(w.ask("Read", { file_path: w.tasks }, { ...w.chat.whole, CLAUDE_CODE_TMPDIR: w.second.folder }), "deny");
+    } finally {
+      w.done();
+    }
+  });
+
+  it("keeps allowing what the chat needs: her folder, its own saved results and background output, its skill and Studio's own command", () => {
+    const w = world();
+    try {
+      for (const path of [join(w.folder, "CLAUDE.md"), "CLAUDE.md", "Pictures/new.png", w.results, w.tasks, join(dirname(w.tasks), "not there yet.output")]) assert.equal(w.read(path), "pass", path);
+      for (const name of ["SKILL.md", "script.md", "prompts.md"]) assert.equal(w.read(join(w.skill, "skills", "brimm-edit", name)), "allow", name);
+      assert.equal(w.ask("Skill", { skill: "studio:brimm-edit" }), "allow");
+      assert.equal(w.ask("Bash", { command: `"${process.execPath}" "${THIS_CHECKOUT}/tool/edit.js" reelkit start "Pricing talk" main --mode lofi` }), "allow");
+      assert.equal(w.ask("Bash", { command: `"${process.execPath}" "${THIS_CHECKOUT}/tool/edit.js" reelkit status` }), "allow");
+      // No command can name its own environment, so nothing the chat runs chooses the folder its worker's is made in.
+      for (const command of [`CLAUDE_CODE_TMPDIR=/tmp "${process.execPath}" "${THIS_CHECKOUT}/tool/edit.js" reelkit status`, `env CLAUDE_CODE_TMPDIR=/tmp "${process.execPath}" "${THIS_CHECKOUT}/tool/edit.js" reelkit status`, `ls ${w.chat.shared}`, `cat ${w.workers[0]}`])
+        assert.equal(w.ask("Bash", { command }), "deny", command);
+    } finally {
+      w.done();
+    }
+  });
+
+  it("reads a background command's output where a chat with no folder of its own keeps it, as before: straight in the shared folder", () => {
+    const w = world();
+    try {
+      // A chat of the Claude app's keeps its tasks in the shared folder itself. Its claude names no temp base, and the guard then looks
+      // under /tmp, the Mac's own, which no test looks in; here the base is named straight, as a Mac that sets its own names it: no
+      // run's folder, so it is read as it is.
+      const straight = { ...w.chat.whole, CLAUDE_CODE_TMPDIR: w.chat.base };
+      assert.equal(w.read(w.sameId, straight), "pass");
+      assert.equal(w.read(w.elsewhere, straight), "deny");
+      assert.equal(w.read(w.tasks, straight), "deny");
+      for (const path of [w.chat.shared, w.worker, ...w.workers, w.chat.folder]) assert.equal(w.read(path, straight), "deny", path);
+    } finally {
+      w.done();
+    }
   });
 });
 
