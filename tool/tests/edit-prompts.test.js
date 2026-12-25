@@ -15,6 +15,7 @@ import { NOT_HERE, STEPS, cardFor, likeCard, notHereLine, notHereList, stepCard 
 import { pageHtml } from "../prompts-page.js";
 import { pageFile as pageFile_, readShow } from "../chat-page.js";
 import { CAPABILITIES, STORYBOARDS, openingDecision, pageOf, publishInput, publishLine, readRegistry, recordUrl, registryFile, stagedPage } from "../storyboard-opening.js";
+import { afterRestart } from "./restarted.js";
 import { guardDecision, studioFolder } from "../studio.js";
 import { episodeAs } from "./episodes.js";
 import { ANSWERED } from "./exports-world.js";
@@ -321,6 +322,24 @@ describe("prompts page: the guide, staged in her folder for the side panel (plan
     assert.deepEqual(readRegistry(w.t.home).pages.map((p) => [p.id, p.kind, p.version, p.url]), [["guide", "guide", 3, URL_1]]);
     // A URL once recorded is never another.
     assert.equal(recordUrl(w.t.home, "guide", URL_2), "changed");
+  });
+
+  it("goes to the same page after a restart, when the disk has another device number: the version staged before, and no new one", async () => {
+    // macOS gives a volume its device number when it mounts it: the registry's number for the staged page is then another than the
+    // file reports, and nothing of the page has changed (tests/restarted.js).
+    const w = made();
+    const folder = herFolder(w);
+    const { deps } = depsFor(w, { build: INSTALLED });
+    const first = publishIn((await on(deps, "prompts", "page")).said[1]);
+    assert.equal(recordUrl(w.t.home, "guide", URL_1), "");
+    afterRestart(w.t.home);
+    const again = await on(deps, "prompts", "page");
+    assert.deepEqual(again.said.slice(0, 1), [READY]);
+    const second = publishIn(again.said[1]);
+    assert.deepEqual(second, { ...first, url: URL_1 }, "the page staged before the restart, to its URL");
+    assert.deepEqual(readdirSync(join(realpathSync(folder), STORYBOARDS, "guide")), ["v1"], "no new version's folder");
+    assert.equal(openingDecision({ tool_name: "Artifact", tool_input: second }, { home: w.t.home, folder }).decision, "allow");
+    assert.equal(guardDecision({ tool_name: "Artifact", tool_input: second }, { checkout: "/checkout", node: "/opt/homebrew/bin/node", folder }).decision, "allow");
   });
 
   it("prints the publish her folder's opening lets through, in the strict lock too, and with any one field changed or left out it is refused", async () => {

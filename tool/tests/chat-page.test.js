@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PAGE_WAIT_MS, PAGE_WORDS, answerFile, answerPage, askStaged, chatOf, inAppChat, pageFile, readAnswer, readShow, showPage, shownBeside } from "../chat-page.js";
 import { stagePage, stagedPage } from "../storyboard-opening.js";
+import { afterRestart } from "./restarted.js";
 import { studioFolder } from "../studio.js";
 import { PROMPTS } from "../prompts.js";
 
@@ -120,6 +121,23 @@ describe("a staged page, checked before it is shown", () => {
     mkdirSync(other);
     assert.equal(stagedPage(home, other, "guide"), null, "staged in another folder than hers");
     assert.equal(stagedPage(home, join(home, "not there"), "guide"), null);
+  });
+
+  it("is still the page after a restart, when its disk has another device number, and none once a byte of it has changed", (t) => {
+    // macOS gives a volume its device number when it mounts it: the registry's number for a file is then another than the file reports,
+    // and nothing of the page has changed (tests/restarted.js).
+    for (const each of [false, true]) {
+      const { home, folder, stage } = world(t);
+      const staged = stage();
+      afterRestart(home, { each });
+      assert.equal(stagedPage(home, folder, "guide")?.file, staged.file, "as staged");
+      assert.equal(askStaged(home, "guide", { env: APP, now: NOW }), NOW, "asked of the window");
+      assert.deepEqual(readShow(home), { at: NOW, chat: CHAT, page: "guide" });
+      appendFileSync(join(staged.stage, "fonts", "a.ttf"), "x");
+      assert.equal(stagedPage(home, folder, "guide"), null, "one byte more");
+      assert.equal(askStaged(home, "guide", { env: APP, now: NOW + 1 }), null);
+      assert.deepEqual(readShow(home), { at: NOW, chat: CHAT, page: "guide" }, "nothing more is asked of the window");
+    }
   });
 
   it("is asked for by its id, for the app's chat alone, with any answer given before taken away", (t) => {
