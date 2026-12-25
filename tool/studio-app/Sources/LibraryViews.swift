@@ -211,6 +211,57 @@ private struct WrappedButtons: Layout {
     }
 }
 
+/// A row's name and, at the row's end, its button if it has one, sharing the row's width as buttonShare says. A stack offered each
+/// half whatever their words, and words given less width than a word needs are broken inside it: in 1.8.0, at the window's least
+/// width, OPEN IN / HYPERFRA / MES and UNARCHIV / E. Here the button keeps its one line while the whole name fits beside it; with
+/// less room its words go onto another line, whole, and it is never narrower than its widest word needs, the name being cut short
+/// instead. With no button the name has the row.
+private struct NameAndButton: Layout {
+    /// How far under its one line the button can go: until its widest word has no more than it needs.
+    private let give: CGFloat
+    /// What a stack kept between the two: its 12, a space of at least 8, and its 12 again.
+    private let between: CGFloat = 32
+    /// And after a name with no button: its 12 and the space's 8.
+    private let after: CGFloat = 20
+
+    /// `words` are the button's, or nil for a row with none.
+    init(words: String?) {
+        give = words.map { LibraryType.buttonLineWidth(of: $0) - LibraryType.buttonLeastWidth(of: $0) } ?? 0
+    }
+
+    /// In a row `width` wide: the width its name has, and what its button is offered with the size it takes of that; no button, none.
+    private func shared(_ subviews: Subviews, width: CGFloat) -> (name: CGFloat, button: (offer: ProposedViewSize, size: CGSize)?) {
+        let name = subviews[0].sizeThatFits(.unspecified).width
+        guard subviews.count > 1 else { return (min(name, max(width - after, 0)), nil) }
+        let line = subviews[1].sizeThatFits(.unspecified).width
+        let share = buttonShare(room: Double(width - between), name: Double(name), line: Double(line), least: Double(line - give))
+        let offer = ProposedViewSize(width: CGFloat(share), height: nil)
+        // On two lines its words may take less than their share, and the name has what they leave.
+        let size = subviews[1].sizeThatFits(offer)
+        return (min(name, max(width - between - size.width, 0)), (offer, size))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        // Given no width, its own: the whole name, and the button on one line.
+        let own = subviews[0].sizeThatFits(.unspecified).width + (subviews.count > 1 ? between + subviews[1].sizeThatFits(.unspecified).width : after)
+        let width = proposal.width ?? own
+        let (name, button) = shared(subviews, width: width)
+        let height = subviews[0].sizeThatFits(ProposedViewSize(width: name, height: nil)).height
+        // It takes the width it is given, and says so when its name and its button need more.
+        return CGSize(width: max(width, name + (button.map { between + $0.size.width } ?? after)), height: max(height, button?.size.height ?? 0))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let (name, button) = shared(subviews, width: bounds.width)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: name, height: nil))
+        if let button {
+            subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: button.offer)
+        }
+    }
+}
+
 // MARK: The sidebar
 
 /// The sidebar: VIDEOS, MACS and OTHER PLACES, each entry with its count, the chosen one on a Lavender ground (Pine in dark), and the
@@ -422,14 +473,13 @@ struct PlaceListPane: View {
             ViewHeading(words: heading)
             List {
                 ForEach(items, id: \.key) { item in
-                    HStack(spacing: 12) {
+                    NameAndButton(words: item.action?.label) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.words).font(LibraryFont.uiMedium).foregroundColor(Brand.text).lineLimit(1)
                             if !item.detail.isEmpty {
                                 Text(item.detail).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
                             }
                         }
-                        Spacer(minLength: 8)
                         if let action = item.action {
                             LibraryButton(model: model, words: action.label) { model.runPlace(action) }
                         }
@@ -462,13 +512,14 @@ private struct LibraryRowView: View {
         let chosen = model.chosenKey == row.key
         HStack(spacing: 12) {
             Tile(tile: row.tile, poster: posters.image(for: row), chosen: chosen)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(row.name).font(LibraryFont.uiMedium).foregroundColor(Brand.text).lineLimit(1)
-                Text(model.fetches.line(row)).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if let button = row.button, let look {
-                LibraryButton(model: model, words: button.label, primary: look == .primary) { model.run(button, on: row) }
+            NameAndButton(words: row.button?.label) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.name).font(LibraryFont.uiMedium).foregroundColor(Brand.text).lineLimit(1)
+                    Text(model.fetches.line(row)).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
+                }
+                if let button = row.button, let look {
+                    LibraryButton(model: model, words: button.label, primary: look == .primary) { model.run(button, on: row) }
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -496,13 +547,14 @@ private struct AddingRowView: View {
     var body: some View {
         HStack(spacing: 12) {
             Tile(tile: nil, chosen: false)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(row.name).font(LibraryFont.uiMedium).foregroundColor(Brand.text).lineLimit(1)
-                Text(row.words).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if let words = model.adds.stopWords(row) {
-                LibraryButton(model: model, words: words) { model.stopAdding(run: row.run) }
+            NameAndButton(words: model.adds.stopWords(row)) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.name).font(LibraryFont.uiMedium).foregroundColor(Brand.text).lineLimit(1)
+                    Text(row.words).font(LibraryFont.small).foregroundColor(Brand.muted).lineLimit(1)
+                }
+                if let words = model.adds.stopWords(row) {
+                    LibraryButton(model: model, words: words) { model.stopAdding(run: row.run) }
+                }
             }
         }
         .padding(.horizontal, 16)
