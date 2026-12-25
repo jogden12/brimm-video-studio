@@ -6,7 +6,8 @@
 // of them). The project itself can't say which of them are Studio's, since the worker writes there, so Studio keeps the list of the
 // ones it wrote outside the project, beside the worker's settings (reel-kit-worker.js ownFile): each by its path, what file it is
 // (device, inode, size, change time) and its SHA-256 (`noteOwn`). `sweepOwn` looks the project over, before every run and after it:
-// every entry under one of the names that is not on the list, or is not the file noted, is moved out of the project, into Studio's own
+// every entry under one of the names that is not on the list, or is not the file noted (by all of those but the device number, which
+// a disk is given anew each time it is mounted: HELD), is moved out of the project, into Studio's own
 // place beside that list (reel-kit-worker.js asideDir: `<slug> set aside/<when>/<its path>`, where the worker can neither read nor
 // write), by renaming (a link is moved as itself; nothing is ever copied, deleted or written over), and named in the log. The run it
 // was found at fails.
@@ -42,6 +43,23 @@ const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 const OWN_MOST = 8 << 20;
 /** What a noted file is known by. */
 const FACTS = Object.freeze(["dev", "ino", "size", "ctimeMs", "sha256"]);
+/** What of its note the look holds a file to: all of FACTS but the device number. macOS gives a disk its number when it mounts it, so
+    the same disk can have another after a restart (the Mac Studio's: 16777229 until the restart of 22 Dec 2026, 16777231 since). Held
+    to it, every note from before a restart counted as not Studio's though nothing of it had changed: an open in HyperFrames was
+    refused once and both notes set aside, or a job of the worker's failed for good (found 25 Dec 2026). The number is still written
+    (noteOwn) and still asked of a record (readOwn), so a Studio from before reads the same record and a record from before needs no
+    change; and the file read is still held to the entry the walk saw by device and inode, both asked in the same look (sweepOwn).
+    What the noted number told that the rest do not: that the file is on the disk it was noted on, since a disk someone made can give
+    a file any inode number and change time, and no second disk has the number of one that is mounted. A file with the noted inode
+    number, size, change time and bytes on another disk mounted inside the project is now taken for the note. That gives nothing. Its
+    bytes are Studio's own at the look (the SHA-256). No sandbox Studio runs code in lets a disk be mounted, as far as was looked:
+    Studio's profiles allow no mount and name no disk service (reel-kit-profile.js MACH_SERVICES; under one like the render's,
+    `hdiutil attach` and `mount_apfs` were both refused, 25 Dec 2026), the worker's sandbox is given no service of its own
+    (reel-kit-worker-tools.js workerSandbox), and the text of Claude Code 2.1.354 names `file-mount` once, in a deny, and no disk
+    service (read in its program; its sandbox was not watched at work). And whoever can mount there can do it after the look, or
+    before `reelkit app` next writes its notes, which are then noted on that disk: the number stopped neither. Across a restart it
+    told nothing either way, as another disk can be given the old number. */
+const HELD = Object.freeze(FACTS.filter((key) => key !== "dev"));
 /** What stands for a project that could not be looked over, where a path would be: its line in the log is its own. */
 export const UNSEEN = "(the project could not be looked over)";
 
@@ -95,7 +113,8 @@ function factsOf(path) {
 }
 
 /** The list in the record `file`, [{ path, dev, ino, size, ctimeMs, sha256 }]; none when there is no record or it can't be read whole,
-    so that a record gone wrong excuses nothing. */
+    so that a record gone wrong excuses nothing. An entry with no device number is still no entry, though the look holds no file to
+    the number (HELD): it is the shape every Studio has written, and one from before reads the same record. */
 export function readOwn(file) {
   try {
     const record = JSON.parse(readCapped(file, 1 << 20) ?? "null");
@@ -265,8 +284,9 @@ function tornClaudes(real, at, rel, saw) {
 const whyLeft = (e) => (e.code === "EXDEV" ? "Studio's set-aside folder is on another disk, and nothing is ever copied there" : e.code === "ESTALE" ? e.message : e.code || e.message);
 
 /** Look the project `dir` over for Studio's own names (ownEntries) and set aside every one that Studio did not write: not on the list in
-    the record `file` by its path, or on it but not the file noted (any of device, inode, size, change time or SHA-256 differs from the
-    note or from what the walk saw, or it is no longer a plain file). Each is moved by renaming, as it is (a link as a link, a folder
+    the record `file` by its path, or on it but not the file noted (its inode, size, change time or SHA-256 differs from the note, or
+    its device or inode from what the walk saw, or it is no longer a plain file; the device number in the note is not held to: HELD).
+    Each is moved by renaming, as it is (a link as a link, a folder
     whole, what is under it going with it), to `<aside>/<when>/<its path>`, and named in a line of `log` that starts with `said` and
     says it "is not the file Studio noted". Each move is made in the entry's own folder, gone into from the project itself
     (reel-kit-state.js pinned: the project the folder looked over, every folder on the way a folder of its own and no link), where
@@ -308,7 +328,8 @@ export function sweepOwn({ file, dir, aside, said, log = () => {}, entries = own
       const saw = found.get(rel);
       if (!entry || saw.kind !== "file") return false;
       const facts = factsOf(join(real, rel));
-      return facts !== null && FACTS.every((key) => facts[key] === entry[key]) && facts.dev === saw.dev && facts.ino === saw.ino;
+      // Held to its note in all but the device number (HELD says why), and to the entry the walk saw by device and inode.
+      return facts !== null && HELD.every((key) => facts[key] === entry[key]) && facts.dev === saw.dev && facts.ino === saw.ino;
     };
     const planted = [...found.keys()].filter((rel) => !studios(rel) && !leave(rel, found.get(rel))).sort();
     // What is under a folder that is itself moved goes with it.

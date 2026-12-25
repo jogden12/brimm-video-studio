@@ -9,7 +9,7 @@ import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HELP, editMain } from "../edit.js";
 import { NOT_SET_UP } from "../app.js";
@@ -22,9 +22,10 @@ import { markReady, standInClaudeTmp, standInSandbox } from "./reel-kit-ready.js
 import { EDIT_SAY, notesFile } from "../reel-kit-commands.js";
 import { REEL_KIT_LINE, compositionFingerprint, entryOf, readState, writeState } from "../reel-kit-project.js";
 import { RENDER_SAY, renderWhy } from "../reel-kit-render.js";
-import { asideDir, runJob, sweepProject, wasOpened } from "../reel-kit-worker.js";
+import { asideDir, ownFile, runJob, sweepProject, wasOpened } from "../reel-kit-worker.js";
 import { designFileOf, episodeWork, writeSettings } from "../settings.js";
 import { FOLDER, reread } from "./episodes.js";
+import { ownAfterRestart } from "./own-restarted.js";
 import { episode } from "./phase4.js";
 import { ANSWERED, CLEARED, LEFT, RAW, SESSION, UNANSWERED } from "./workcopy-world.js";
 
@@ -480,5 +481,72 @@ describe("fix round 1", () => {
     writeFileSync(join(w.dir, "public", "CLAUDE.local.md"), "planted\n");
     assert.deepEqual(Object.values(await openIt(w)), [1, [EDIT_SAY.appFound]]);
     assert.equal(hfRuns(w).length, 2);
+  });
+});
+
+describe("after the Mac restarts, an edit whose first open wrote its notes and did not open the app (25 Dec 2026)", () => {
+  // Found by a sweep on 25 Dec 2026. Studio notes each of BRIMM's two notes by what file it is, the disk's device number among it, and
+  // the look held a note to every one of those. macOS gives a disk its device number when it mounts it, and on the Mac Studio the
+  // number was 16777229 before the restart of 22 Dec and 16777231 since. So after a restart both notes counted as not Studio's, though
+  // nothing of them had changed. Only an edit not yet marked opened is held to its notes (appsOwn lets an opened one's be): one whose
+  // open wrote the notes and then could not open the app. Her next "open it in HyperFrames" was then refused once, both notes set
+  // aside; or, when she sent notes for a change first, the worker's look failed the job, and no command takes a failed edit back.
+  const WOULD_NOT = "HyperFrames wouldn't open. Try once more. If it still won't, tell Jason.";
+  const NOTES = ["public/CLAUDE.md", "public/AGENTS.md"];
+  const appLog = (w) => join(dirname(ownFile(w.t.home, SLUG)), `${SLUG}.app.log`);
+
+  /** Such an edit, the Mac restarted since (own-restarted.js), and HyperFrames opening from now on: the made-up Mac, and what each
+      note was before the restart. */
+  async function restarted() {
+    const w = world({ open: "open-failed" });
+    const first = await openIt(w);
+    assert.deepEqual([first.code, first.said], [1, [WOULD_NOT]]);
+    assert.equal(wasOpened(w.t.home, SLUG), false, "nothing marks the project opened");
+    assert.equal(entryNow(w).state, "made");
+    const was = Object.fromEntries(NOTES.map((rel) => [rel, { text: readFileSync(join(w.dir, rel), "utf8"), ino: lstatSync(join(w.dir, rel)).ino }]));
+    assert.deepEqual(ownAfterRestart(w.t.home, SLUG), NOTES);
+    writeFileSync(join(w.t.home, "hyperframes-stand-in.json"), JSON.stringify({ open: "opened", app: "writes" }));
+    return { w, was };
+  }
+
+  it("opens at her next ask: nothing is refused, and nothing is set aside", async () => {
+    const { w, was } = await restarted();
+    const r = await openIt(w);
+    assert.deepEqual([r.code, r.said[0]], [0, OPEN], r.said.join("\n"));
+    assert.equal(r.said.includes(EDIT_SAY.appFound), false);
+    assert.equal(existsSync(asideDir(w.t.home, SLUG)), false, "nothing set aside");
+    assert.equal(existsSync(appLog(w)), false, "the look before the open had nothing to say");
+    assert.equal(hfRuns(w).length, 2, "the app was asked once more");
+    for (const rel of NOTES) assert.equal(readFileSync(join(w.dir, rel), "utf8"), was[rel].text, rel);
+    assert.equal(wasOpened(w.t.home, SLUG), true);
+    assert.equal(entryNow(w).state, "opened");
+  });
+
+  it("takes her notes for a change first, and its worker gets as far as the storyboard: the edit is not failed", async () => {
+    const { w, was } = await restarted();
+    writeFileSync(notesFile(w.dir), JSON.stringify([{ beat: "p02", text: "Shorter.", at: "2026-11-23T11:00:00.000Z" }]));
+    // The run her ask starts is this process, since its half is run here: it takes the project's queued mark for its own, as the real one does.
+    w.t.ctx.deps.start = (cmd, args) => {
+      w.t.started.push([cmd, args]);
+      return process.pid;
+    };
+    const revise = await reelkit(w, ["revise", FOLDER, SLUG]);
+    assert.equal(revise.code, 0, revise.said.join("\n"));
+    assert.deepEqual(w.t.started.map(([, args]) => args.slice(2)), [["--now", FOLDER, "revise", SLUG]]);
+    assert.deepEqual([readState(w.dir).state, readState(w.dir).pid], ["queued", process.pid]);
+    // The detached half, run here with the worker's own runJob. Its lines are the run's log, which names files: she never reads them.
+    const log = [];
+    const code = await editMain(["reelkit", "--now", FOLDER, "revise", SLUG], {
+      ...w.t.ctx.deps, env: {}, say: (line) => log.push(line),
+      reelKit: { ...w.t.ctx.deps.reelKit, plutil: w.plutil.run, claude: claudeOf(w), run, every: 20, wait: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))) }
+    });
+    const state = readState(w.dir);
+    assert.deepEqual([state.state, state.why || ""], ["storyboard", ""], log.join("\n"));
+    assert.equal(code, 0, log.join("\n"));
+    assert.equal(existsSync(asideDir(w.t.home, SLUG)), false, "nothing set aside");
+    // Both notes are the very files Studio wrote before the restart.
+    for (const rel of NOTES) assert.deepEqual([readFileSync(join(w.dir, rel), "utf8"), lstatSync(join(w.dir, rel)).ino], [was[rel].text, was[rel].ino], rel);
+    const status = await reelkit(w, ["status", FOLDER]);
+    assert.equal(status.said.some((line) => line.includes(EDIT_SAY.failed)), false, status.said.join("\n"));
   });
 });
