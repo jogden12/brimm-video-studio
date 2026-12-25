@@ -8,14 +8,14 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
 import { spawn as nodeSpawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHAT_LIMITS, startClaude } from "./chat-claude.js";
 import { chatArgs, chatEnv, chatSettings, writeSkill } from "./chat-lock.js";
 import { startModel } from "./chat-model.js";
 import { chatRunFile } from "./chat-run.js";
 import { claudeIn, programOf } from "./claude-at.js";
-import { CLAUDE_TMP_MOST, freshClaudeTmp } from "./claude-tmp.js";
+import { CLAUDE_TMP_MOST, freshClaudeTmp, macTmpOf } from "./claude-tmp.js";
 import { isMain } from "./is-main.js";
 import { REFUSED, studioFolder } from "./studio.js";
 
@@ -38,8 +38,9 @@ const results = (model) => model.requests.filter((r) => r.kind === "main").flatM
 const textOf = (result) => (typeof result?.content === "string" ? result.content : JSON.stringify(result?.content ?? ""));
 
 /** Run the steps on `claude` started as her chat starts it, with `model` answering, and give "" or the code of the step that did not
-    go so. `held` takes the run as soon as there is one, so that it is ended whatever happens. */
-async function steps({ program, version, checkout, node, limits, spawn, made, claudeTmp, model, held }) {
+    go so. `held` takes the run as soon as there is one, so that it is ended whatever happens. `claudeTmp` is the folder made for its
+    claude in the base `tmp`. */
+async function steps({ program, version, checkout, node, limits, spawn, made, tmp, claudeTmp, model, held }) {
   const home = join(made, "home");
   const folder = studioFolder(home);
   mkdirSync(folder, { recursive: true });
@@ -51,6 +52,11 @@ async function steps({ program, version, checkout, node, limits, spawn, made, cl
     home, tmp: claudeTmp, base: { USER: "standin", LOGNAME: "standin" },
     signIn: { ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: KEY, HTTP_PROXY: model.url, HTTPS_PROXY: model.url, NO_PROXY: "127.0.0.1,localhost" }
   });
+  // Every command the chat runs is started with this environment, and so is each job such a command starts. Studio's own reading of
+  // it for this Mac's base (claude-tmp.js macTmpOf, as a command of this Mac user reads it) must give the base the chat's folder was
+  // made in. Read as the chat's own folder, a Reel Kit worker's folder was to be made inside it, longer than Claude Code keeps, and
+  // no edit started from her chat (25 Dec 2026). Nothing is started for this, and no model is asked.
+  if (resolve(macTmpOf(env)) !== resolve(tmp)) return "temp";
 
   const events = [];
   let seen = 0;
@@ -129,8 +135,9 @@ async function steps({ program, version, checkout, node, limits, spawn, made, cl
 }
 
 /** Hold the Claude Code `program`, of version `version`, to her chat's lock, and give { ok: true } or { ok: false, code } with code
-    start, session-start, settings, guard, card, report, stop or time, "time" being any wait that ran out. It runs in a home of its own, and its temp files in a
-    folder of `tmp` and `uid` (claude-tmp.js), both removed at the end whatever happened. */
+    start, temp, session-start, settings, guard, card, report, stop or time, "time" being any wait that ran out and "temp" a folder
+    for its claude that a command of the chat's would take for this Mac's base (no claude is started then). It runs in a home of its
+    own, and its temp files in a folder of `tmp` and `uid` (claude-tmp.js), both removed at the end whatever happened. */
 export async function selfTest({ program, version, checkout, node, limits: given = {}, spawn = nodeSpawn, tmp = "/private/tmp", uid = process.getuid(), signal = null }) {
   const limits = { ...CHAT_LIMITS, ...given };
   if (signal?.aborted) return { ok: false, code: "time" };
@@ -143,7 +150,7 @@ export async function selfTest({ program, version, checkout, node, limits: given
     made = realpathSync.native(mkdtempSync(join(tmpdir(), "brimm-selftest-")));
     claudeTmp = freshClaudeTmp({ tmp, uid }, CLAUDE_TMP_MOST, "c");
     model = await startModel(SCRIPT);
-    const going = steps({ program, version, checkout, node, limits, spawn, made, claudeTmp, model, held });
+    const going = steps({ program, version, checkout, node, limits, spawn, made, tmp, claudeTmp, model, held });
     // One that ran out of time goes on a little as it is ended: what it then fails at is no one's.
     going.catch(() => {});
     // `signal` is the host's: the app closing does not wait the test out.

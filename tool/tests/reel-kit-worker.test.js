@@ -18,6 +18,7 @@ import { answersDirOf, askDirOf } from "../reel-kit-hf.js";
 import { CHROME_NEEDS, cutoutProfile, pageProfile, renderProfile } from "../reel-kit-profile.js";
 import { isRunning as isRunningPid } from "../run.js";
 import { markReady, standInClaudeTmp } from "./reel-kit-ready.js";
+import { appChat, withEnv } from "./app-chat-env.js";
 import { compositionFingerprint, projectFolderOf, readState, writeState } from "../reel-kit-project.js";
 import { episodeFolderName } from "../names.js";
 import { projectName } from "../project.js";
@@ -2756,6 +2757,66 @@ describe("Claude Code's own temp folder for the worker is a short one of the run
     assert.deepEqual(claude.runs(), []);
     assert.ok(said.some((line) => line.includes("Claude Code's temp folder") && line.includes("44 bytes")), said.join("\n"));
     assert.ok(!existsSync(join(w.home, `claude-${uid}`)));
+  });
+
+  it("is made in this Mac's shared folder when the run was started from her chat in the app, never inside the chat's own folder (25 Dec 2026)", async () => {
+    // The first real edit from her chat in the app: the job failed at intake with why "tmp", and Studio's log said "Claude Code's temp
+    // folder for Reel Kit's worker for 01c2fb-main-v1 could not be made (/private/tmp/claude-501/cjjwDYa/claude-501/rXXXXXX/claude-501
+    // would be longer than the 44 bytes Claude Code keeps its temp folder at)". The chat's claude is given a short folder of its own
+    // as its temp base (chat-lock.js chatEnv), the runner inherits it, and this Mac's facts took it for the Mac's base. Here the
+    // runner's environment is the chat's (app-chat-env.js), nothing stands in for the facts, and the folder is made by the real
+    // freshClaudeTmp, held to Claude Code's limit as it would be in the Mac's own /private/tmp.
+    const w = world();
+    const chat = appChat({ tmp: tmpOf(), uid, home: w.home });
+    const given = [];
+    const said = [];
+    const claude = standIn(w);
+    const ended = await withEnv(chat.env, () => runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, {
+      claudeTmp: (facts) => {
+        given.push(facts);
+        return freshClaudeTmp(facts, chat.most);
+      },
+      log: (line) => said.push(line)
+    })));
+    assert.equal(ended.state, "storyboard", said.join("\n"));
+    assert.ok(!ended.why, said.join("\n"));
+    // Made for this Mac's base, the one the chat's own folder was made in.
+    assert.equal(given.length, 1);
+    assert.equal(given[0].tmp, chat.base);
+    const [run] = claude.runs();
+    const own = run.env.CLAUDE_CODE_TMPDIR;
+    assert.equal(dirname(own), chat.shared, "in the folder every Claude Code session shares, beside the chat's own");
+    assert.match(basename(own), /^r[A-Za-z0-9]{6}$/);
+    assert.ok(!own.startsWith(`${chat.folder}/`) && own !== chat.folder);
+    assert.deepEqual(readdirSync(chat.folder), [], "nothing was made in the chat's own folder");
+    // As short as one started from the Claude app's chat: Claude Code keeps its temp folder for the worker's commands in it.
+    assert.equal(chat.inMac(join(own, `claude-${uid}`)), Buffer.byteLength(claudeTmpOf({ tmp: "/private/tmp", uid })));
+    assert.ok(chat.inMac(join(own, `claude-${uid}`)) <= CLAUDE_TMP_MOST);
+    // The worker's sandbox keeps it from the shared folder, her chat's own folder in it too, and lets it write only its own folder there.
+    const box = JSON.parse(readFileSync(settingsFileOf(w.home, SLUG), "utf8")).sandbox.filesystem;
+    for (const spelt of bothSpellings(chat.shared)) assert.ok(box.denyRead.includes(spelt) && !box.allowWrite.includes(spelt) && !box.allowRead.includes(spelt), spelt);
+    assert.ok(box.allowWrite.includes(own) && box.allowRead.includes(own), JSON.stringify(box.allowWrite));
+    for (const list of [box.allowRead, box.allowWrite]) assert.ok(!list.some((path) => path === chat.folder || path.startsWith(`${chat.folder}/`) || chat.folder.startsWith(`${path}/`)), JSON.stringify(list));
+    // The worker's folder goes when the run ends; the chat's is the host's to take away.
+    assert.ok(!existsSync(own) && existsSync(chat.folder));
+  });
+
+  it("is asked for in /tmp by its real path when the run was started with no temp base named, as from the Claude app's chat: the path before her chat moved into the app", async () => {
+    // No test writes in the Mac's own /tmp: the folder is made by the stand-in every other test here has, and what is held is the base
+    // the job asked for it in.
+    const w = world();
+    const given = [];
+    const claude = standIn(w);
+    const stand = standInClaudeTmp(w.home);
+    const ended = await withEnv({ CLAUDE_CODE_TMPDIR: undefined }, () => runJob(ctxOf(w), { dir: w.project, job: "edit" }, depsOf(w, claude, {
+      claudeTmp: (facts) => {
+        given.push(facts);
+        return stand(facts);
+      }
+    })));
+    assert.equal(ended.state, "storyboard");
+    assert.deepEqual(given.map((facts) => [facts.tmp, facts.uid]), [[realpathSync("/tmp"), uid]]);
+    assert.equal(dirname(claude.runs()[0].env.CLAUDE_CODE_TMPDIR), join(w.home, "cc", `claude-${uid}`));
   });
 });
 

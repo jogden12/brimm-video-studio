@@ -40,6 +40,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildOf, isInstalled, repairLine } from "./build.js";
 import { isMain } from "./is-main.js";
+import { macTmpOf } from "./claude-tmp.js";
 import { waitingToCut } from "./cuts.js";
 import { textWriter } from "./dropbox.js";
 import { homeRefusal, programHome, studioHome } from "./home.js";
@@ -238,11 +239,14 @@ export const studioNodeOf = (s) => (typeof s?.studioNode === "string" && isAbsol
 export const effectiveLock = (s, minimum = OPEN_LOCK_CLAUDE) => (lockOf(s) === "open" && Boolean(minimum) ? "open" : "strict");
 
 /** What her folder's open settings are written for on this Mac (studio.js openSettingsOf), from its settings `s`: the home, BRIMM
-    Video, this Mac user's id, Claude Code's temp folder (CLAUDE_CODE_TMPDIR, else /tmp, by its real path), where Zoom keeps its
-    recordings, the proxy port, the web tools, and what her folder allows (studio/allow.json, then this Mac's own entries). A test
-    gives a temp folder and a uid of its own, so that this Mac's own temp folder is never looked at. `claudeHome` is there only when
-    Claude Code's own files are in another home than Studio's (BRIMM_VIDEO_HOME, in `env`; home.js programHome). */
-export function factsOf(home, s, { tmp = process.env.CLAUDE_CODE_TMPDIR || "/tmp", uid = process.getuid(), env = process.env } = {}) {
+    Video, this Mac user's id, this Mac's base for Claude Code's temp folders by its real path (claude-tmp.js macTmpOf, from `env`:
+    CLAUDE_CODE_TMPDIR, else /tmp, and never a run's own folder, which her chat in the app gives every command it runs), where Zoom
+    keeps its recordings, the proxy port, the web tools, and what her folder allows (studio/allow.json, then this Mac's own entries). A
+    test gives a temp folder and a uid of its own, so that this Mac's own temp folder is never looked at. `claudeHome` is there only
+    when Claude Code's own files are in another home than Studio's (BRIMM_VIDEO_HOME, in `env`; home.js programHome). A Reel Kit
+    worker's own folder is made under that base and its sandbox written for it (reel-kit-worker.js runJob), so the base is the Mac's
+    whoever started the run. */
+export function factsOf(home, s, { env = process.env, uid = process.getuid(), tmp = macTmpOf(env, uid) } = {}) {
   return { home, ...(programHome(home, env) !== home ? { claudeHome: programHome(home, env) } : {}), root: s.root, uid, tmp: realOf(tmp), zoomFolder: zoomFolderOf(s, home), dropFolder: dropFolderOf(s, home), port: proxyPortOf(s), web: webOf(s), allow: [...ALLOW_DEFAULT, ...studioAllowOf(s)] };
 }
 

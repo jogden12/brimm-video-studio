@@ -57,9 +57,10 @@ function dropboxRoot(root) {
   }
 }
 
-/** Every gated place of this Mac, by its real path: { path, readRules, kind, carve? }. `tmp` is Claude Code's temp folder
-    (CLAUDE_CODE_TMPDIR, or /tmp, by its real path), `uid` this Mac user's id, and `zoomFolder` where Zoom keeps its recordings,
-    by default Documents/Zoom in the home folder. `dropFolder`, when given, is this Mac's drop folder (settings.js dropFolderOf), which is
+/** Every gated place of this Mac, by its real path: { path, readRules, kind, carve? }. `tmp` is this Mac's base for Claude Code's
+    temp folders by its real path (settings.js factsOf: CLAUDE_CODE_TMPDIR, or /tmp, and never a run's own folder, claude-tmp.js
+    macTmpOf), under which is the folder every Claude Code session of this user shares; `uid` this Mac user's id, and `zoomFolder`
+    where Zoom keeps its recordings, by default Documents/Zoom in the home folder. `dropFolder`, when given, is this Mac's drop folder (settings.js dropFolderOf), which is
     gated wherever it is: one a person picked can be anywhere. One inside BRIMM Video is held already, and adds no place. */
 export function gatedPlaces({ home, claudeHome = home, root, uid, tmp = "/private/tmp", zoomFolder = join(home, "Documents", "Zoom"), dropFolder }) {
   const AS = join(home, "Library", "Application Support");
