@@ -34,6 +34,7 @@ import {
 import { takeEpisodeLock } from "../detached.js";
 import * as own from "../reel-kit-worker-own.js";
 import * as tools from "../reel-kit-worker-tools.js";
+import { ownAfterRestart } from "./own-restarted.js";
 
 const CHECKOUT = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
 const STAND_IN = fileURLToPath(new URL("./stand-ins/claude-worker.mjs", import.meta.url));
@@ -2595,6 +2596,186 @@ describe("a project swapped for a link while the worker ran is never looked over
     assert.deepEqual(right.planted, ["CLAUDE.md"]);
     assert.deepEqual(right.left, []);
     assert.ok(!existsSync(join(w.project, "CLAUDE.md")));
+  });
+});
+
+describe("Studio's own notes after the Mac restarts (25 Dec 2026)", () => {
+  // macOS gives a disk its device number when it mounts it, so after a restart a note can report another number than Studio's record
+  // holds for it, though nothing of the file changed (own-restarted.js). The look (sweepOwn) took such a note for not Studio's: an open
+  // in HyperFrames was refused once, or a job of the worker's failed for good. It holds a note to its record by inode, size, change
+  // time and SHA-256 now, and no longer by the device number; it still holds the file it reads to the entry its walk saw, by device
+  // and inode. The number is still written, and a record's entry with none is still no entry.
+  const REL = "public/CLAUDE.md";
+  const TEXT = "Studio's notes for the app's agent\n";
+  const NOTHING = { planted: [], left: [], took: [], torn: [] };
+  const SET_ASIDE = { planted: [REL], left: [], took: [], torn: [] };
+  const NOT_NOTED = /^In a test, public\/CLAUDE\.md in the project is under one of Studio's own names and is not the file Studio noted: it was set aside in /;
+
+  /** A project with one note of Studio's, noted: the made-up Mac, the note's whole path, the record's file, its one entry as the disk
+      holds it (`entry`), a way to change that entry alone (`record`: the keys handed in are laid over it), and the look over the
+      project (`look`: what sweepOwn gives, with its lines; `more` is handed to sweepOwn). */
+  function noted() {
+    const w = world();
+    const note = join(w.project, REL);
+    writeFileSync(note, TEXT);
+    noteOwnFile(w.home, SLUG, w.project, REL);
+    const file = ownFile(w.home, SLUG);
+    const entry = () => JSON.parse(readFileSync(file, "utf8")).files[0];
+    const record = (change) => writeFileSync(file, `${JSON.stringify({ files: [{ ...entry(), ...change }] }, null, 2)}\n`);
+    const look = (more = {}) => {
+      const lines = [];
+      return { ...own.sweepOwn({ file, dir: w.project, aside: asideOf(w), said: "In a test", log: (line) => lines.push(line), ...more }), lines };
+    };
+    return { w, note, file, entry, record, look };
+  }
+
+  it("takes a note for Studio's own when only the device number in its record is another, and still writes the number", () => {
+    const { w, note, entry, look } = noted();
+    const was = entry();
+    assert.deepEqual(Object.keys(was).sort(), ["ctimeMs", "dev", "ino", "path", "sha256", "size"]);
+    assert.equal(was.dev, lstatSync(note).dev);
+    assert.deepEqual(ownAfterRestart(w.home, SLUG), [REL]);
+    assert.deepEqual(entry(), { ...was, dev: was.dev + 2 }, "the restart: another device number in the record, and nothing else");
+    const { lines, ...found } = look();
+    assert.deepEqual([found, lines], [NOTHING, []]);
+    assert.equal(readFileSync(note, "utf8"), TEXT);
+    assert.deepEqual(asides(w), []);
+    // The look writes nothing to the record. The next note of the file writes the number the disk has by then.
+    assert.deepEqual(entry(), { ...was, dev: was.dev + 2 });
+    assert.deepEqual(noteOwnFile(w.home, SLUG, w.project, REL), was);
+    assert.deepEqual(entry(), was);
+  });
+
+  // Each of the four the look still holds a note to, made to differ alone: the record agrees with the file in the other three, and
+  // holds the disk's old device number too, as after a restart. Each gives the bytes the note has when it is looked over.
+  const ALONE = {
+    sha256: ["its bytes differ from the ones noted, at the same size, in the same file, with the change time noted (the SHA-256 alone)", ({ note, record }) => {
+      const changed = TEXT.replace("agent", "agenT");
+      writeFileSync(note, changed);
+      record({ ctimeMs: lstatSync(note).ctimeMs });
+      return changed;
+    }],
+    // No file has the same SHA-256 at another size, so it is the record that holds another size here.
+    size: ["its size differs from the one noted", ({ entry, record }) => {
+      record({ size: entry().size + 1 });
+      return TEXT;
+    }],
+    ino: ["it is another file than the one noted, with the same bytes and the change time noted (the inode alone)", ({ note, record }) => {
+      writeFileSync(`${note} new`, TEXT);
+      renameSync(`${note} new`, note);
+      record({ ctimeMs: lstatSync(note).ctimeMs });
+      return TEXT;
+    }],
+    ctimeMs: ["its change time differs from the one noted, the file and its bytes being the ones noted", ({ note }) => {
+      const mode = lstatSync(note).mode & 0o777;
+      chmodSync(note, 0o600);
+      chmodSync(note, mode);
+      return TEXT;
+    }]
+  };
+  for (const [fact, [what, change]] of Object.entries(ALONE)) {
+    it(`still sets a note aside when ${what}`, () => {
+      const made = noted();
+      const { w, note, entry, look } = made;
+      ownAfterRestart(w.home, SLUG);
+      assert.deepEqual(look().planted, [], "after the restart alone, it is Studio's own");
+      const text = change(made);
+      const live = own.ownFacts(note);
+      assert.deepEqual(Object.keys(live).filter((key) => live[key] !== entry()[key]), ["dev", fact], "the record differs from the file in the device number, as after a restart, and in this alone");
+      const { lines, ...found } = look();
+      assert.deepEqual(found, SET_ASIDE, lines.join(" | "));
+      assert.equal(lines.length, 1, lines.join(" | "));
+      assert.match(lines[0], NOT_NOTED);
+      assert.ok(!existsSync(note), "it is out of the project");
+      assert.deepEqual(asides(w).map((place) => readFileSync(join(place, REL), "utf8")), [text], "set aside as it was found");
+    });
+  }
+
+  it("still holds the file it reads to the entry its walk saw, by device and by inode", () => {
+    for (const [what, seen] of [["device", (saw) => ({ ...saw, dev: saw.dev + 2 })], ["inode", (saw) => ({ ...saw, ino: saw.ino + 1 })]]) {
+      const { w, note, look } = noted();
+      ownAfterRestart(w.home, SLUG);
+      assert.deepEqual(look().planted, [], what);
+      // What the walk saw at the note's path is not what is read there afterwards: an entry on another device, or another entry.
+      const entries = (dir, deps) => {
+        const found = own.ownEntries(dir, deps);
+        found.set(REL, seen(found.get(REL)));
+        return found;
+      };
+      const { lines, ...found } = look({ entries });
+      assert.deepEqual(found, { planted: [REL], left: [REL], took: [], torn: [] }, `${what}: ${lines.join(" | ")}`);
+      assert.ok(lines.some((line) => /is not the file Studio noted: it could not be set aside \(it is no longer the entry that was looked at\), and is still in the project\.$/.test(line)), lines.join(" | "));
+      assert.equal(readFileSync(note, "utf8"), TEXT, "nothing is moved that is not what was looked at");
+      for (const place of asides(w)) assert.ok(!existsSync(join(place, REL)), "and nothing is set aside");
+    }
+  });
+
+  it("reads a record from before the restart as it is, and still takes an entry with no device number for none", () => {
+    const { note, file, look } = noted();
+    const live = own.ownFacts(note);
+    // As a Studio from before wrote it, when the disk had another number: read whole, and its note is still Studio's.
+    const old = { path: REL, dev: live.dev === 16777229 ? 16777231 : 16777229, ino: live.ino, size: live.size, ctimeMs: live.ctimeMs, sha256: live.sha256 };
+    const text = `${JSON.stringify({ files: [old] }, null, 2)}\n`;
+    writeFileSync(file, text);
+    assert.deepEqual(own.readOwn(file), [old]);
+    assert.deepEqual(look().planted, []);
+    assert.equal(readFileSync(file, "utf8"), text, "the look changes nothing of the record");
+    // An entry whose device number is no number, or that has none, is no entry, as before: a record gone wrong excuses nothing.
+    const other = { ...old, path: "public/AGENTS.md" };
+    for (const dev of [null, "16777229", undefined]) {
+      writeFileSync(file, `${JSON.stringify({ files: [{ ...old, dev }, other] }, null, 2)}\n`);
+      assert.deepEqual(own.readOwn(file), [other], String(dev));
+    }
+    assert.equal("dev" in JSON.parse(readFileSync(file, "utf8")).files[0], false);
+    const { lines, ...found } = look();
+    assert.deepEqual(found, SET_ASIDE, lines.join(" | "));
+    assert.match(lines[0], NOT_NOTED);
+  });
+
+  it("takes a note for Studio's own on a disk mounted a second time under another device number", { skip: process.platform !== "darwin" && "it mounts a Mac's disk image" }, (context) => {
+    // A real change of the number, with no restart: a disk image is mounted, a note on it is noted, the image is unmounted, and it is
+    // mounted again while a RAM disk holds the first of the numbers it had. Measured on the Mac Studio, 25 Dec 2026: 16777239, then
+    // 16777243, the note's inode, size and change time the same. (Mounted again with nothing holding its numbers, it has the same one.)
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "rk own disk-")));
+    homes.push(home);
+    const hdiutil = (...args) => spawnSync("/usr/bin/hdiutil", args, { encoding: "utf8", timeout: 60000 });
+    const image = join(home, "notes.dmg");
+    const at = join(home, "disk");
+    const held = [];
+    const mount = () => hdiutil("attach", "-quiet", "-nobrowse", "-mountpoint", at, image).status === 0;
+    const unmount = () => hdiutil("detach", "-quiet", "-force", at).status === 0;
+    let mounted = false;
+    try {
+      mkdirSync(at);
+      mounted = hdiutil("create", "-quiet", "-size", "4m", "-fs", "APFS", "-volname", "BRIMMOWN", image).status === 0 && mount();
+      if (!mounted) return context.skip("no disk image could be made and mounted on this Mac");
+      const project = join(at, "project");
+      const note = join(project, REL);
+      mkdirSync(dirname(note), { recursive: true });
+      writeFileSync(note, TEXT);
+      const file = join(home, "own.json");
+      const was = own.noteOwn(file, project, REL);
+      const look = () => own.sweepOwn({ file, dir: project, aside: join(at, "set aside"), said: "In a test" });
+      assert.deepEqual(look(), NOTHING);
+      for (let tries = 0; tries < 4 && own.ownFacts(note)?.dev === was.dev; tries++) {
+        mounted = !unmount();
+        if (mounted) return context.skip("the disk image could not be unmounted");
+        const ram = /^\/dev\/disk\d+/.exec(hdiutil("attach", "-nomount", "ram://2048").stdout ?? "");
+        if (ram) held.push(ram[0]);
+        mounted = mount();
+        if (!mounted) return context.skip("the disk image could not be mounted a second time");
+      }
+      const now = own.ownFacts(note);
+      if (now === null || now.dev === was.dev) return context.skip("this Mac gave the disk image the device number it had before");
+      assert.deepEqual({ path: REL, ...now, dev: was.dev }, was, "the same inode, size, change time and bytes: only the device number is another");
+      assert.deepEqual(look(), NOTHING);
+      assert.equal(readFileSync(note, "utf8"), TEXT);
+      assert.equal(existsSync(join(at, "set aside")), false);
+    } finally {
+      if (mounted) unmount();
+      for (const disk of held) hdiutil("detach", "-quiet", "-force", disk);
+    }
+    return undefined;
   });
 });
 
