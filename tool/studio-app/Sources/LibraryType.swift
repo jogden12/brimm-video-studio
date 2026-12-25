@@ -1,6 +1,7 @@
-// The library window's type: which font, weight and size each kind of words takes (library window design, 5.1, "Type"). It is
-// CoreText alone, so that studio-check is compiled with it and asks what each resolves to (`studio-check fonts`); the window's
-// SwiftUI fonts, `LibraryFont` in SetupViews.swift, are each made from one of these.
+// The library window's type: which font, weight and size each kind of words takes (library window design, 5.1, "Type"), and how
+// wide a button's words are. It is CoreText alone, so that studio-check is compiled with it and asks what each resolves to
+// (`studio-check fonts`) and what width a button's words take (`studio-check button-width`); the window's SwiftUI fonts,
+// `LibraryFont` in SetupViews.swift, are each made from one of these.
 import CoreText
 import Foundation
 
@@ -55,5 +56,30 @@ struct LibraryType {
             kCTFontVariationAttribute: [NSNumber(value: LibraryType.weightAxis): NSNumber(value: weight)]
         ]
         return CTFontCreateWithFontDescriptor(CTFontDescriptorCreateWithAttributes(attributes as CFDictionary), size, nil)
+    }
+
+    /// The width `words` take on one line in this kind, with `tracking` after each letter: CoreText's own measure, which a view of
+    /// them in this font is as wide as, to within the point a view rounds up to.
+    func width(of words: String, tracking: CGFloat = 0) -> CGFloat {
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTKernAttributeName as String): tracking
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: words, attributes: attributes))
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    /// The width a button's words take on one line, in whole points as a view takes them: in capitals and tracked, as a button
+    /// sets them.
+    static func buttonLineWidth(of words: String) -> CGFloat {
+        button.width(of: words.uppercased(), tracking: buttonTracking).rounded(.up)
+    }
+
+    /// The least width a button's words can have: their widest word's. Words given less are broken inside a word, as OPEN IN /
+    /// HYPERFRA / MES and UNARCHIV / E were in the list at the window's least width (1.8.0); given this much, they go onto another
+    /// line whole. A word here ends at a space and nowhere else; a line of text may also end after a hyphen or a slash, and no
+    /// button's words have one (a test holds them to that).
+    static func buttonLeastWidth(of words: String) -> CGFloat {
+        words.split(separator: " ").map { buttonLineWidth(of: String($0)) }.max() ?? 0
     }
 }

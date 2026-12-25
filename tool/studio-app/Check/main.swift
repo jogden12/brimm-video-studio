@@ -1013,6 +1013,34 @@ func checkFonts(_ args: [String]) -> Never {
     emit(answer)
 }
 
+/// button-width <fonts folder> <words>…: each `words` as a button's, set in the folder's fonts, which are registered for this
+/// process as `fonts` registers them: { words, line, least }, the whole points its one line takes (LibraryType.buttonLineWidth) and
+/// its widest word takes, the least it can have (LibraryType.buttonLeastWidth).
+func checkButtonWidth(_ args: [String]) -> Never {
+    let words = atLeast(2, args, "button-width")
+    let folder = URL(fileURLWithPath: words[0], isDirectory: true).resolvingSymlinksInPath()
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { fail("button-width could not read the folder.") }
+    for name in names.sorted() where name.lowercased().hasSuffix(".ttf") {
+        _ = CTFontManagerRegisterFontsForURL(folder.appendingPathComponent(name) as CFURL, .process, nil)
+    }
+    emit(words.dropFirst().map { one -> [String: Any] in
+        ["words": one, "line": Double(LibraryType.buttonLineWidth(of: one)), "least": Double(LibraryType.buttonLeastWidth(of: one))]
+    })
+}
+
+/// button-share <room> <name> <line> <least>…: for each four numbers, the width a row's button takes of the room it shares with
+/// the row's name (buttonShare).
+func checkButtonShare(_ args: [String]) -> Never {
+    let numbers = atLeast(4, args, "button-share").map { word -> Double in
+        guard let number = Double(word) else { fail("\"\(word)\" is not a number.") }
+        return number
+    }
+    guard numbers.count % 4 == 0 else { fail("button-share takes its numbers in fours, and was given \(numbers.count).") }
+    emit(stride(from: 0, to: numbers.count, by: 4).map { at in
+        buttonShare(room: numbers[at], name: numbers[at + 1], line: numbers[at + 2], least: numbers[at + 3])
+    })
+}
+
 // MARK: Library.swift
 
 /// stdin's lines as text, without empty ones.
@@ -2124,6 +2152,8 @@ case "quit-act": checkQuitAct(rest)
 case "to-ask": checkToAsk(rest)
 case "take-over-mark-due": checkTakeOverMarkDue(rest)
 case "fonts": checkFonts(rest)
+case "button-width": checkButtonWidth(rest)
+case "button-share": checkButtonShare(rest)
 case "library": checkLibrary(rest)
 case "library-allowed": checkLibraryAllowed(rest)
 case "size-words": checkSizeWords(rest)

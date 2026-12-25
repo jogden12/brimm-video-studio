@@ -9,6 +9,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { STAGES, WORDS } from "../library.js";
 import { FONTS, MODULES, check, checkerPath, noChecker, sparkleForTests } from "./studio-app-check.js";
 
 const APP_NAME = "BRIMM Video Studio.app";
@@ -386,6 +387,184 @@ describe("the library window's fonts", { skip: noChecker }, () => {
   it("with no fonts in the folder, none is taken from it: the check cannot pass on fonts this Mac has of its own", () => {
     const fonts = ask("fonts", [folder()]);
     for (const kind of Object.keys(LIBRARY_TYPE)) assert.equal(fonts[kind].fromFolder, false, kind);
+  });
+});
+
+/** The words of every button a video's row in the list can carry (library.js STAGES). */
+const ROW_BUTTONS = [...new Set(Object.values(STAGES).map((stage) => stage.button?.label).filter(Boolean))];
+
+/** The words of every button the details can show: a HyperFrames project's, those at the details' foot and a file's (library.js WORDS). */
+const DETAIL_BUTTONS = [WORDS.open, WORDS.makeReel, WORDS.play, WORDS.archive, WORDS.free, WORDS.showInFinder, WORDS.download, WORDS.keepCloud, WORDS.copyTo, WORDS.moveToTrash, WORDS.deleteFromDropbox];
+
+describe("a button's words", () => {
+  /** What studio-check says of each of `words` as a button's, set in the brand's fonts: the whole points its one line takes (`line`)
+      and its widest word takes (`least`). */
+  const widths = (...words) => ask("button-width", [BRAND_FONTS, ...words]);
+
+  /** The width studio-check gives a row's button (buttonShare) for each `[room, name, line, least]`. */
+  const shares = (...cases) => ask("button-share", cases.flat().map(String));
+
+  /** The points a button's style puts on each side of its words (SetupViews.swift): the main style's and the other's, which agree. */
+  const side = () => {
+    const sides = [...codeOf(source("SetupViews.swift")).matchAll(/configuration\.label\s*\.padding\(\.horizontal, (\d+)\)/g)].map((found) => Number(found[1]));
+    assert.deepEqual(sides, [14, 14], "the main style and the other");
+    return sides[0];
+  };
+
+  /** A row's Stop while a video is added, which is the app's own word (Library.swift), not the engine's. */
+  const stops = () => ["stopAdding", "stopAll"].map((name) => new RegExp(`static let ${name} = "([^"]+)"`).exec(source("Library.swift"))?.[1]);
+
+  it("have a least width, their widest word's: with less, a word is cut, as in 1.8.0", { skip: noChecker }, () => {
+    // 24 Dec 2026, in the list at the window's least width: OPEN IN / HYPERFRA / MES, and UNARCHIV / E.
+    const [open, hyperFrames, unarchive, hyperfra, unarchiv] = widths("Open in HyperFrames", "HyperFrames", "Unarchive", "Hyperfra", "Unarchiv");
+    assert.deepEqual(open, { words: "Open in HyperFrames", line: 199, least: 121 });
+    assert.equal(open.least, hyperFrames.line, "its least width is HYPERFRAMES whole");
+    assert.deepEqual(unarchive, { words: "Unarchive", line: 98, least: 98 }, "a button of one word is never narrower than the word");
+    assert.ok(hyperfra.line < open.least, "HYPERFRA alone takes less than the least width, so the word cannot be cut there");
+    assert.ok(unarchiv.line < unarchive.least, "and UNARCHIV less than its own");
+  });
+
+  it("the least width is the widest word's, for every button a row or the details can show", { skip: noChecker }, () => {
+    assert.ok(ROW_BUTTONS.includes("Open in HyperFrames") && ROW_BUTTONS.includes("Unarchive"), "the rows' buttons are read from library.js");
+    assert.deepEqual(stops(), ["Stop adding", "Stop all adding"], "and a row's Stop from the app");
+    assert.ok(DETAIL_BUTTONS.every((words) => typeof words === "string" && words !== ""), "and the details' buttons");
+    const all = [...new Set([...ROW_BUTTONS, ...stops(), ...DETAIL_BUTTONS])];
+    const each = [...new Set(all.flatMap((words) => words.split(" ")))];
+    const said = new Map(widths(...all, ...each).map((one) => [one.words, one]));
+    for (const words of all) {
+      assert.equal(said.get(words).least, Math.max(...words.split(" ").map((word) => said.get(word).line)), words);
+      assert.ok(said.get(words).least <= said.get(words).line, words);
+      // A line of text may end after a hyphen, a dash or a slash as well as at a space: no button's words have one to end at.
+      assert.doesNotMatch(words, /[-\u2010-\u2015\/]/, words);
+    }
+    // The words are measured as a button sets them, in capitals, and no words take no width.
+    assert.deepEqual(widths("open in hyperframes", "OPEN IN HYPERFRAMES").map((one) => [one.line, one.least]), [[199, 121], [199, 121]]);
+    assert.deepEqual(widths(""), [{ words: "", line: 0, least: 0 }]);
+  });
+
+  it("a row's button has its one line beside a name that leaves room for it, else half the row or what the name leaves, and never less than its widest word", { skip: noChecker }, () => {
+    // The narrowest row has 243 points for its name and its button. Open in HyperFrames is 227 on one line and 149 at its widest
+    // word; half the row, which a stack gave it in 1.8.0, is 121.5.
+    assert.deepEqual(shares([243, 400, 227, 149]), [149], "it has its widest word, and the name what is left");
+    assert.deepEqual(shares([243, 400, 126, 126]), [126], "UNARCHIVE is one word, and is never cut");
+    // With room for both, both are whole, even when the button's line is more than half.
+    assert.deepEqual(shares([463, 236, 227, 149], [243, 100, 127, 90], [243, 0, 227, 149]), [227, 127, 227]);
+    // Short of room for both, half each, or what a shorter name leaves: the button's words go onto another line.
+    assert.deepEqual(shares([243, 400, 170, 95], [243, 100, 220, 89], [243, 130, 170, 95]), [121.5, 143, 121.5]);
+    // In a row narrower than the window allows, it still keeps its widest word.
+    assert.deepEqual(shares([100, 400, 227, 149], [0, 0, 227, 149], [-32, 50, 227, 149]), [149, 149, 149]);
+    // Its numbers come in fours, and each is a number.
+    for (const args of [["243", "400", "227"], ["243", "400", "227", "149", "243"], ["243", "400", "227", "wide"]]) {
+      assert.equal(check("button-share", args).status, 2, args.join(" "));
+    }
+  });
+
+  it("a row's button and name are never worse off than a stack's halves left them, but where a half would cut a word", { skip: noChecker }, () => {
+    const pad = 2 * side();
+    const cases = [];
+    // Each button beside each name, in rows from none to 700 points wide: the rooms of one button and name follow each other.
+    for (const one of widths(...ROW_BUTTONS, ...stops())) {
+      for (let name = 0; name <= 500; name += 25) for (let room = 0; room <= 700; room += 10) cases.push([room, name, one.line + pad, one.least + pad]);
+    }
+    const said = shares(...cases);
+    assert.equal(said.length, cases.length);
+    cases.forEach(([room, name, line, least], at) => {
+      const share = said[at];
+      const where = `a button ${line} on one line and ${least} at its least, beside a name ${name} wide, in ${room}`;
+      assert.ok(share >= least && share <= line, where);
+      // A stack offered the button half the room, or what a shorter name left of it.
+      assert.ok(share >= Math.min(line, room / 2), where);
+      if (name + line <= room) assert.equal(share, line, where);
+      // And the name half, or what a narrower button left: it has less only when the button's widest word needs it.
+      const named = Math.min(name, room - share);
+      if (least <= Math.max(room - name, room / 2)) assert.ok(named >= Math.min(name, room / 2), where);
+      else assert.equal(share, least, where);
+      // A wider row never gives the button less, so its words change lines once as the window grows, and not back again.
+      if (room > 0) assert.ok(share >= said[at - 1], where);
+    });
+  });
+
+  it("in the narrowest row the window allows, every button keeps its widest word and the name beside it at least 90 points", { skip: noChecker }, () => {
+    const views = codeOf(source("LibraryViews.swift"));
+    const page = topLevel(views, "struct LibraryPage");
+    const row = topLevel(views, "private struct LibraryRowView");
+    const points = (found) => Number(found?.[1]);
+    const sidebar = points(/LibrarySidebar\(model: model\)\.frame\(width: (\d+)\)/.exec(page));
+    const details = points(/LibraryDetails\(model: model, row: .*\)\.frame\(width: (\d+)\)/.exec(page));
+    const paneLine = points(/\.frame\(width: (\d+)\)/.exec(topLevel(views, "struct PaneLine")));
+    const padding = points(/\.padding\(\.horizontal, (\d+)\)/.exec(row));
+    const spacing = points(/HStack\(spacing: (\d+)\) \{\s*Tile\(/.exec(row));
+    const tile = points(/\.frame\(width: (\d+), height: 44\)/.exec(topLevel(views, "private struct Tile")));
+    const between = points(/private let between: CGFloat = (\d+)/.exec(topLevel(views, "private struct NameAndButton")));
+    // A plain list keeps 17 points of its pane's width from its rows: AppKit's own, measured on macOS 27.
+    const list = 17;
+    const room = ask("window-size", ["library"]).minWidth - sidebar - 2 * paneLine - details - list - 2 * padding - tile - spacing - between;
+    assert.equal(room, 243, "the window's least width, less the sidebar, the details, the lines, the list's own, and the row's padding, tile and spaces");
+    const pad = 2 * side();
+    const buttons = widths(...ROW_BUTTONS, ...stops());
+    // Beside a name longer than any row: the button's share, and what is left for the name.
+    const said = shares(...buttons.map((one) => [room, 10000, one.line + pad, one.least + pad]));
+    const left = Object.fromEntries(buttons.map((one, at) => [one.words, [said[at], room - said[at]]]));
+    for (const [at, one] of buttons.entries()) {
+      assert.ok(said[at] >= one.least + pad, `${one.words} has ${said[at]}, and its widest word and its padding take ${one.least + pad}`);
+      assert.ok(room - said[at] >= 90, `the name beside ${one.words} has ${room - said[at]}`);
+    }
+    // The two that 1.8.0 cut: half the room is less than their widest word takes.
+    assert.deepEqual(left["Open in HyperFrames"], [149, 94]);
+    assert.deepEqual(left.Unarchive, [126, 117]);
+    assert.deepEqual(buttons.filter((one) => room / 2 < one.least + pad).map((one) => one.words), ["Open in HyperFrames", "Unarchive"]);
+  });
+
+  it("every button the details show fits a line of its pane, and the one that shares its line has room for its widest word", { skip: noChecker }, () => {
+    const views = codeOf(source("LibraryViews.swift"));
+    // The details' buttons go onto another line whole (WrappedButtons), each at its one line's width, which must fit. The narrowest
+    // line a button of the details has: the pane, less its own padding and the FILES table's on each side.
+    const pane = Number(/LibraryDetails\(model: model, row: .*\)\.frame\(width: (\d+)\)/.exec(topLevel(views, "struct LibraryPage"))?.[1]);
+    const padding = Number(/\.padding\((\d+)\)\s*\.frame\(maxWidth: \.infinity, alignment: \.leading\)/.exec(topLevel(views, "struct LibraryDetails"))?.[1]);
+    const inset = Number(/\.padding\(\.horizontal, (\d+)\)\s*\.padding\(\.vertical, \d+\)/.exec(topLevel(views, "private struct FilesTable"))?.[1]);
+    assert.ok([pane, padding, inset].every((points) => points > 0), "the details' measures are read from the views");
+    const line = pane - 2 * padding - 2 * inset;
+    for (const one of widths(...DETAIL_BUTTONS)) {
+      const button = one.line + 2 * side();
+      assert.ok(button <= line, `${one.words} takes ${button} of the ${line} points a line of the details has`);
+    }
+    // A HyperFrames project's button is the one that shares its line, with the project's words, in a stack: a stack offers each
+    // half of what its spaces leave, at the least, and half holds the button's widest word.
+    const project = /HStack\(spacing: (\d+)\) \{\s*Text\(project\.words\)[^\n]*\s*Spacer\(minLength: (\d+)\)\s*if let action = project\.action \{\s*LibraryButton\(/.exec(topLevel(views, "struct LibraryDetails"));
+    assert.ok(project, "the project's line is a stack of its words, a space and its button");
+    const half = (pane - 2 * padding - 2 * Number(project[1]) - Number(project[2])) / 2;
+    assert.equal(half, 150);
+    for (const one of widths(WORDS.open, WORDS.makeReel)) {
+      assert.ok(one.least + 2 * side() <= half, `${one.words} keeps its widest word in ${half} points`);
+    }
+  });
+
+  it("each kind of row lays its name and its button out by buttonShare, with the button's own words, and nothing cuts a button's words short or shrinks them", () => {
+    const views = codeOf(source("LibraryViews.swift"));
+    const layout = topLevel(views, "private struct NameAndButton");
+    // The button's least width is its one line less what its words can give up: down to their widest word.
+    assert.match(layout, /give = words\.map \{ LibraryType\.buttonLineWidth\(of: \$0\) - LibraryType\.buttonLeastWidth\(of: \$0\) \} \?\? 0/);
+    assert.match(layout, /let line = subviews\[1\]\.sizeThatFits\(\.unspecified\)\.width/);
+    assert.match(layout, /buttonShare\(room: Double\(width - between\), name: Double\(name\), line: Double\(line\), least: Double\(line - give\)\)/);
+    // The button is offered that width, when it is measured and when it is placed at the row's end; the name has what it leaves.
+    assert.match(layout, /let offer = ProposedViewSize\(width: CGFloat\(share\), height: nil\)/);
+    assert.match(layout, /let size = subviews\[1\]\.sizeThatFits\(offer\)\s*return \(min\(name, max\(width - between - size\.width, 0\)\), \(offer, size\)\)/);
+    assert.match(layout, /subviews\[1\]\.place\(at: CGPoint\(x: bounds\.maxX, y: bounds\.midY\), anchor: \.trailing, proposal: button\.offer\)/);
+    // A video's row, a row of one being added, and a row of a place's listing: each gives the layout the words its button shows.
+    const rows = [
+      ["private struct LibraryRowView", /NameAndButton\(words: row\.button\?\.label\) \{[\s\S]*if let button = row\.button, let look \{\s*LibraryButton\(model: model, words: button\.label, /],
+      ["private struct AddingRowView", /NameAndButton\(words: model\.adds\.stopWords\(row\)\) \{[\s\S]*if let words = model\.adds\.stopWords\(row\) \{\s*LibraryButton\(model: model, words: words\) /],
+      ["struct PlaceListPane", /NameAndButton\(words: item\.action\?\.label\) \{[\s\S]*if let action = item\.action \{\s*LibraryButton\(model: model, words: action\.label\) /]
+    ];
+    for (const [name, shape] of rows) {
+      const row = topLevel(views, name);
+      assert.match(row, shape, name);
+      // The space a stack kept between the two is the layout's now.
+      assert.doesNotMatch(row, /Spacer\(/, name);
+    }
+    // Short of room for one line, a button's words go onto another, whole: nothing holds them to one line, cuts them or shrinks them.
+    assert.doesNotMatch(topLevel(views, "struct ButtonWords"), /lineLimit|fixedSize|truncationMode|minimumScaleFactor|allowsTightening/);
+    assert.doesNotMatch(topLevel(views, "private struct LibraryButton"), /lineLimit|fixedSize|truncationMode|minimumScaleFactor|allowsTightening/);
   });
 });
 
