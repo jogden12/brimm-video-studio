@@ -156,6 +156,13 @@ describe("dropdelete.js look", () => {
     t.done();
   });
 
+  it("says the recording's size as the library window's list does: 204 KB of the 203,9xx bytes of 24 Dec 2026, and not the 199 KB that counting in 1024s gave", async () => {
+    const t = world();
+    kept(t, { text: "r".repeat(203950) });
+    assert.deepEqual((await look(t)).list, ["This deletes the recording (204 KB) from Dropbox."]);
+    t.done();
+  });
+
   it("says no other copy is left when the Mac's copy is gone, and keys what it saw", async () => {
     const t = world();
     const found = kept(t);

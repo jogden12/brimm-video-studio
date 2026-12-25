@@ -304,10 +304,10 @@ describe("a Zoom download renamed with a client's words is named by its Zoom tim
 });
 
 describe("a raw reading on a Mac the video is not on yet (item 6)", () => {
-  const NOT_HERE = 'Video of 14 Oct, 09:12 (Mac Studio) is a raw video of 2.0 GB that is not on this Mac yet: reading it here brings it all over first, which may take a while. Say "read it here" to go on, or leave it for the Mac Studio.';
+  const NOT_HERE = 'Video of 14 Oct, 09:12 (Mac Studio) is a raw video of 2 GB that is not on this Mac yet: reading it here brings it all over first, which may take a while. Say "read it here" to go on, or leave it for the Mac Studio.';
   /** The made-up video, imported on the Mac Studio, as her laptop sees it: online-only, its video not whole there. */
   function online(t, record, settings = {}) {
-    const found = episodeFor(t, { record: { version: 3, label: LABEL, video: { file: "Pricing talk.mp4", bytes: 2 * 1024 ** 3, seconds: 23.423, recorded: "2026-10-14", recordedFrom: "video" }, ...record }, files: LIGHT });
+    const found = episodeFor(t, { record: { version: 3, label: LABEL, video: { file: "Pricing talk.mp4", bytes: 2 * 1000 ** 3, seconds: 23.423, recorded: "2026-10-14", recordedFrom: "video" }, ...record }, files: LIGHT });
     const deps = { ...t.ctx.deps, settings: { ...t.ctx.settings, machine: "Sallie's laptop", ...settings }, isWhole: (path) => !path.endsWith("Pricing talk.mp4") };
     return { found, deps };
   }
@@ -509,9 +509,9 @@ describe("a session mark follows the video's other versions: each is held as a s
     mkdirSync(drop, { recursive: true });
     writeFileSync(join(drop, "Talk.mp4"), "v");
     const episodes = await on(t.ctx.deps, "episodes");
-    assert.ok(episodes.said.some((line) => line.startsWith("  A video of 1 bytes, in the Mac Studio's drop folder, for ")), episodes.text);
+    assert.ok(episodes.said.some((line) => line.startsWith("  A video of 1 B, in the Mac Studio's drop folder, for ")), episodes.text);
     const retry = await on(t.ctx.deps, "retry", "nothing fits this");
-    assert.deepEqual(retry.said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 1 bytes.']);
+    assert.deepEqual(retry.said, ['No video in this Mac\'s drop folder fits "nothing fits this". It holds: a video of 1 B.']);
     const named = await on(t.ctx.deps, "retry", "Talk");
     assert.equal(named.code, 1, named.text);
     assert.match(named.text, /a video \(a0a0a0\)/);

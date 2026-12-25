@@ -326,7 +326,7 @@ describe("free: what it takes", () => {
       rmSync(join(w.work, name, "renders", "draft.mp4"), { force: true });
     }
     assert.equal(await w.run(), 0, w.said.join("\n"));
-    assert.deepEqual(w.said, ["Took away the video made for HyperFrames for Pricing talk. That gave back 2.0 KB on this Mac.", "Its HyperFrames project, and everything done in it, stays.", "Open it in HyperFrames when you want it again: the video is made again then.", STAYS]);
+    assert.deepEqual(w.said, ["Took away the video made for HyperFrames for Pricing talk. That gave back 2 KB on this Mac.", "Its HyperFrames project, and everything done in it, stays.", "Open it in HyperFrames when you want it again: the video is made again then.", STAYS]);
     w.said.length = 0;
     w.removed.length = 0;
     const before = treeOf(w.work);
@@ -361,7 +361,7 @@ describe("free: what it takes", () => {
     assert.equal(await w.run({}, { ...w.record, app: undefined }), 0);
     assert.equal(existsSync(join(w.work, "working copy")), false);
     assert.equal(existsSync(join(w.work, MAIN, "media", "recording.mp4")), true);
-    assert.deepEqual(w.said, ["Took away the video made for HyperFrames for Pricing talk. That gave back 1.5 KB on this Mac."]);
+    assert.deepEqual(w.said, ["Took away the video made for HyperFrames for Pricing talk. That gave back 2 KB on this Mac."]);
   });
 });
 
@@ -388,12 +388,12 @@ describe("free: the room it gives back, in words", () => {
     put(join(renders.work, MAIN, "renders", "draft.mp4"), "r".repeat(2048));
     utimesSync(join(renders.work, MAIN, "renders", "draft.mp4"), DRAFTED, DRAFTED);
     assert.equal(await renders.run(), 0);
-    assert.deepEqual(renders.said, ["Took away what HyperFrames rendered for Pricing talk. That gave back 2.0 KB on this Mac.", "Its HyperFrames project, and everything done in it, stays."]);
+    assert.deepEqual(renders.said, ["Took away what HyperFrames rendered for Pricing talk. That gave back 2 KB on this Mac.", "Its HyperFrames project, and everything done in it, stays."]);
     const video = world(c, { names: [MAIN], listed: [MAIN], copies: false });
     rmSync(join(video.work, MAIN, "renders"), { recursive: true });
     put(join(video.work, MAIN, "media", "recording.mp4"), "v".repeat(3 * 1024 * 1024));
     assert.equal(await video.run(), 0);
-    assert.deepEqual(video.said, ["Took away the video made for HyperFrames for Pricing talk. That gave back 3.0 MB on this Mac.", "Its HyperFrames project, and everything done in it, stays.", 'Open it in HyperFrames when you want it again: the video is made again then.']);
+    assert.deepEqual(video.said, ["Took away the video made for HyperFrames for Pricing talk. That gave back 3 MB on this Mac.", "Its HyperFrames project, and everything done in it, stays.", 'Open it in HyperFrames when you want it again: the video is made again then.']);
   });
   it("says what stays that cannot be made again as the last line, with a Reel's video alone and with a kept project's alone", async (c) => {
     for (const names of [[MAIN, REEL], [MAIN, KEPT]]) {
@@ -412,7 +412,7 @@ describe("free: the room it gives back, in words", () => {
     put(join(w.dir, "big.mp4"), "b".repeat(5 * 1024 * 1024));
     symlinkSync(join(w.dir, "big.mp4"), join(w.work, MAIN, "renders", "big.mp4"));
     assert.equal(await w.run(), 0);
-    assert.equal(w.said[0], "Took away what HyperFrames rendered for Pricing talk. That gave back 1.0 KB on this Mac.");
+    assert.equal(w.said[0], "Took away what HyperFrames rendered for Pricing talk. That gave back 1 KB on this Mac.");
     assert.equal(existsSync(join(w.dir, "big.mp4")), true);
   });
   it("says nothing that holds a path, a flag or the name of a command, whichever way it ends", async (c) => {
@@ -661,7 +661,7 @@ describe("free: it looks again at each path just before it goes", () => {
     };
     const before = treeOf(out);
     assert.equal(await w.run({ rm: swapping }), 1);
-    assert.deepEqual(w.said, ["Took away 2.0 KB, but part of it could not be taken away. Ask Jason."]);
+    assert.deepEqual(w.said, ["Took away 2 KB, but part of it could not be taken away. Ask Jason."]);
     assert.equal(w.removed.length, 1, "no second path was given to rm");
     assert.deepEqual(treeOf(out), before);
     assert.equal(existsSync(join(w.work, REEL, "renders")), true, "the paths after the one that stopped it are still there");
@@ -677,7 +677,7 @@ describe("free: it looks again at each path just before it goes", () => {
       });
       const before = treeOf(out);
       assert.equal(await w.run(), 1, w.said.join("\n"));
-      assert.deepEqual(w.said, ["Took away 2.0 KB, but part of it could not be taken away. Ask Jason."], String(note));
+      assert.deepEqual(w.said, ["Took away 2 KB, but part of it could not be taken away. Ask Jason."], String(note));
       assert.deepEqual(w.removed.map((path) => basename(path)), ["recording.mp4"], "only the path before it was given to rm");
       assert.deepEqual(treeOf(out), before, String(note));
     }
@@ -1103,7 +1103,7 @@ describe("free: when one path cannot be taken", () => {
     const before = treeOf(w.work);
     assert.equal(await w.run({ rm: failing }), 1);
     assert.equal(calls, 2, "it stopped at the first failure");
-    assert.deepEqual(w.said, ["Took away 2.0 KB, but part of it could not be taken away. Ask Jason."]);
+    assert.deepEqual(w.said, ["Took away 2 KB, but part of it could not be taken away. Ask Jason."]);
     const after = treeOf(w.work);
     assert.equal(`${MAIN}/media/recording.mp4` in after, false);
     assert.equal(after[`${KEPT}/renders/frames/0001.png`], before[`${KEPT}/renders/frames/0001.png`]);

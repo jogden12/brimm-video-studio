@@ -31,13 +31,13 @@ function video(t, name, text = "12345") {
   writeFileSync(file, text);
   return file;
 }
-const BLOCKED = (line) => `  A video of 5 bytes: ${line}`;
+const BLOCKED = (line) => `  A video of 5 B: ${line}`;
 const OTHER = (t) => {
   mkdirSync(join(t.root, "Drop", "Sallie's laptop"), { recursive: true });
   writeFileSync(join(t.root, "Drop", "Sallie's laptop", "Theirs.mov"), "123456789");
 };
 
-const ARRIVING = (size) => `  A video of ${size} bytes: It is coming into your drop folder. Wait for the "Ready" notice.`;
+const ARRIVING = (size) => `  A video of ${size} B: It is coming into your drop folder. Wait for the "Ready" notice.`;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** The finding's cases: how the note and the agent stand, and the line it makes (the drop folder's, or Episodes'). */
@@ -113,7 +113,7 @@ describe("guide: the import's line and a blocked video", () => {
     const r = await on(deps, "guide");
     assert.equal(r.said[1], accessLine({ kind: "unseen", videos: ["Old.mov"] }));
     assert.ok(r.said[1].includes("1 video"), r.said[1]);
-    assert.ok(r.said.includes(`  A video of 5 bytes: ${stepLine({ kind: "unseen", videos: ["Old.mov"] })}`), r.said.join("\n"));
+    assert.ok(r.said.includes(`  A video of 5 B: ${stepLine({ kind: "unseen", videos: ["Old.mov"] })}`), r.said.join("\n"));
     assert.ok(r.said.includes(ARRIVING(7)), r.said.join("\n"));
     t.done();
   });
@@ -135,7 +135,7 @@ describe("guide: the import's line and a blocked video", () => {
     note(t, { downloads: place(t, "refused", downloadsFolder(t.home), { at: clock() - 3600000 }) });
     const r = await on(light(t, { now: clock }), "guide");
     assert.equal(r.said[1], accessLine({ kind: "unseen", videos: ["Old.mov"] }));
-    assert.ok(r.said.includes(`  A video of 5 bytes: ${stepLine({ kind: "unseen", videos: ["Old.mov"] })}`), r.said.join("\n"));
+    assert.ok(r.said.includes(`  A video of 5 B: ${stepLine({ kind: "unseen", videos: ["Old.mov"] })}`), r.said.join("\n"));
     t.done();
   });
   it("a Downloads finding blocks no video in the guide, and the overview still says what it said", async () => {

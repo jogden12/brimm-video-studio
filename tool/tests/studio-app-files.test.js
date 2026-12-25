@@ -104,8 +104,8 @@ describe("the files jobs' commands and requests", { skip: noChecker }, () => {
 describe("the lines the files scripts print", { skip: noChecker }, () => {
   it("reads a step's words and an end's ok, code and words", () => {
     assert.deepEqual(ask("files-line", [], fixture("lines.jsonl")), [
-      { event: "progress", words: "Bringing it from Dropbox · 0.0 of 4.2 GB" },
-      { event: "progress", words: "Copying Talk 1 · 1.2 of 4.2 GB" },
+      { event: "progress", words: "Bringing it from Dropbox · 0 of 4.5 GB" },
+      { event: "progress", words: "Copying Talk 1 · 1.3 of 4.5 GB" },
       { event: "done", ok: true, code: "done", words: "Copied Talk 1." },
       { event: "done", ok: false, code: "not-uploaded", words: "Dropbox hasn't said Talk 1 is uploaded yet, so it stays on this Mac." }
     ]);
