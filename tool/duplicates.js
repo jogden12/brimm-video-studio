@@ -162,13 +162,27 @@ export function knownMacsOf({ machine, root }, records) {
 /** How long the mark "Add it anyway" leaves on a file holds (spec 5.9): a day, long enough for the import to reach it. */
 export const MARK_MS = 86400000;
 
-/** The marks file, on this Mac's own disk beside Studio's settings: { version: 1, marks: [{ key, at }] }, each `key` a file's dropKey (its
-    device and inode, so no name or path is ever written) and `at` when it was marked, in milliseconds. */
+/** The marks file, on this Mac's own disk beside Studio's settings: { version: 1, marks: [{ key, at, file }] }, each `key` a file's dropKey
+    (its device and inode), `at` when it was marked, in milliseconds, and `file` what was noted of it (noteOf): numbers alone, so no name or
+    path is ever written. A mark an older Studio wrote has no `file`. */
 export const addAnywayFile = (home) => join(dirname(settingsFile(home)), "add-anyway.json");
 
 /** Whether a mark made at `at` still holds at `now`: for a day from when it was made, and not at all when it is dated after now, as a clock
     set back would leave one, so that no mark outlives its day. */
 const holds = (at, now) => now >= at && now - at < MARK_MS;
+
+/** What a mark notes of its file, by which it is known once a restart of the Mac has given its disk another device number: its inode, its
+    size and, to the whole second (all that Dropbox's server keeps of a time), when it was last written. Not its change time, which the rename
+    a Move makes, the name a copy is given and a new attribute each change. Two disks can hold one inode number: the size and the time are
+    what tell a file on a second disk from the marked one. */
+const noteOf = ({ ino, size, mtimeMs }) => ({ ino, size, written: Math.floor(mtimeMs / 1000) });
+/** Whether two notes are of one file. */
+const sameNote = (a, b) => a.ino === b.ino && a.size === b.size && a.written === b.written;
+/** Whether the mark `m` is on the file of dropKey `key` and note `note`. A mark that noted its file holds only for a file of that size, and
+    then by either of two things: its key, the device and inode, which says which file it is while the disk keeps its number, whatever time
+    the file has since been given; or the inode and the second of writing, which say it once a restart has given the disk another. A mark
+    that noted nothing, as an older Studio wrote, holds by its key alone. */
+const isOn = (m, key, note) => (m.file ? m.file.size === note.size && (m.key === key || sameNote(m.file, note)) : m.key === key);
 
 /** The marks in the marks file: none when it is not there or cannot be read. */
 function readMarks(home) {
@@ -273,26 +287,32 @@ function withMarks(home, change, { lockMs = LOCK_MS } = {}) {
   }
 }
 
-/** Mark the file whose dropKey is `key` to be imported once though Episodes holds a copy of it ("Add it anyway"), at `now`. Marks older
-    than a day, and any dated after now, are dropped, and a key marked again is held once, from now. True when the mark is written; false
-    when it is not (the marks file, or its lock, cannot be had). Never throws. */
-export function writeMark(home, key, { now = Date.now(), lockMs = LOCK_MS } = {}) {
+/** Mark the file whose dropKey is `key` to be imported once though Episodes holds a copy of it ("Add it anyway"), at `now`. `file`, the
+    file's stat, is noted beside the key (noteOf), so that the mark holds after a restart too; without it the mark holds by its key alone.
+    Marks older than a day, and any dated after now, are dropped, and a key or a file marked again is held once, from now. True when the mark
+    is written; false when it is not (the marks file, or its lock, cannot be had). Never throws. */
+export function writeMark(home, key, { file = null, now = Date.now(), lockMs = LOCK_MS } = {}) {
   return withMarks(home, () => {
-    const marks = readMarks(home).filter((m) => m.key !== key && holds(m.at, now));
-    return writeMarks(home, [...marks, { key, at: now }]);
+    const note = file && noteOf(file);
+    const marks = readMarks(home).filter((m) => m.key !== key && !(note && m.file && sameNote(m.file, note)) && holds(m.at, now));
+    return writeMarks(home, [...marks, { key, at: now, ...(note && { file: note }) }]);
   }, { lockMs });
 }
 
-/** The key of the file at `path` (dropKey of `stat`'s answer) when it was marked less than a day before `now`, and not after it, else null.
-    A file that cannot be looked at has no mark. */
+/** The key of the mark on the file at `path` (isOn), as `stat` gives it, made less than a day before `now` and not after it, else null. After
+    a restart the key given is the one the mark was written with, not the one the file gives now (dropKey): it is the one spendMark takes. A
+    file that cannot be looked at has no mark. */
 export function markOf(home, path, { now = Date.now(), stat = statSync } = {}) {
   let key;
+  let note;
   try {
-    key = dropKey(stat(path));
+    const s = stat(path);
+    key = dropKey(s);
+    note = noteOf(s);
   } catch (e) {
     return null;
   }
-  return readMarks(home).some((m) => m.key === key && holds(m.at, now)) ? key : null;
+  return readMarks(home).find((m) => holds(m.at, now) && isOn(m, key, note))?.key ?? null;
 }
 
 /** Spend the mark `key`, once the import has taken its file: the next copy of it is held again. True when no mark of `key` is left; false
