@@ -131,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
 
         // The window's size, style and toolbar are set for each screen as it is shown; it starts at the fixed size. Its title bar is
-        // see-through, so the brand's ground shows under the library's toolbar, and the window, not SwiftUI, sets its size.
+        // see-through, so the brand's ground shows under the library's toolbar, and the window, not SwiftUI, sets its size (setContent).
         let made = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 560), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered,
             defer: false)
@@ -143,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         made.collectionBehavior.insert(.fullScreenNone)
         let hosting = NSHostingView(rootView: RootView(model: model))
         hosting.sizingOptions = []
-        made.contentView = hosting
+        setContent(hosting, of: made)
         made.setContentSize(NSSize(width: 760, height: 560))
         made.center()
         made.delegate = self

@@ -378,15 +378,15 @@ function stillOwn(real, own, ctx) {
 
 /** Move by one rename (plan L2 Task 7): the original, on the drop folder's own disk, renamed into the drop folder (this Mac's own) under the
     first free name, inside the pin, so it keeps its inode and no half-made file is made. With `anyway`, the mark is written first, keyed by
-    the original's own inode, which the rename keeps. The original is looked at once more inside the pin, just before the rename. Gives
-    "added" or "failed". */
+    the original's own inode and noting its size and time (duplicates.js writeMark), all of which the rename keeps. The original is looked
+    at once more inside the pin, just before the rename. Gives "added" or "failed". */
 function moveIn({ file, run, real, own, name, into, failed }) {
   const { ctx, deps, emit } = run;
   // The key of `own`, the real stat: step 2 proved look's key is file.key, and the inode check before this proved `own` is that file, so on
   // a Mac (where look's stat is this statSync) it is look's key. Only a stand-in stat that fakes a device could make the two differ.
   const key = dropKey(own);
   const marked = file.anyway;
-  if (marked && !writeMark(run.home, key, { now: deps.now ? deps.now() : Date.now() })) return failed("drop");
+  if (marked && !writeMark(run.home, key, { file: own, now: deps.now ? deps.now() : Date.now() })) return failed("drop");
   let moved = false;
   let changed = false;
   try {
@@ -566,9 +566,12 @@ async function addOne(file, run) {
     if (run.stopping()) return stopped();
     if (!whole(real)) return failed(readCode);
   }
-  // The original is still the file looked at, just before anything is made from it.
+  // The original is still the file looked at, just before anything is made from it. It is kept as it is now, once it has been brought
+  // down, since a Move's mark notes its size and time.
   try {
-    if (idOf(statSync(real)) !== idOf(own)) return failed("changed");
+    const again = statSync(real);
+    if (idOf(again) !== idOf(own)) return failed("changed");
+    own = again;
   } catch (e) {
     if (!coded(e)) throw e;
     return failed("changed");
@@ -663,6 +666,8 @@ async function addOne(file, run) {
 
     // 7. The made file, opened with no link followed: still the one made, and of the size the look saw.
     let size = -1;
+    /** The made file's stat, as it is seen here: its mark notes its size and time. */
+    let seenMade = null;
     into(() => {
       checkHalf(half);
       const fd = openSync(to(), constants.O_RDONLY | NO_FOLLOW);
@@ -670,6 +675,7 @@ async function addOne(file, run) {
         const s = fstatSync(fd);
         if (idOf(s) !== idOf(made)) throw fault(NOT_OURS);
         size = s.size;
+        seenMade = s;
       } finally {
         closeSync(fd);
       }
@@ -690,10 +696,10 @@ async function addOne(file, run) {
     const now = deps.now ? deps.now() : Date.now();
     let key;
     if (run.local) {
-      // 8. Added anyway: the mark, on the made file's own inode, which giveName keeps, before the import can see it.
+      // 8. Added anyway: the mark, on the made file's own inode, size and time, which giveName keeps, before the import can see it.
       // A mark that can't be written fails the file now, while nothing has entered the drop folder: added without it, the import would
       // hold it as a copy, and "Add it anyway" would have done nothing.
-      if (file.anyway && !writeMark(run.home, dropKey(made), { now })) {
+      if (file.anyway && !writeMark(run.home, dropKey(made), { file: seenMade, now })) {
         cleanUp();
         return failed("drop");
       }
@@ -744,8 +750,9 @@ async function addOne(file, run) {
         cleanUp();
         return failed("drop");
       }
-      key = dropKey(lstatSync(at));
-      const marked = !file.anyway || writeMark(run.home, key, { now });
+      const cloned = lstatSync(at);
+      key = dropKey(cloned);
+      const marked = !file.anyway || writeMark(run.home, key, { file: cloned, now });
       if (file.anyway) spendMark(run.home, workKey);
       cleanUp();
       // The clone is in, and stays (nothing is removed from Dropbox), but unmarked the import holds it as a copy: not added as asked.

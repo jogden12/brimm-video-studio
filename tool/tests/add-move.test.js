@@ -5,7 +5,7 @@
 import { describe, it } from "node:test";
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
-import fs, { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
@@ -229,6 +229,44 @@ describe("add: Move", () => {
     const final = join(t.drop, "Talk.mov");
     assert.equal(told(run)[0].key, key);
     assert.equal(markOf(t.home, final, { now: t.now() }), key, "the import's world sees the mark");
+    t.done();
+  });
+
+  /** What stat says of `file` once a restart has given its disk another number: the same inode, size and time. */
+  const afterRestart = (file) => {
+    const s = statSync(file);
+    return { dev: s.dev + 2, ino: s.ino, size: s.size, mtimeMs: s.mtimeMs };
+  };
+
+  it("keeps the mark of a moved video for it after the Mac restarts, when its disk has another device number", async () => {
+    const t = addWorld();
+    episodeOf(t, { id: "e-20261206-a10006", day: "06", bytes: 64, seconds: 48 });
+    const src = t.put("downloads", "Talk.mov", 64);
+    const run = await addOn(t, requestFor(t, [src], { anyway: true }));
+    assert.equal(told(run)[0].event, "added");
+    const final = join(t.drop, "Talk.mov");
+    assert.equal(markOf(t.home, final, { now: t.now(), stat: () => afterRestart(final) }), told(run)[0].key);
+    t.done();
+  });
+
+  it("notes a moved video as it is once it has been brought down, so that the mark is of what goes in", async () => {
+    const t = addWorld();
+    episodeOf(t, { id: "e-20261206-a10006", day: "06", bytes: 64, seconds: 48 });
+    const src = t.put("desktop", "Talk.mov", 64);
+    const files = requestFor(t, [src], { anyway: true });
+    const srcReal = realOf(src);
+    // A Desktop that iCloud keeps: the file is not whole here until it is read, and here what brings it down leaves it another time.
+    let down = false;
+    const bringDown = async () => {
+      utimesSync(src, new Date(t.now() - 3600000), new Date(t.now() - 3600000));
+      down = true;
+    };
+    const run = await addOn(t, files, { deps: { isWhole: (path) => down || realOf(path) !== srcReal, readAll: bringDown } });
+    assert.equal(told(run)[0].event, "added");
+    assert.ok(down, "it was read through");
+    // Asked after a restart: until then the device and inode hold the mark whatever time it noted.
+    const final = join(t.drop, "Talk.mov");
+    assert.equal(markOf(t.home, final, { now: t.now(), stat: () => afterRestart(final) }), told(run)[0].key);
     t.done();
   });
 

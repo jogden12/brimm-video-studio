@@ -3,5 +3,6 @@
 import { createHash } from "node:crypto";
 
 /** A drop file's key (5.2): 12 hex characters of the sha256 of its device and inode, "<dev>:<ino>". It names nothing, and stays the same
-    for the same file while it grows and when it is renamed. */
+    for the same file while it grows and when it is renamed. It does not stay the same across a restart, which can give a disk another device
+    number, so nothing kept on disk is matched by it alone (duplicates.js markOf). */
 export const dropKey = ({ dev, ino }) => createHash("sha256").update(`${dev}:${ino}`).digest("hex").slice(0, 12);

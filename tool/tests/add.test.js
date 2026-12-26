@@ -490,6 +490,25 @@ describe("add: each video whole in the drop folder", () => {
     t.done();
   });
 
+  // The made file's own inode, size and time are noted beside its key, so that the mark holds once a restart has given the disk another number.
+  for (const [what, local, place] of [
+    ["a clone on the drop folder's own disk", true, "downloads"],
+    ["a copy from another disk", true, "drive"],
+    ["a clone into a drop folder in Dropbox", false, "downloads"]
+  ]) {
+    it(`keeps the mark of a video added by ${what} for it after the Mac restarts`, async () => {
+      const t = addWorld({ local });
+      const src = t.put(place, "Talk.mov", "a talk");
+      const run = await addOn(t, requestFor(t, [src], { anyway: true }));
+      const added = run.events.find((e) => e.event === "added");
+      const final = join(t.drop, "Talk.mov");
+      const s = statSync(final);
+      const restarted = { dev: s.dev + 2, ino: s.ino, size: s.size, mtimeMs: s.mtimeMs };
+      assert.equal(markOf(t.home, final, { now: t.now(), stat: () => restarted }), added.key);
+      t.done();
+    });
+  }
+
   it("refuses to write through a link", async () => {
     const t = addWorld();
     const src = t.put("drive", "Talk.mov", 64);

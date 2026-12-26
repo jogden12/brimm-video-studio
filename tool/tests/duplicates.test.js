@@ -314,6 +314,93 @@ describe("matchingEpisode: a copy of a video already in Episodes", () => {
   });
 });
 
+describe("a mark after the Mac restarts, when its disk has another device number", () => {
+  const now = Date.parse("2026-12-25T10:00:00-05:00");
+  /** A made-up world with one video in a drop folder: its path and its stat as it is when it is marked. */
+  const oneVideo = () => {
+    const t = setup();
+    const drop = join(t.dir, "Drop");
+    mkdirSync(drop, { recursive: true });
+    const file = join(drop, "ZZCLIENTZZ talk.mov");
+    writeFileSync(file, "a video");
+    return { t, file, s: statSync(file) };
+  };
+  /** What stat says of the file `s` was taken of once its disk has another number: the same inode, size and time, unless `over` says. */
+  const seen = (s, over = {}) => ({ dev: s.dev + 2, ino: s.ino, size: s.size, mtimeMs: s.mtimeMs, ...over });
+  /** markOf an hour on, as the import asks it of `file`, when stat says `stat` of it. */
+  const markSeen = (t, file, stat) => markOf(t.home, file, { now: now + 3600000, stat: () => stat });
+
+  it("still holds for the file it was made on, and is spent as before", () => {
+    const { t, file, s } = oneVideo();
+    const key = dropKey(s);
+    assert.equal(writeMark(t.home, key, { now, file: s }), true);
+    assert.equal(markSeen(t, file, seen(s)), key);
+    // A time kept to the second only, as Dropbox's server keeps one, is the same time.
+    assert.equal(markSeen(t, file, seen(s, { mtimeMs: Math.floor(s.mtimeMs / 1000) * 1000 })), key);
+    // What is noted beside the key is three numbers: no name and no path.
+    const text = readFileSync(addAnywayFile(t.home), "utf8");
+    assert.deepEqual(JSON.parse(text).marks, [{ key, at: now, file: { ino: s.ino, size: s.size, written: Math.floor(s.mtimeMs / 1000) } }]);
+    for (const told of ["ZZCLIENTZZ", "talk", "Drop", t.home]) assert.ok(!text.includes(told), `the marks file holds no "${told}"`);
+    spendMark(t.home, key);
+    assert.equal(markSeen(t, file, seen(s)), null, "spent");
+    t.done();
+  });
+
+  it("holds for no other file that has its inode number on a second disk, nor for another file of its own disk", () => {
+    const { t, file, s } = oneVideo();
+    assert.equal(writeMark(t.home, dropKey(s), { now, file: s }), true);
+    // On a second disk, which has another number: the size and the second it was last written each tell it from the marked file.
+    for (const [what, over] of [
+      ["of another size", { size: s.size + 1 }],
+      ["last written a minute before", { mtimeMs: s.mtimeMs - 60000 }],
+      ["last written a second after", { mtimeMs: s.mtimeMs + 1000 }],
+      ["of another inode number", { ino: s.ino + 1 }]
+    ]) assert.equal(markSeen(t, file, seen(s, over)), null, `on a second disk, a file ${what}`);
+    // Under the number the marked file's disk had, which a second disk can be given at a start: the size is still asked for.
+    for (const [what, over] of [["of another size", { size: s.size + 1 }], ["of another inode number", { ino: s.ino + 1 }]]) {
+      assert.equal(markSeen(t, file, seen(s, { dev: s.dev, ...over })), null, `under the same device number, a file ${what}`);
+    }
+    t.done();
+  });
+
+  it("holds by the device and inode as before while the disk keeps its number, whatever time the file has since been given", () => {
+    const { t, file, s } = oneVideo();
+    const key = dropKey(s);
+    assert.equal(writeMark(t.home, key, { now, file: s }), true);
+    assert.equal(markSeen(t, file, seen(s, { dev: s.dev, mtimeMs: s.mtimeMs + 60000 })), key);
+    t.done();
+  });
+
+  it("reads a mark an older Studio wrote, which noted nothing of its file, by its device and inode as before", () => {
+    const { t, file, s } = oneVideo();
+    const key = dropKey(s);
+    const write = (marks) => {
+      mkdirSync(dirname(addAnywayFile(t.home)), { recursive: true });
+      writeFileSync(addAnywayFile(t.home), JSON.stringify({ version: 1, marks }));
+    };
+    write([{ key, at: now }]);
+    assert.equal(markSeen(t, file, s), key);
+    assert.equal(markSeen(t, file, seen(s)), null, "after a restart it holds nothing, and lapses in its day");
+    // What is noted of a file and is no note of one holds nothing by itself, and nothing throws.
+    for (const junk of [null, 0, "", "a file", [], {}]) {
+      write([{ key: "aaaaaaaaaaaa", at: now, file: junk }]);
+      assert.equal(markSeen(t, file, seen(s)), null, JSON.stringify(junk));
+    }
+    t.done();
+  });
+
+  it("holds a file marked again after a restart once, so that one spend takes it all away", () => {
+    const { t, file, s } = oneVideo();
+    const after = seen(s);
+    writeMark(t.home, dropKey(s), { now, file: s });
+    writeMark(t.home, dropKey(after), { now: now + 1000, file: after });
+    assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks.map((m) => m.key), [dropKey(after)]);
+    spendMark(t.home, markSeen(t, file, after));
+    assert.equal(markSeen(t, file, after), null);
+    t.done();
+  });
+});
+
 describe("the marks file, written by add.js and the import at once", () => {
   /** Run `n` node processes at once, each given its number and running `body` (a module's text, with `writeMark`, `spendMark`, `home` and
       `i` in scope); resolves each one's standard output, and fails on any that ends with an error. */
