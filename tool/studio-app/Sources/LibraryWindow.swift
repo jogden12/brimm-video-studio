@@ -11,9 +11,21 @@ import os
 
 // MARK: The window on each screen
 
+/// Puts `hosting`, the app's SwiftUI, into `window` inside a plain view that it fills, never as the content view itself. As the content
+/// view, a hosting view sets the window's least size back to zero (and its most to no limit) at each layout, even with `sizingOptions`
+/// empty, which undid the least size `shape` gives: a drag could take the library narrower than its panes fit (25 Dec 2026).
+func setContent(_ hosting: NSView, of window: NSWindow) {
+    let holder = NSView(frame: NSRect(origin: .zero, size: window.contentRect(forFrameRect: window.frame).size))
+    hosting.frame = holder.bounds
+    hosting.autoresizingMask = [.width, .height]
+    holder.addSubview(hosting)
+    window.contentView = holder
+}
+
 /// Gives `window` its size, style and toolbar for a screen of `size`: the library is resizable, carries `toolbar` and has its frame
 /// saved under its own name; every other screen is fixed, with no toolbar. The library's saved frame is taken back when it is shown
-/// again, and its first frame is centred; a fixed screen keeps the window's top edge and its centre.
+/// again (one under the least size is brought up to it, and saved so), and its first frame is centred; a fixed screen keeps the
+/// window's top edge and its centre.
 func shape(_ window: NSWindow, as size: WindowSize, toolbar: NSToolbar) {
     let content = NSSize(width: size.width, height: size.height)
     let least = NSSize(width: size.minWidth, height: size.minHeight)
@@ -21,12 +33,23 @@ func shape(_ window: NSWindow, as size: WindowSize, toolbar: NSToolbar) {
         window.styleMask.insert(.resizable)
         window.toolbarStyle = .unified
         if window.toolbar !== toolbar { window.toolbar = toolbar }
-        window.contentMinSize = least
         window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        guard window.frameAutosaveName != name else { return }
+        guard window.frameAutosaveName != name else {
+            window.contentMinSize = least
+            return
+        }
+        // Taken back with no least size set, so that a saved frame under it is seen as it was saved.
+        window.contentMinSize = .zero
         if !window.setFrameUsingName(name) {
             window.setContentSize(content)
             window.center()
+        }
+        let restored = window.contentRect(forFrameRect: window.frame).size
+        window.contentMinSize = least
+        if restored.width < least.width || restored.height < least.height {
+            window.setFrame(broughtUp(window, to: least), display: true)
+            // Saved before the name is set, since setting it takes the saved frame back once more.
+            window.saveFrame(usingName: name)
         }
         window.setFrameAutosaveName(name)
     } else {
@@ -44,6 +67,20 @@ func shape(_ window: NSWindow, as size: WindowSize, toolbar: NSToolbar) {
         frame.origin = NSPoint(x: old.midX - frame.width / 2, y: old.maxY - frame.height)
         window.setFrame(window.constrainFrameRect(frame, to: window.screen), display: true)
     }
+}
+
+/// `window`'s frame with its content at least `least`: grown from its top left corner, then moved so that all of it is on its screen,
+/// since the growing can take it past an edge. One larger than the screen keeps its top and its left edge on it.
+private func broughtUp(_ window: NSWindow, to least: NSSize) -> NSRect {
+    let old = window.frame
+    let content = window.contentRect(forFrameRect: old).size
+    var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: max(content.width, least.width), height: max(content.height, least.height)))
+    frame.origin = NSPoint(x: old.minX, y: old.maxY - frame.height)
+    if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+        frame.origin.x = max(min(frame.origin.x, visible.maxX - frame.width), visible.minX)
+        frame.origin.y = min(max(frame.origin.y, visible.minY), visible.maxY - frame.height)
+    }
+    return frame
 }
 
 // MARK: The library's title bar
