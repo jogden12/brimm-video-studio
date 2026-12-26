@@ -231,9 +231,9 @@ Lessons from the repo's review notes, the 5 Nov team review, the Mac app reviews
 - **Lesson:** Settings that name a checkout never decide which code runs: resolve from the running file (`thisCheckout()`).
   - **Why:** Detached runs launched brimm-video's `edit.js` (help, exit 2, no lock) and records named the wrong commit (#22).
   - **Source:** build-plan ledger (2026-10-30). **Times:** 2.
-- **Lesson:** A device number (`st_dev`) is a disk's for one mount only: never hold a file to one that was stored. Store it if a reader needs it; hold a stored file to its inode, size, change time and bytes; and hold device and inode together only between two looks of one run.
+- **Lesson:** A device number (`st_dev`) is a disk's for one mount only: never hold a file to one that was stored. Store it if a reader needs it; hold a stored file to its inode, size, change time and bytes; and hold device and inode together only between two looks of one run. The change time is no use for a file Studio renames or links, or one that is given a new attribute: each changes it, so such a file is held to its inode, size and modification time (`duplicates.js` `noteOf`).
   - **Why:** macOS gives a disk its number when it mounts it (the Mac Studio's: 16777229 until the restart of 22 Dec, 16777231 since). After a restart every note Studio had made of its own files in a Reel Kit project counted as not Studio's: an open was refused once, or an edit failed for good. No test saw it, since each noted and looked in one process on one mount. In a test, change the stored number, or mount a disk image twice with a RAM disk holding its first number meanwhile (mounted again with nothing in between, it gets the same number).
-  - **Source:** The sweep of 25 Dec 2026 (`claude/fix-own-restart`; the staged pages' registry had the same fault, `claude/fix-restaged-page`). **Times:** 2.
+  - **Source:** The sweep of 25 Dec 2026 (`claude/fix-own-restart`; the staged pages' registry had the same fault, `claude/fix-restaged-page`, and so had the "Add it anyway" mark, `claude/fix-anyway-mark`). **Times:** 3.
 
 ### Architecture
 

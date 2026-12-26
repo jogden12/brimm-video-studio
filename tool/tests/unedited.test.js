@@ -4062,6 +4062,27 @@ describe("an episode filed on a Mac with a drop folder of its own (Phase 3, L3)"
     assert.equal(t.logs.some((line) => line.includes("ZZCLIENTZZ")), false, t.logs.join("\n"));
     t.done();
   });
+  it("files a renamed copy added anyway, once, when the Mac restarts before the import", async () => {
+    const t = local();
+    const add = adding(t);
+    const first = join(add.places.downloads, "Talk.mov");
+    writeFileSync(first, "video");
+    await added(t, add, [first]);
+    await uneditedFolder(t.drop, t.deps);
+    const copy = join(add.places.downloads, RENAMED);
+    writeFileSync(copy, "video");
+    await added(t, add, [copy], { anyway: true });
+    // The restart: the disk has another device number, so the file no longer gives the key the mark was written by. No test can restart a
+    // Mac, so the key in the record is made the one another number gave, which is the same to the code that reads it.
+    const { dev, ino } = statSync(join(t.drop, RENAMED));
+    const held = JSON.parse(readFileSync(addAnywayFile(t.home), "utf8"));
+    assert.deepEqual(held.marks.map((m) => m.key), [dropKey({ dev, ino })]);
+    writeFileSync(addAnywayFile(t.home), JSON.stringify({ version: 1, marks: held.marks.map((m) => ({ ...m, key: dropKey({ dev: dev + 2, ino }) })) }));
+    const [second] = await uneditedFolder(t.drop, t.deps);
+    assert.deepEqual([second.ok, second.name, second.held, t.folders().length, namesOf(t.drop)], [true, RENAMED, undefined, 2, []], t.logs.join("\n"));
+    assert.deepEqual(JSON.parse(readFileSync(addAnywayFile(t.home), "utf8")).marks, [], "the mark is spent");
+    t.done();
+  });
 });
 
 describe("a local import's record pending, its record checked behind (Phase 3, L5)", () => {
