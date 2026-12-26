@@ -102,6 +102,11 @@ describe("the library window's least size, 980 by 620", { skip: noChecker }, () 
     assert.equal(off.frame.width, offSaved.width);
   });
 
+  it("takes Shift-Tab and Tab out of the chat's message box, though the chat came after the window was first shown", (t) => {
+    if (!answer.screen) return t.skip("no screen");
+    assert.deepEqual(answer.tab, { shiftTab: true, tab: true });
+  });
+
   it("is what the app puts its SwiftUI in, never the content view itself", () => {
     const app = readFileSync(join(SOURCES, "AppDelegate.swift"), "utf8");
     assert.match(app, /setContent\(hosting, of: made\)/);

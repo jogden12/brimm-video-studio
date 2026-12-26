@@ -13,13 +13,16 @@ import os
 
 /// Puts `hosting`, the app's SwiftUI, into `window` inside a plain view that it fills, never as the content view itself. As the content
 /// view, a hosting view sets the window's least size back to zero (and its most to no limit) at each layout, even with `sizingOptions`
-/// empty, which undid the least size `shape` gives: a drag could take the library narrower than its panes fit (25 Dec 2026).
+/// empty, which undid the least size `shape` gives: a drag could take the library narrower than its panes fit (25 Dec 2026). As the
+/// content view it also tells the window to work its Tab order out again as its views change, so that is said here instead: without it
+/// Shift-Tab stays in the chat's box and a field that comes later is never reached.
 func setContent(_ hosting: NSView, of window: NSWindow) {
     let holder = NSView(frame: NSRect(origin: .zero, size: window.contentRect(forFrameRect: window.frame).size))
     hosting.frame = holder.bounds
     hosting.autoresizingMask = [.width, .height]
     holder.addSubview(hosting)
     window.contentView = holder
+    window.autorecalculatesKeyViewLoop = true
 }
 
 /// Gives `window` its size, style and toolbar for a screen of `size`: the library is resizable, carries `toolbar` and has its frame

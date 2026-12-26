@@ -68,6 +68,11 @@ private struct Made {
     /// Shapes the window for `screen`, as screenChanged does, and lays it out, which is when a hosting view writes the window's limits.
     func show(_ screen: Screen) {
         shape(window, as: windowSize(screen: screen), toolbar: bar.toolbar)
+        settle()
+    }
+
+    /// Lays the window out and lets SwiftUI draw what has changed.
+    func settle() {
         window.layoutIfNeeded()
         window.contentView?.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
@@ -126,6 +131,53 @@ private func restored(_ frame: NSRect, _ visible: NSRect, _ model: AppModel) -> 
     return all
 }
 
+/// The window's screens as RootView goes through them: what it opens on, then the library.
+private final class Screens: ObservableObject { @Published var library = false }
+
+private struct Switching: View {
+    @ObservedObject var screens: Screens
+    let model: AppModel
+
+    var body: some View {
+        Group {
+            if screens.library { LibraryPage(model: model) } else { CheckingPage() }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private func textViews(in view: NSView) -> [NSTextView] { ((view as? NSTextView).map { [$0] } ?? []) + view.subviews.flatMap(textViews) }
+
+/// Whether Shift-Tab and Tab, pressed in the chat's message box, take the keyboard to another control: in a window that comes on screen
+/// on the screen it opens on, as the app's does, and only then shows the library and the chat. The keys go to the box as AppKit gives
+/// them to it, and no host is started.
+private func tabbing() -> [String: Any] {
+    frames = [:]
+    let model = AppModel()
+    let screens = Screens()
+    let made = Made(Switching(screens: screens, model: model), model)
+    made.show(.checking)
+    // AppKit works out the Tab order when a window first comes on the screen, and after that only if the window says to.
+    made.window.recalculateKeyViewLoop()
+    screens.library = true
+    made.show(.library)
+    model.show(.chat)
+    model.chat.choose(.new)
+    made.settle()
+    var report: [String: Any] = [:]
+    if let box = made.window.contentView.map(textViews)?.first(where: \.isEditable) {
+        for (name, key) in [("shiftTab", #selector(NSResponder.insertBacktab(_:))), ("tab", #selector(NSResponder.insertTab(_:)))] {
+            made.window.makeFirstResponder(box)
+            guard made.window.firstResponder === box else { continue }
+            box.doCommand(by: key)
+            let now = made.window.firstResponder
+            report[name] = now !== box && now !== made.window && (now as? NSView)?.window === made.window
+        }
+    }
+    made.leave()
+    return report
+}
+
 @main
 enum WindowCheck {
     static func main() {
@@ -167,6 +219,8 @@ enum WindowCheck {
         let off = NSRect(x: visible.maxX - 400, y: visible.minY + 100, width: least.width + 40, height: least.height)
         out["off"] = restored(off, visible, model)
         out["offSaved"] = rect(off)
+
+        out["tab"] = tabbing()
 
         let data = try! JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
         print(String(data: data, encoding: .utf8)!)
